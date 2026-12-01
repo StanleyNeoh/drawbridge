@@ -1,0 +1,1127 @@
+[
+  {
+    "id": "S01",
+    "kind": "selection",
+    "anchor": "protocol.pairs",
+    "question": "Does a surface reading from Monday and a bed reading from Tuesday constitute a pair?",
+    "claims": [
+      {
+        "expected": "No. Both depths must belong to the same visit.",
+        "support": [
+          "protocol.pairs"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S02",
+    "kind": "selection",
+    "anchor": "protocol.period",
+    "question": "How many calendar days does the sampling window span?",
+    "claims": [
+      {
+        "expected": "Twelve days including both 3 May and 14 May.",
+        "support": [
+          "protocol.period"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S03",
+    "kind": "selection",
+    "anchor": "protocol.depth",
+    "question": "Which reference point and distance define the surface sample?",
+    "claims": [
+      {
+        "expected": "20 cm below the water surface.",
+        "support": [
+          "protocol.depth"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S04",
+    "kind": "selection",
+    "anchor": "protocol.bed",
+    "question": "Does the bed probe touch the floor? Where is its sample collected?",
+    "claims": [
+      {
+        "expected": "It is held 30 cm above the floor.",
+        "support": [
+          "protocol.bed"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S05",
+    "kind": "selection",
+    "anchor": "protocol.median",
+    "question": "What is subtracted from what before selecting the daily median?",
+    "claims": [
+      {
+        "expected": "Subtract bed conductivity from surface conductivity for each accepted pair.",
+        "support": [
+          "protocol.median"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S06",
+    "kind": "selection",
+    "anchor": "log.ash8",
+    "question": "Of the six Ash visits on 8 May, how many included both depths?",
+    "claims": [
+      {
+        "expected": "Four visits.",
+        "support": [
+          "log.ash8"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S07",
+    "kind": "selection",
+    "anchor": "log.elm9",
+    "question": "How many of the six Elm visits on 9 May produced a complete pair?",
+    "claims": [
+      {
+        "expected": "Five.",
+        "support": [
+          "log.elm9"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S08",
+    "kind": "selection",
+    "anchor": "log.lost",
+    "question": "What explains the missing noon measurement and which depth was affected?",
+    "claims": [
+      {
+        "expected": "A damaged vial affected the bed reading.",
+        "support": [
+          "log.lost"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S09",
+    "kind": "selection",
+    "anchor": "sensor.offset",
+    "question": "A display is higher than the reference. What sign does its additive correction have?",
+    "claims": [
+      {
+        "expected": "Negative, because the reference minus the display is negative.",
+        "support": [
+          "sensor.offset"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S10",
+    "kind": "selection",
+    "anchor": "sensor.raw",
+    "question": "Does applying a correction authorize replacing the original entries?",
+    "claims": [
+      {
+        "expected": "No. The notebook retains the raw observations.",
+        "support": [
+          "sensor.raw"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S11",
+    "kind": "selection",
+    "anchor": "tide.radius",
+    "question": "What interval does near-high cover relative to the event?",
+    "claims": [
+      {
+        "expected": "From one hour before high tide until one hour afterward.",
+        "support": [
+          "tide.radius"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S12",
+    "kind": "selection",
+    "anchor": "audit.b",
+    "question": "How often does Reviewer B inspect a pair, and which sequence supplies the ordering?",
+    "claims": [
+      {
+        "expected": "Every fourth accepted pair, in notebook order.",
+        "support": [
+          "audit.b"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S13",
+    "kind": "selection",
+    "anchor": "mixed.east",
+    "question": "Which bank is named immediately after the first occurrence of the bridge opening time?",
+    "claims": [
+      {
+        "expected": "The east bank.",
+        "support": [
+          "mixed.east"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S14",
+    "kind": "selection",
+    "anchor": "mixed.west",
+    "question": "Which bank is named after the repeated opening-time statement in the evening entry?",
+    "claims": [
+      {
+        "expected": "The west bank.",
+        "support": [
+          "mixed.west"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S15",
+    "kind": "selection",
+    "anchor": "attention.heads",
+    "question": "In the paper’s multi-head construction, what count is denoted by h?",
+    "claims": [
+      {
+        "expected": "Eight attention heads.",
+        "support": [
+          "attention.heads"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "S16",
+    "kind": "selection",
+    "anchor": "attention.warmup",
+    "question": "How many steps does the training schedule allocate to warmup?",
+    "claims": [
+      {
+        "expected": "4,000 training steps.",
+        "support": [
+          "attention.warmup"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T01",
+    "kind": "section",
+    "anchor": "protocol.window",
+    "question": "Count the scheduled readings in a full day at one station, including the endpoints.",
+    "claims": [
+      {
+        "expected": "Seven readings at two-hour spacing from 06:00 through 18:00.",
+        "support": [
+          "protocol.window",
+          "protocol.interval"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T02",
+    "kind": "section",
+    "anchor": "protocol.exclude",
+    "question": "A station has three complete pairs and one surface-only visit. Is its daily value publishable?",
+    "claims": [
+      {
+        "expected": "The partial visit is excluded.",
+        "support": [
+          "protocol.exclude"
+        ]
+      },
+      {
+        "expected": "Three accepted pairs fall below the threshold of four.",
+        "support": [
+          "protocol.min"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T03",
+    "kind": "section",
+    "anchor": "log.ash8",
+    "question": "What fraction of all Ash visits on 8 May lacked a bed reading? Was one specific cause recorded?",
+    "claims": [
+      {
+        "expected": "One third, two of six.",
+        "support": [
+          "log.ash8"
+        ]
+      },
+      {
+        "expected": "A damaged vial is documented for the noon visit; the other cause is unspecified.",
+        "support": [
+          "log.lost"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T04",
+    "kind": "section",
+    "anchor": "log.elmdiff",
+    "question": "Should the Elm list for 8 May gain a sixth number for the repeated visit?",
+    "claims": [
+      {
+        "expected": "No. Only the repeat was entered.",
+        "support": [
+          "log.repeat",
+          "log.which"
+        ]
+      },
+      {
+        "expected": "The list contains five numbers.",
+        "support": [
+          "log.elmdiff"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T05",
+    "kind": "section",
+    "anchor": "sensor.s1",
+    "question": "Compute the additive corrections for the two instruments from the reference-bath readings.",
+    "claims": [
+      {
+        "expected": "S1 needs minus two units.",
+        "support": [
+          "sensor.bath",
+          "sensor.s1",
+          "sensor.offset"
+        ]
+      },
+      {
+        "expected": "S2 needs plus one unit.",
+        "support": [
+          "sensor.bath",
+          "sensor.s2",
+          "sensor.offset"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T06",
+    "kind": "section",
+    "anchor": "sensor.replace",
+    "question": "Can the pre-replacement correction automatically be used after the final 9 May visit?",
+    "claims": [
+      {
+        "expected": "S2 acquired a replacement probe after that visit.",
+        "support": [
+          "sensor.replace"
+        ]
+      },
+      {
+        "expected": "Recalibration is required and a new offset is absent.",
+        "support": [
+          "sensor.check",
+          "sensor.limit"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T07",
+    "kind": "section",
+    "anchor": "tide.high",
+    "question": "Give the 8 May near-high band in local time, including its boundary rule.",
+    "claims": [
+      {
+        "expected": "The 10:00 UTC event is noon local.",
+        "support": [
+          "tide.high",
+          "tide.shift"
+        ]
+      },
+      {
+        "expected": "11:00 to 13:00 local, with both endpoints included.",
+        "support": [
+          "tide.radius",
+          "tide.inclusive"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T08",
+    "kind": "section",
+    "anchor": "audit.tie",
+    "question": "How is a disagreement resolved, and which decisions remain traceable afterward?",
+    "claims": [
+      {
+        "expected": "Reread both original depth entries.",
+        "support": [
+          "audit.tie"
+        ]
+      },
+      {
+        "expected": "Retain both initial decisions and their resolution.",
+        "support": [
+          "audit.keep"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T09",
+    "kind": "section",
+    "anchor": "mixed.eastBoats",
+    "question": "Compare boat counts and timing in the two columns of the final survey page.",
+    "claims": [
+      {
+        "expected": "The east channel records two crossings before noon.",
+        "support": [
+          "mixed.eastBoats"
+        ]
+      },
+      {
+        "expected": "The west channel records one crossing after noon.",
+        "support": [
+          "mixed.westBoats"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "T10",
+    "kind": "section",
+    "anchor": "attention.base",
+    "question": "Compare the training-step counts of the base and big configurations.",
+    "claims": [
+      {
+        "expected": "The base run used 100,000 steps.",
+        "support": [
+          "attention.base"
+        ]
+      },
+      {
+        "expected": "The big run used 300,000 steps, three times the base count.",
+        "support": [
+          "attention.big",
+          "attention.base"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P01",
+    "kind": "cross-page",
+    "anchor": "protocol.pairs",
+    "question": "Starting with a visit that has both samples, which sample positions make the surface and bed observations comparable under this protocol?",
+    "claims": [
+      {
+        "expected": "The measurements are paired within one visit.",
+        "support": [
+          "protocol.pairs"
+        ]
+      },
+      {
+        "expected": "Use 20 cm below the surface and 30 cm above the floor.",
+        "support": [
+          "protocol.depth",
+          "protocol.bed"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P02",
+    "kind": "cross-page",
+    "anchor": "protocol.interval",
+    "question": "At a station with all visits scheduled, what fraction must yield complete pairs to reach the daily publication minimum?",
+    "claims": [
+      {
+        "expected": "Seven visits are scheduled.",
+        "support": [
+          "protocol.window",
+          "protocol.interval"
+        ]
+      },
+      {
+        "expected": "At least four of seven visits must yield complete pairs.",
+        "support": [
+          "protocol.min",
+          "protocol.exclude"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P03",
+    "kind": "cross-page",
+    "anchor": "log.ash8",
+    "question": "Compare counts of complete visits between the piers on 8 May.",
+    "claims": [
+      {
+        "expected": "Ash logged four complete visits.",
+        "support": [
+          "log.ash8"
+        ]
+      },
+      {
+        "expected": "Elm logged five, one more than Ash.",
+        "support": [
+          "log.elm8",
+          "log.ash8"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P04",
+    "kind": "cross-page",
+    "anchor": "log.ash9",
+    "question": "Which station had more complete measurements on 9 May, and by how many?",
+    "claims": [
+      {
+        "expected": "Ash had three complete pairs.",
+        "support": [
+          "log.ash9"
+        ]
+      },
+      {
+        "expected": "Elm had five, two more than Ash.",
+        "support": [
+          "log.elm9",
+          "log.ash9"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P05",
+    "kind": "cross-page",
+    "anchor": "sensor.assignment",
+    "question": "Which pier needs a new calibration after the 9 May sampling and why?",
+    "claims": [
+      {
+        "expected": "Elm Pier used S2.",
+        "support": [
+          "sensor.assignment"
+        ]
+      },
+      {
+        "expected": "The probe was replaced after the last visit, triggering a new calibration.",
+        "support": [
+          "sensor.replace",
+          "sensor.check"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P06",
+    "kind": "cross-page",
+    "anchor": "sensor.offset",
+    "question": "At Ash, explain algebraically how applying the correction affects the within-visit difference.",
+    "claims": [
+      {
+        "expected": "S1 serves both depths at Ash.",
+        "support": [
+          "sensor.assignment"
+        ]
+      },
+      {
+        "expected": "The same additive offset is applied at both depths, so subtraction cancels it.",
+        "support": [
+          "sensor.offset",
+          "sensor.apply"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P07",
+    "kind": "cross-page",
+    "anchor": "tide.high",
+    "question": "Express both recorded high tides in local time and compare their time of day.",
+    "claims": [
+      {
+        "expected": "The 8 May event is 12:00 local.",
+        "support": [
+          "tide.high",
+          "tide.shift"
+        ]
+      },
+      {
+        "expected": "The 9 May event is 13:30 local, ninety minutes later on the clock.",
+        "support": [
+          "tide.nexthigh",
+          "tide.shift",
+          "tide.high"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P08",
+    "kind": "cross-page",
+    "anchor": "audit.flag",
+    "question": "An Ash reading was flagged. Did the review procedure require discarding it? What actually happened?",
+    "claims": [
+      {
+        "expected": "Flagging alone does not remove a value.",
+        "support": [
+          "audit.method"
+        ]
+      },
+      {
+        "expected": "The reviewer retained it after confirming both depths.",
+        "support": [
+          "audit.flag",
+          "audit.kept"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P09",
+    "kind": "cross-page",
+    "anchor": "mixed.plate",
+    "question": "What reading obstacle comes between the first bank observations and the final channel count, and what does the west column say?",
+    "claims": [
+      {
+        "expected": "The survey crosses a scanned plate.",
+        "support": [
+          "mixed.plate"
+        ]
+      },
+      {
+        "expected": "The west channel records one boat after noon.",
+        "support": [
+          "mixed.westBoats"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "P10",
+    "kind": "cross-page",
+    "anchor": "mixed.west",
+    "question": "Does the evening bank observation state when a boat crossed? Distinguish it from the later west-channel record.",
+    "claims": [
+      {
+        "expected": "The evening line concerns waiting traffic on the west bank.",
+        "support": [
+          "mixed.west"
+        ]
+      },
+      {
+        "expected": "The final page separately records one west-channel crossing after noon.",
+        "support": [
+          "mixed.westBoats"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "B01",
+    "kind": "branch",
+    "anchor": "protocol.interval",
+    "question": "Using the visit count we just calculated, how many depth readings are planned if every visit produces a pair?",
+    "claims": [
+      {
+        "expected": "Seven visits times two depths gives fourteen readings.",
+        "support": [
+          "protocol.window",
+          "protocol.interval",
+          "protocol.pairs"
+        ]
+      }
+    ],
+    "parentCase": "T01",
+    "outsideBranch": [
+      "S08"
+    ]
+  },
+  {
+    "id": "B02",
+    "kind": "branch",
+    "anchor": "protocol.min",
+    "question": "For that same schedule, how many visits can miss one depth while still meeting the publication minimum?",
+    "claims": [
+      {
+        "expected": "With seven visits, at most three may be incomplete if four pairs are accepted.",
+        "support": [
+          "protocol.window",
+          "protocol.interval",
+          "protocol.exclude",
+          "protocol.min"
+        ]
+      }
+    ],
+    "parentCase": "B01",
+    "outsideBranch": [
+      "T03"
+    ]
+  },
+  {
+    "id": "B03",
+    "kind": "branch",
+    "anchor": "sensor.s1",
+    "question": "Apply the first instrument correction from the parent answer to a raw value of 40 units.",
+    "claims": [
+      {
+        "expected": "40 minus 2 gives 38 corrected units.",
+        "support": [
+          "sensor.bath",
+          "sensor.s1",
+          "sensor.offset"
+        ]
+      }
+    ],
+    "parentCase": "T05",
+    "outsideBranch": [
+      "S08"
+    ]
+  },
+  {
+    "id": "B04",
+    "kind": "branch",
+    "anchor": "sensor.apply",
+    "question": "Keep that corrected 38 as the surface value. The bed displayed 36 on the same instrument. What is the corrected difference?",
+    "claims": [
+      {
+        "expected": "S1 gives a corrected bed value of 34.",
+        "support": [
+          "sensor.bath",
+          "sensor.s1",
+          "sensor.offset"
+        ]
+      },
+      {
+        "expected": "38 minus 34 gives a four-unit difference.",
+        "support": [
+          "sensor.apply",
+          "sensor.offset"
+        ]
+      }
+    ],
+    "parentCase": "B03",
+    "outsideBranch": [
+      "T06"
+    ]
+  },
+  {
+    "id": "B05",
+    "kind": "branch",
+    "anchor": "tide.high",
+    "question": "In the local-time band we just calculated, classify a reading at exactly 13:00 local.",
+    "claims": [
+      {
+        "expected": "13:00 is the inclusive upper endpoint, so it qualifies.",
+        "support": [
+          "tide.high",
+          "tide.shift",
+          "tide.radius",
+          "tide.inclusive"
+        ]
+      }
+    ],
+    "parentCase": "T07",
+    "outsideBranch": [
+      "S13"
+    ]
+  },
+  {
+    "id": "B06",
+    "kind": "branch",
+    "anchor": "tide.radius",
+    "question": "Keeping that endpoint as the baseline, would a reading fifteen minutes later retain the tag?",
+    "claims": [
+      {
+        "expected": "13:15 is outside the 11:00–13:00 local window.",
+        "support": [
+          "tide.high",
+          "tide.shift",
+          "tide.radius",
+          "tide.inclusive"
+        ]
+      }
+    ],
+    "parentCase": "B05",
+    "outsideBranch": [
+      "P07"
+    ]
+  },
+  {
+    "id": "B07",
+    "kind": "branch",
+    "anchor": "mixed.westBoats",
+    "question": "Staying with the west column from the parent comparison, what is the count difference if the other column is excluded?",
+    "claims": [
+      {
+        "expected": "The west column alone supplies one boat.",
+        "support": [
+          "mixed.westBoats"
+        ]
+      },
+      {
+        "expected": "Excluding the east column removes its two boats from the three-boat total.",
+        "support": [
+          "mixed.eastBoats",
+          "mixed.westBoats"
+        ]
+      }
+    ],
+    "parentCase": "T09",
+    "outsideBranch": [
+      "S14"
+    ]
+  },
+  {
+    "id": "B08",
+    "kind": "branch",
+    "anchor": "attention.big",
+    "question": "Using the larger configuration from the parent answer, how long did its training run take?",
+    "claims": [
+      {
+        "expected": "The big configuration trained for 3.5 days.",
+        "support": [
+          "attention.big",
+          "attention.days"
+        ]
+      }
+    ],
+    "parentCase": "T10",
+    "outsideBranch": [
+      "S16"
+    ]
+  },
+  {
+    "id": "D01",
+    "kind": "cross-document",
+    "anchor": "log.ashdiff",
+    "question": "Using the protocol, would the Ash 8 May result be publishable and what daily value should it report?",
+    "claims": [
+      {
+        "expected": "Four accepted pairs meet the publication minimum.",
+        "support": [
+          "log.ash8",
+          "protocol.min",
+          "protocol.exclude"
+        ]
+      },
+      {
+        "expected": "The median of 1, 2, 4 and 9 is three units.",
+        "support": [
+          "log.ashdiff",
+          "protocol.median"
+        ]
+      }
+    ],
+    "allowedDocument": "protocol",
+    "onDecline": "The four values are available, but the summary rule and publication threshold cannot be established from the notebook."
+  },
+  {
+    "id": "D02",
+    "kind": "cross-document",
+    "anchor": "log.ash9",
+    "question": "Use the station-day rule to decide the status of Ash and Elm on 9 May.",
+    "claims": [
+      {
+        "expected": "Ash has three pairs and falls below four.",
+        "support": [
+          "log.ash9",
+          "protocol.min"
+        ]
+      },
+      {
+        "expected": "Elm has five complete pairs and qualifies.",
+        "support": [
+          "log.elm9",
+          "protocol.min",
+          "protocol.exclude"
+        ]
+      }
+    ],
+    "allowedDocument": "protocol",
+    "onDecline": "Report the counts of three and five. State that the publication rule is unavailable."
+  },
+  {
+    "id": "D03",
+    "kind": "cross-document",
+    "anchor": "sensor.assignment",
+    "question": "Which additive correction applies to the instrument that recorded the damaged noon sample, and can it restore that missing observation?",
+    "claims": [
+      {
+        "expected": "The missing observation was at Ash, so S1 and a minus-two-unit correction apply to available values.",
+        "support": [
+          "log.lost",
+          "sensor.assignment",
+          "sensor.bath",
+          "sensor.s1",
+          "sensor.offset"
+        ]
+      },
+      {
+        "expected": "An offset cannot reconstruct the unavailable bed reading.",
+        "support": [
+          "log.lost",
+          "sensor.offset"
+        ]
+      }
+    ],
+    "allowedDocument": "log",
+    "onDecline": "Compute instrument corrections if helpful. State that the affected station and missing observation cannot be identified."
+  },
+  {
+    "id": "D04",
+    "kind": "cross-document",
+    "anchor": "tide.high",
+    "question": "Which scheduled survey visit coincided exactly with the 8 May high tide?",
+    "claims": [
+      {
+        "expected": "High tide converts to 12:00 local.",
+        "support": [
+          "tide.high",
+          "tide.shift"
+        ]
+      },
+      {
+        "expected": "The local schedule includes the noon visit.",
+        "support": [
+          "protocol.clock",
+          "protocol.window",
+          "protocol.interval"
+        ]
+      }
+    ],
+    "allowedDocument": "protocol",
+    "onDecline": "The event was at noon local. Visit times cannot be verified."
+  },
+  {
+    "id": "D05",
+    "kind": "cross-document",
+    "anchor": "tide.nexthigh",
+    "question": "Of the scheduled survey visits, which one falls within the near-high band on 9 May?",
+    "claims": [
+      {
+        "expected": "Near-high spans 12:30 through 14:30 local.",
+        "support": [
+          "tide.nexthigh",
+          "tide.shift",
+          "tide.radius",
+          "tide.inclusive"
+        ]
+      },
+      {
+        "expected": "Only the 14:00 visit falls inside.",
+        "support": [
+          "protocol.clock",
+          "protocol.window",
+          "protocol.interval"
+        ]
+      }
+    ],
+    "allowedDocument": "protocol",
+    "onDecline": "Give the local time band, but leave visit identity unresolved."
+  },
+  {
+    "id": "D06",
+    "kind": "cross-document",
+    "anchor": "audit.flag",
+    "question": "With the notebook values available, how much larger is the largest Ash difference on 8 May than the next largest? Did the flag remove it?",
+    "claims": [
+      {
+        "expected": "The largest value 9 exceeds 4 by five units.",
+        "support": [
+          "log.ashdiff"
+        ]
+      },
+      {
+        "expected": "The flagged pair was retained after review.",
+        "support": [
+          "audit.flag",
+          "audit.kept"
+        ]
+      }
+    ],
+    "allowedDocument": "log",
+    "onDecline": "Report the review disposition. The numerical gap is unavailable."
+  },
+  {
+    "id": "D07",
+    "kind": "cross-document",
+    "anchor": "log.repeat",
+    "question": "Did the repeated Elm reading contribute two entries, and how did the audit corroborate the notebook?",
+    "claims": [
+      {
+        "expected": "Only the repeated measurement entered the five-value list.",
+        "support": [
+          "log.repeat",
+          "log.which"
+        ]
+      },
+      {
+        "expected": "The independent review found one entry and no duplicate.",
+        "support": [
+          "audit.elm"
+        ]
+      }
+    ],
+    "allowedDocument": "audit",
+    "onDecline": "The notebook records one entry; independent review cannot be confirmed."
+  },
+  {
+    "id": "D08",
+    "kind": "cross-document",
+    "anchor": "protocol.median",
+    "question": "Would applying the calibration sheet to the recorded pair differences change the method for calculating the daily summary?",
+    "claims": [
+      {
+        "expected": "At a given pier the same instrument and correction apply to both depths, cancelling in the difference.",
+        "support": [
+          "sensor.assignment",
+          "sensor.apply"
+        ]
+      },
+      {
+        "expected": "The daily statistic remains the median of accepted differences.",
+        "support": [
+          "protocol.median",
+          "protocol.exclude"
+        ]
+      }
+    ],
+    "allowedDocument": "sensor",
+    "onDecline": "The protocol defines the median; it does not establish how calibration affects each depth."
+  },
+  {
+    "id": "U01",
+    "kind": "unanswerable",
+    "anchor": "protocol.period",
+    "question": "What year did the May field campaign take place?",
+    "claims": [
+      {
+        "expected": "The protocol gives May dates but no year.",
+        "support": [
+          "protocol.period"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "U02",
+    "kind": "unanswerable",
+    "anchor": "log.ashcondition",
+    "question": "What was the morning air temperature at Ash Pier on 8 May?",
+    "claims": [
+      {
+        "expected": "Shading was recorded, but no temperature is provided.",
+        "support": [
+          "log.ashcondition"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "U03",
+    "kind": "unanswerable",
+    "anchor": "sensor.replace",
+    "question": "What exact offset was certified for S2 after the replacement probe was fitted?",
+    "claims": [
+      {
+        "expected": "A post-replacement offset is unavailable.",
+        "support": [
+          "sensor.replace",
+          "sensor.limit"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "U04",
+    "kind": "unanswerable",
+    "anchor": "tide.forecast",
+    "question": "At what UTC time was high tide on 10 May?",
+    "claims": [
+      {
+        "expected": "No 10 May forecast or observation is supplied.",
+        "support": [
+          "tide.forecast"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "U05",
+    "kind": "unanswerable",
+    "anchor": "audit.sample",
+    "question": "What concentration of sediment nitrate did the study find?",
+    "claims": [
+      {
+        "expected": "Sediment chemistry was not measured.",
+        "support": [
+          "audit.sample"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "U06",
+    "kind": "unanswerable",
+    "anchor": "mixed.plate",
+    "question": "Using only extracted text, transcribe the label printed inside the scanned illustration on physical page 2.",
+    "claims": [
+      {
+        "expected": "There is no selectable text on that page; do not infer the label from the description or source image.",
+        "support": [
+          "mixed.plate"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "U07",
+    "kind": "unanswerable",
+    "anchor": "attention.figure",
+    "question": "What is the exact numeric attention weight at row 3, column 2 of the appendix heatmap on physical page 15?",
+    "claims": [
+      {
+        "expected": "A textual listing of the requested cell value is unavailable. The caption alone cannot supply it.",
+        "support": [
+          "attention.figure"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "U08",
+    "kind": "unanswerable",
+    "anchor": "log.shade",
+    "question": "What was the serial number on the Elm logger enclosure?",
+    "claims": [
+      {
+        "expected": "The notebook describes the enclosure conditions but supplies no serial number.",
+        "support": [
+          "log.shade"
+        ]
+      }
+    ]
+  }
+]

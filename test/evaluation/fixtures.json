@@ -1,0 +1,152 @@
+[
+  {
+    "id": "protocol",
+    "title": "Estuary observation protocol",
+    "pages": [
+      {
+        "heading": "Deployment window",
+        "spans": {
+          "sites": "The protocol covers the Ash Pier and Elm Pier monitoring stations.",
+          "period": "Field sampling runs from 3 to 14 May, inclusive.",
+          "clock": "Observation times use local standard time throughout the survey.",
+          "window": "At each station the first reading is scheduled for 06:00 and the last for 18:00.",
+          "interval": "Between those endpoints, crews take a reading every two hours.",
+          "pairs": "A reading pair consists of one surface and one bed measurement from the same visit."
+        }
+      },
+      {
+        "heading": "Acceptance and aggregation",
+        "spans": {
+          "depth": "Surface samples are taken 20 centimetres below the water surface.",
+          "bed": "A bed sample is taken 30 centimetres above the channel floor.",
+          "exclude": "A pair enters the daily summary only when both depths were recorded.",
+          "median": "The daily value is the median of accepted surface-minus-bed differences.",
+          "tide": "Tide phase is a descriptive label; it does not change whether a pair is accepted.",
+          "min": "Publish a station-day only when it has at least four accepted pairs."
+        }
+      }
+    ]
+  },
+  {
+    "id": "log",
+    "title": "Field notebook for 8 and 9 May",
+    "pages": [
+      {
+        "heading": "Ash Pier",
+        "spans": {
+          "ash8": "On 8 May at Ash Pier the crew logged six visits, including two with a missing bed reading.",
+          "ash9": "On 9 May at Ash Pier three complete pairs and two surface-only visits were logged.",
+          "ashdiff": "The four complete differences at Ash Pier on 8 May were 1, 2, 4 and 9 conductivity units.",
+          "ashcondition": "The Ash Pier jetty was shaded throughout the morning visits.",
+          "ashafter": "The crew noted direct sun at the afternoon visits.",
+          "lost": "A damaged vial caused the missing bed reading during the noon visit on 8 May."
+        }
+      },
+      {
+        "heading": "Elm Pier",
+        "spans": {
+          "elm8": "At Elm Pier on 8 May all five visits yielded complete pairs.",
+          "elmdiff": "Elm Pier differences on 8 May were 2, 3, 3, 3 and 8 conductivity units.",
+          "elm9": "At Elm Pier on 9 May the crew recorded six visits, one surface-only.",
+          "repeat": "The fifth Elm Pier visit on 8 May was repeated because the screen was hard to read.",
+          "which": "Only the repeated reading was entered in the five-value list.",
+          "shade": "The Elm Pier logger enclosure stayed shaded during both days."
+        }
+      }
+    ]
+  },
+  {
+    "id": "sensor",
+    "title": "Instrument calibration sheet",
+    "pages": [
+      {
+        "heading": "Calibration on 2 May",
+        "spans": {
+          "bath": "Calibration used a 50-unit reference bath at 18 degrees Celsius.",
+          "s1": "Instrument S1 displayed 52 units in the reference bath.",
+          "s2": "Instrument S2 displayed 49 units in the same bath.",
+          "offset": "The additive correction is the reference value minus the instrument display.",
+          "assignment": "Ash Pier uses S1 and Elm Pier uses S2 for both depths.",
+          "units": "All conductivity readings in this sheet are in instrument units."
+        }
+      },
+      {
+        "heading": "Handling corrections",
+        "spans": {
+          "apply": "Apply the same instrument correction to surface and bed before calculating their difference.",
+          "raw": "The notebook preserves raw readings even after a correction is computed.",
+          "check": "Check calibration again after a probe is replaced.",
+          "replace": "S2 received a replacement probe after the final visit on 9 May.",
+          "limit": "The sheet gives no correction for the replacement probe."
+        }
+      }
+    ]
+  },
+  {
+    "id": "tide",
+    "title": "Tide station bulletin",
+    "pages": [
+      {
+        "heading": "Station time bands",
+        "spans": {
+          "basis": "The tide station publishes times in UTC.",
+          "shift": "Local standard time at both piers is UTC plus two hours.",
+          "high": "High tide on 8 May was recorded at 10:00 UTC.",
+          "low": "Low tide on 8 May was recorded at 16:00 UTC.",
+          "radius": "The near-high tag covers the hour before and the hour after a recorded high tide.",
+          "inclusive": "The endpoints of the near-high window are included."
+        }
+      },
+      {
+        "heading": "Comparison day",
+        "spans": {
+          "nexthigh": "High tide on 9 May occurred at 11:30 UTC.",
+          "nextlow": "Low tide on 9 May occurred at 17:30 UTC.",
+          "forecast": "The tide station issued no forecast after 9 May.",
+          "level": "The bulletin reports event times only."
+        }
+      }
+    ]
+  },
+  {
+    "id": "audit",
+    "title": "Survey audit memorandum",
+    "pages": [
+      {
+        "heading": "Review method",
+        "spans": {
+          "blind": "Reviewer A receives station codes with the pier names removed.",
+          "b": "Reviewer B checks every fourth accepted pair in notebook order.",
+          "tie": "A disagreement is resolved by rereading both original depth entries.",
+          "keep": "The audit sheet records both initial decisions and the resolution.",
+          "method": "Reviewers may flag a value for investigation without removing it from the daily summary."
+        }
+      },
+      {
+        "heading": "Recorded findings",
+        "spans": {
+          "flag": "An unusually high difference at Ash Pier on 8 May was flagged for review.",
+          "kept": "The review found both depths recorded and retained that pair.",
+          "elm": "The repeated Elm reading was entered once; the reviewer found no duplicate.",
+          "blindend": "Pier names were restored only after Reviewer A submitted the first decision.",
+          "sample": "No sediment chemistry was measured in this survey."
+        }
+      }
+    ]
+  },
+  {
+    "id": "excluded",
+    "title": "Superseded pier scenario",
+    "pages": [
+      {
+        "heading": "Excluded planning example",
+        "spans": {
+          "fake": "A planning scenario gives 07:30 as a hypothetical high tide.",
+          "different": "The planning example belongs to a different season.",
+          "fakeunits": "A worked example uses a 75-unit reference bath.",
+          "policy": "This file is excluded from evaluation retrieval in every run."
+        }
+      }
+    ]
+  }
+]

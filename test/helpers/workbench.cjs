@@ -9,12 +9,14 @@ const extensionDir = path.resolve(__dirname, "../..");
 const uri = fsPath => ({ scheme: "file", fsPath, toString: () => fsPath });
 const disposable = () => ({ dispose() {} });
 
-async function createWorkbench(browser, projectPath) {
+async function createWorkbench(browser, projectPath, { showInputBox } = {}) {
   const panels = [];
   const commands = new Map();
   const notices = [];
   const errors = [];
-  let provider, tree;
+  const secrets = new Map();
+  const promptResponses = [];
+  let clipboard = "", provider, tree, searchTree;
   const server = http.createServer(async (req, res) => {
     try {
       const name = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
@@ -57,7 +59,7 @@ async function createWorkbench(browser, projectPath) {
   }
 
   const api = {
-    env: {}, ViewColumn: { One: 1, Beside: -2 }, Uri: { joinPath: (base, ...parts) => uri(path.join(base.fsPath, ...parts)) },
+    env: { clipboard: { async writeText(value) { clipboard = value; } } }, ViewColumn: { One: 1, Beside: -2 }, Uri: { joinPath: (base, ...parts) => uri(path.join(base.fsPath, ...parts)) },
     workspace: {
       workspaceFolders: [{ uri: uri(projectPath) }], onDidChangeWorkspaceFolders: disposable,
       getConfiguration: () => ({ get: () => 1500 })
@@ -65,12 +67,24 @@ async function createWorkbench(browser, projectPath) {
     commands: {
       registerCommand(id, fn) { commands.set(id, fn); return disposable(); },
       async executeCommand(id, file, editor) {
+        if (id === "drawbridge.searchResults.focus") return;
         if (id !== "vscode.openWith" || editor !== "drawbridge.reader") throw new Error("Unexpected workbench command " + id);
         await openPdf(file.fsPath);
       }
     },
     window: {
-      createTreeView(_id, config) { tree = config.treeDataProvider; return disposable(); },
+      showInputBox: options => promptResponses.length ? promptResponses.shift() : showInputBox(options),
+      showQuickPick: async items => {
+        const response = promptResponses.shift();
+        return typeof response === "function" ? response(items) : response;
+      },
+      showWarningMessage: async () => promptResponses.shift(),
+      registerWebviewViewProvider: disposable,
+      createTreeView(id, config) {
+        if (id === "drawbridge.conversations") tree = config.treeDataProvider;
+        if (id === "drawbridge.searchResults") searchTree = config.treeDataProvider;
+        return disposable();
+      },
       registerCustomEditorProvider(_id, value) { provider = value; return disposable(); },
       registerWebviewPanelSerializer: disposable,
       createWebviewPanel: () => newPanel("chat"),
@@ -86,7 +100,14 @@ async function createWorkbench(browser, projectPath) {
     Module._load = function(name, ...args) { return name === "vscode" ? api : load.call(this, name, ...args); };
     extension = require("../../src/extension.cjs");
   } finally { Module._load = load; }
-  const activate = () => extension.activate({ extensionUri: uri(extensionDir), subscriptions: [] });
+  const activate = () => extension.activate({
+    extensionUri: uri(extensionDir), subscriptions: [],
+    secrets: {
+      get: async name => secrets.get(name),
+      store: async (name, value) => { secrets.set(name, value); },
+      delete: async name => { secrets.delete(name); }
+    }
+  });
   activate();
 
   async function mount(panel) {
@@ -117,7 +138,10 @@ async function createWorkbench(browser, projectPath) {
       await extension.deactivate();
       activate();
     },
-    async history() { return tree.getChildren(); },
+    async history(parent) { return tree.getChildren(parent); },
+    async searchResults() { return searchTree.getChildren(); },
+    respond(...values) { promptResponses.push(...values); },
+    clipboard() { return clipboard; },
     async close() {
       await extension.deactivate();
       await browser.close();

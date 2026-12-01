@@ -5,6 +5,8 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const puppeteer = require("puppeteer-core");
 const { createWorkbench } = require("./helpers/workbench.cjs");
+const { checkBranches } = require("./branch-browser.cjs");
+const testApiKey = "test-only-drawbridge-browser-key";
 
 async function waitUntil(condition) {
   const deadline = Date.now() + 10000;
@@ -28,6 +30,74 @@ async function checkOccurrence(page) {
   assert.ok(delta < 1, "The highlight must cover the second occurrence to within one CSS pixel.");
 }
 
+async function checkDeepSeek(app, chat, quote, root) {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  const answer = "The selection identifies the west bank [E1].";
+  const question = "Which bank is named in this passage?";
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    const event = { choices: [{ delta: { content: answer }, finish_reason: "stop" }] };
+    return new Response("data: " + JSON.stringify(event) + "\n\ndata: [DONE]\n\n",
+      { headers: { "Content-Type": "text/event-stream" } });
+  };
+  try {
+    await chat.bringToFront();
+    assert.equal(await chat.$eval("#provider", el => el.value), "simulator");
+    assert.equal(await chat.$eval("#provider-disclosure", el => el.hidden), true);
+    await chat.select("#provider", "deepseek");
+    const disclosure = await chat.waitForSelector("#provider-disclosure", { visible: true });
+    assert.match(await disclosure.evaluate(el => el.textContent), /question.*selected passage.*completed DeepSeek questions and answers/);
+    await chat.type("#question", question);
+    await chat.click("#send");
+    const lastTurn = "article:last-child";
+    const waitForMissingKey = q => chat.waitForFunction(text => {
+      const turn = document.querySelector("article:last-child")?.textContent ?? "";
+      return turn.includes(text) && turn.includes("Failed") && turn.includes("DeepSeek API key");
+    }, {}, q);
+    await waitForMissingKey(question);
+    assert.equal(requests.length, 0);
+
+    await chat.click("#set-deepseek-key");
+    await waitUntil(() => app.notices.includes("DeepSeek API key saved."));
+    assert.equal(requests.length, 0);
+    const retry = await chat.waitForSelector(lastTurn + " button");
+    assert.equal(await retry.evaluate(el => el.textContent), "Retry with DeepSeek");
+    await retry.click();
+    await chat.waitForFunction(text => document.querySelector("article:last-child .answer")?.textContent === text, {}, answer);
+    await chat.waitForFunction(() => document.querySelector("article:last-child p")?.textContent.includes("DeepSeek · Completed"));
+    assert.equal(await chat.$eval(lastTurn + " .citation", el => el.textContent), "[E1]");
+    assert.ok(await chat.$$eval(lastTurn + " button", buttons => buttons.some(el => el.textContent === "Selected passage · page 1")));
+    assert.equal(requests.length, 1);
+    const [{ url, options }] = requests;
+    assert.equal(url, "https://api.deepseek.com/chat/completions");
+    assert.equal(new Headers(options.headers).get("Authorization"), "Bearer " + testApiKey);
+    const body = JSON.parse(options.body);
+    assert.deepEqual(body.messages.map(message => message.role), ["system", "user"]);
+    const sent = JSON.parse(body.messages.at(-1).content);
+    assert.equal(sent.selectedPassage, quote);
+    assert.equal(sent.question, question);
+    assert.ok(sent.evidence.length > 0 && sent.evidence.every(item => /^E\d+$/.test(item.id) && typeof item.text === "string"));
+    assert.ok(!options.body.includes("Mixed pages.pdf"));
+
+    await app.commands.get("drawbridge.removeDeepSeekApiKey")();
+    const followup = "What else can we learn from the passage?";
+    await chat.type("#question", followup);
+    await chat.click("#send");
+    await waitForMissingKey(followup);
+    assert.equal(requests.length, 1);
+    const saved = await fs.readFile(path.join(root, ".drawbridge", "project.json"), "utf8");
+    const webview = await chat.evaluate(() => document.documentElement.outerHTML + sessionStorage.getItem("view"));
+    for (const content of [options.body, saved, webview]) {
+      assert.ok(!content.includes(path.basename(root)), "An absolute project path was exposed.");
+      assert.ok(!content.includes(testApiKey), "A key was exposed outside its authorization header.");
+    }
+    console.log("Verified DeepSeek disclosure, key setup and removal, retry, and the selected-passage request with a mocked response.");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 async function smoke() {
   const [executablePath, paper] = process.argv.slice(2);
   if (!executablePath) throw new Error("Pass the local Chrome or Edge executable path, followed by an optional selectable public PDF.");
@@ -37,7 +107,12 @@ async function smoke() {
     await fs.cp(path.join(__dirname, "fixtures", "project"), root, { recursive: true,
       filter: name => path.basename(name) !== ".drawbridge" });
     browser = await puppeteer.launch({ executablePath, headless: true, pipe: true, protocolTimeout: 20000 });
-    app = await createWorkbench(browser, root);
+    app = await createWorkbench(browser, root, {
+      async showInputBox(options) {
+        assert.equal(options.password, true);
+        return testApiKey;
+      }
+    });
     const file = path.join(root, "papers", "Mixed pages.pdf");
     const reader = await app.openPdf(file);
     await ready(reader);
@@ -80,7 +155,7 @@ async function smoke() {
     await app.commands.get("drawbridge.openConversation")(record.id);
     chat = await app.mount(app.panels.at(-1));
     await chat.waitForSelector("article button");
-    await chat.click("article button");
+    await chat.click("#jump");
     await reader.bringToFront();
     await reader.waitForSelector(".mark.active");
     assert.equal(await reader.$eval("#page-number", el => el.value), "1");
@@ -99,7 +174,9 @@ async function smoke() {
     console.log("Restored the PDF citation at two zoom levels and after a reload.");
     await app.restart();
     const [restored] = await app.history();
-    assert.deepEqual(restored, record);
+    const openedRecord = structuredClone(record);
+    openedRecord.turns[0].attempts.at(-1).unread = false;
+    assert.deepEqual(restored, openedRecord);
     await app.commands.get("drawbridge.openConversation")(restored.id);
     chat = await app.mount(app.panels.at(-1));
     await chat.waitForSelector("article button");
@@ -108,6 +185,7 @@ async function smoke() {
     const reopened = app.panels.at(-1).page;
     await reopened.waitForSelector(".mark.active");
     await checkOccurrence(reopened);
+    await checkDeepSeek(app, chat, quote, root);
     await fs.appendFile(file, "\n% changed revision\n");
     await chat.bringToFront();
     await chat.click("#jump");
@@ -124,6 +202,7 @@ async function smoke() {
         article.textContent.includes(q) && article.textContent.includes("Completed")), {}, question);
     }
     assert.deepEqual((await app.history()).at(-1).turns.map(turn => turn.question), ["Where do I begin?", "What comes next?"]);
+    await checkBranches(app, empty);
     const invalid = path.join(root, "papers", "Invalid.pdf");
     await fs.writeFile(invalid, "Incomplete PDF");
     const badReader = await app.openPdf(invalid);
@@ -145,6 +224,9 @@ async function smoke() {
       }
       console.log("Rendered all " + count + " pages of the supplied paper.");
     }
+    await require("./reading-browser.cjs").verifyReadingLibrary(app, root, waitUntil);
+    await require("./keyboard-browser.cjs").verifyKeyboard(app, root, waitUntil);
+    if (process.env.DRAWBRIDGE_TEST_WINDOWS_OCR === "1") await require("./ocr-browser.cjs").verifyWindowsOcr(app, root);
     assert.deepEqual(app.errors, []);
     console.log("Passed with " + await browser.version() + " · mixed pages, exact selection, background answer, source jump, zoom, split, reload and replacement.");
   } catch (error) {

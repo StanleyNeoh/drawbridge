@@ -9,3 +9,13 @@ article { border-top: 1px solid var(--vscode-widget-border, currentColor); }
 label { display: block; font-weight: bold; margin-bottom: .4em; }
 textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; margin-bottom: .6em; }
 #status { color: var(--vscode-descriptionForeground); }
+.citation { padding: 0 .1em; color: var(--vscode-textLink-foreground); text-decoration: underline; background: transparent; }
+.provider-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5em; margin-bottom: .6em; }
+.provider-controls label { margin: 0; }
+#provider-disclosure { color: var(--vscode-descriptionForeground); margin: .5em 0 .8em; }
+.answer .strong, .answer .heading { font-weight: bold; }
+.answer .emph, .answer .block_quote { font-style: italic; }
+.answer .code { font-family: var(--vscode-editor-font-family, monospace); }
+.answer .link { text-decoration: underline; }
+.answer mark { background: var(--vscode-editor-findMatchHighlightBackground, #ffe3a2); color: inherit; border-bottom: 1px solid currentColor; }
+.answer [data-branch] { cursor: pointer; }

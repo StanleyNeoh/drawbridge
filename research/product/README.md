@@ -2,7 +2,7 @@
 
 **Status** · Proposed MVP requirements for review, 1 December 2026. The brainstorm defines the requested behavior. Decisions below that need product or pilot confirmation are marked as proposed. The [delivery backlog](TODO.md) maps every requirement to implementation and verification tasks.
 
-**Implementation · 2 December 2026.** The first development build opens project PDFs, saves passage-linked questions and streams local simulated answers. The project includes a runnable sample and separate checks for the browser and native Windows workbench. [Development build](../../README.md) · [Verification record](../../test/README.md)
+**Implementation · 2 December 2026.** The Windows build supports passage-linked questions, nested answer branches, both native chat placements, saved reading and library organization, opt-in local OCR, and DeepSeek with per-question evidence controls. The test suite exercises the packaged extension on Windows and measures retrieval against a public corpus. The second-computer run, participant studies, funded model comparison and release signoff remain open. [Run the build](../../README.md) · [Verification record](../../test/README.md) · [Decisions](decisions.md) · [Evaluation](evaluation.md)
 
 ## Product and release outcome
 
@@ -12,7 +12,7 @@ The proposed first pilot audience is individual technical readers already comfor
 
 Thinket documents PDF passage questions, source jumps from history and highlighted-answer branching. Test the complete saved workflow side by side, with emphasis on whether readers can reopen the exact PDF passage and nested answer spans, carry the project folder across Windows computers, and see which evidence was authorized and used. The value of that combination is a comparative pilot hypothesis. [Thinket features](https://thinket.ai/en/features)
 
-Initial scope is desktop Windows, PDFs stored inside the selected local folder, individual projects, and native workbench layout. OCR, additional resource formats and pastable branch references are future scope. Other operating systems, hosted collaboration and project sync would need separate requirements.
+The MVP targets desktop Windows, PDFs stored inside one local folder, individual projects and the native workbench layout. The development build also implements two items from the future milestones, opt-in Windows OCR and pastable branch references. The next resource format awaits pilot evidence. Other operating systems, hosted collaboration and project sync would need separate requirements.
 
 | Requirement | Scope and observable result |
 | --- | --- |
@@ -72,7 +72,7 @@ Search settings and cloud transfer are separate confirmations. Document contents
 
 ## Acceptance and release gates
 
-- **Working loop.** Run the main reading workflow in an actual Windows Extension Development Host with a real selectable-text paper. Validate source and answer anchors across zoom, splits, reload, chat moves and reopened windows. Repeat interruption, explicit cancel, two concurrent window attempts, and portability to a second Windows machine. Include path replacement, duplicate digest, excluded subfolder, scanned page, missing PDF and nested branch fixtures. The consultant verified selected behaviors in headless Chromium with a mocked VS Code bridge. Native Windows workbench and two-device portability remain unverified. [Windows feasibility report](../consultant/windows-extension/README.md)
+- **Working loop.** The packaged extension opened a public paper in the Windows Extension Development Host, kept the reader usable during generation, branched from selected answer text and returned to its PDF passage. Windows fixtures also cover interrupted writes, ownership conflicts, file moves and replacements, duplicate digests, excluded subfolders, scanned pages and nested branches. Portability on a second Windows computer awaits verification. [Current verification record](../../test/README.md) · [Original Windows feasibility report](../consultant/windows-extension/README.md)
 - **Usability.** Compare a Secondary Side Bar contribution and adjacent editor tabs on clean and altered Windows profiles, with common laptop widths and display scaling. Measure end-to-end completion, focus continuity, discovery of show/move commands, restoration and reading/composer width. Use the layout report's thresholds as pilot hypotheses and make a recorded decision before adding custom docking. [VS Code layout research](../consultant/vscode-layout/README.md)
 - **Model and retrieval.** Run the proposed 60-question corpus using both gold text and app retrieval on public fixtures. Proposed quality gates are 85% complete/correct on answerable questions, 95% citation precision, 90% material-claim coverage, 90% correct abstention, and 100% deterministic privacy, permission and citation-routing fixtures. Compare cost per correct grounded answer. Initial hosted targets are p95 ≤8 seconds to first useful text and ≤30 seconds to completion. These are pilot hypotheses and were not measured in the consultant research. [AI deployment research](../consultant/ai-models/README.md)
 - **Accessibility and isolation.** Complete the core loop with keyboard-only navigation and screen reader output, including observable unread, permission and error states. Verify focus remains in the reader on completion. Confirm revoked approvals, excluded resources, outside-root canonical paths, unsafe URL schemes, and provider/search request payloads at the transport boundary.
@@ -80,6 +80,8 @@ Search settings and cloud transfer are separate confirmations. Document contents
 ## Open decisions
 
 Discuss these one at a time. Record evidence, the choice, what works, and the concrete risk or follow-up to test. Keep scope changes visible in the brainstorm and backlog.
+
+The development decision register records the search permission matrix, shutdown behavior, selected search API and the checks still needed before release. [Decisions and verification](decisions.md)
 
 | ID | Decision and proposed starting point |
 | --- | --- |

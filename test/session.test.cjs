@@ -45,7 +45,7 @@ test("each question is on disk before dispatch, streams locally, and reopens aft
     async *generate(input, options) {
       const disk = JSON.parse(await fs.readFile(store.file, "utf8"));
       const pending = disk.conversations[0].turns.at(-1);
-      dispatches.push([pending.question, pending.attempts.at(-1).status]);
+      dispatches.push([pending.question, pending.attempts.at(-1).status, options.provider]);
       yield* simulatedAnswer(input, options);
     },
     delayMs: () => 0, changed: (id, partial) => { if (partial) updates.push(id); }
@@ -56,11 +56,12 @@ test("each question is on disk before dispatch, streams locally, and reopens aft
   await session.submit("root", source, "What follows?", "q2");
   await session.jobs.values().next().value.done;
   await session.submit("root", source, "What follows?", "q2");
-  assert.deepEqual(dispatches, [["Why?", "Running"], ["What follows?", "Running"]]);
+  assert.deepEqual(dispatches, [["Why?", "Running", "simulator"], ["What follows?", "Running", "simulator"]]);
   assert.ok(updates.length >= 2);
   const saved = session.chat("root");
   assert.equal(saved.turns.length, 2);
   const firstAnswer = saved.turns[0].attempts[0].answer;
+  assert.equal(saved.turns[0].attempts[0].provider, "simulator");
   assert.match(firstAnswer.text, /a quote/);
   assert.equal(firstAnswer.citesSource, true);
   assert.ok(saved.source.resourceId);
@@ -119,6 +120,52 @@ test("a failed adapter leaves its question available to retry", async t => {
   assert.equal(turn.question, "Why?");
   assert.equal(turn.attempts[0].status, "Failed");
   assert.match(turn.attempts[0].error, /Simulated/);
+});
+
+test("DeepSeek requests include only the last six completed DeepSeek exchanges preceding this turn", async t => {
+  const store = await ProjectStore.open(await temp(t));
+  const requests = [];
+  const session = new Session(store, {
+    async *generate(input, { provider }) {
+      requests.push({ question: input.question, history: input.history, provider });
+      yield "Reply to " + input.question;
+    }
+  });
+  t.after(() => session.close());
+
+  const completed = (question, provider) => ({ id: question, question, attempts: [{
+    id: question + "-attempt", status: "Completed", provider, answer: { id: question + "-answer", text: "Reply to " + question }
+  }] });
+  const failed = (question, provider) => ({ id: question, question, attempts: [{
+    id: question + "-attempt", status: "Failed", provider, error: "Request interrupted"
+  }] });
+  const past = Array.from({ length: 7 }, (_, i) => completed("Past " + i, "deepseek"));
+  await store.change(snapshot => {
+    snapshot.conversations.push(
+      { id: "current", source: null, turns: [...past, completed("Local exchange", "simulator"), completed("Legacy exchange"),
+        failed("Unanswered", "deepseek"), failed("Retry me", "simulator"), completed("Later exchange", "deepseek")] },
+      { id: "other", source: null, turns: [completed("Other chat", "deepseek")] }
+    );
+    return true;
+  });
+
+  await assert.rejects(session.retry("current", "Retry me", "Retry me-attempt", "unknown"), /provider/);
+  await session.retry("current", "Retry me", "Retry me-attempt", "deepseek");
+  await session.jobs.values().next().value.done;
+  const retried = session.chat("current").turns.find(turn => turn.id === "Retry me");
+  assert.deepEqual(retried.attempts.map(attempt => attempt.provider), ["simulator", "deepseek"]);
+
+  await assert.rejects(session.submit("current", null, "Next", "next", "unknown"), /provider/);
+  await session.submit("current", null, "Next", "next", "deepseek");
+  await session.jobs.values().next().value.done;
+  assert.equal(session.chat("current").turns.at(-1).attempts[0].provider, "deepseek");
+  const history = questions => questions.flatMap(question => [
+    { role: "user", content: question }, { role: "assistant", content: "Reply to " + question }
+  ]);
+  assert.deepEqual(requests, [
+    { question: "Retry me", provider: "deepseek", history: history(["Past 1", "Past 2", "Past 3", "Past 4", "Past 5", "Past 6"]) },
+    { question: "Next", provider: "deepseek", history: history(["Past 3", "Past 4", "Past 5", "Past 6", "Retry me", "Later exchange"]) }
+  ]);
 });
 
 test("a second host cannot interrupt a live owner; process death enables recovery and in-place retry", async t => {

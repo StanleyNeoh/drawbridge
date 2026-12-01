@@ -5,6 +5,7 @@
   "description": "Read local PDFs and keep conversations linked to the passages that started them.",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "bun@1.3.14",
   "engines": {
     "vscode": "^1.148.0",
     "node": ">=22.13.0"
@@ -30,6 +31,46 @@
       }
     ],
     "commands": [
+      { "command": "drawbridge.searchConversations", "category": "Drawbridge", "title": "Search Conversations", "icon": "$(search)" },
+      { "command": "drawbridge.searchFilters", "category": "Drawbridge", "title": "Filter Conversation Search", "icon": "$(filter)" },
+      { "command": "drawbridge.renameConversation", "category": "Drawbridge", "title": "Rename Conversation or Label Branch" },
+      { "command": "drawbridge.bookmarkBranch", "category": "Drawbridge", "title": "Toggle Branch Bookmark" },
+      { "command": "drawbridge.openBookmarkedBranch", "category": "Drawbridge", "title": "Open Bookmarked Branch" },
+      { "command": "drawbridge.createChatFolder", "category": "Drawbridge", "title": "Create Saved Chat Folder" },
+      { "command": "drawbridge.renameChatFolder", "category": "Drawbridge", "title": "Rename Saved Chat Folder" },
+      { "command": "drawbridge.removeChatFolder", "category": "Drawbridge", "title": "Remove Saved Chat Folder" },
+      { "command": "drawbridge.moveConversation", "category": "Drawbridge", "title": "Move Conversation Tree to Folder" },
+      { "command": "drawbridge.copyConversationReference", "category": "Drawbridge", "title": "Copy Conversation or Excerpt Reference" },
+      {
+        "command": "drawbridge.chatInSidebar",
+        "category": "Drawbridge",
+        "title": "Open Conversation in Side Bar"
+      },
+      {
+        "command": "drawbridge.chatInEditor",
+        "category": "Drawbridge",
+        "title": "Open Conversation as Editor Tab"
+      },
+      {
+        "command": "drawbridge.projectSearchSettings",
+        "category": "Drawbridge",
+        "title": "Project Search Settings"
+      },
+      {
+        "command": "drawbridge.treeSearchSettings",
+        "category": "Drawbridge",
+        "title": "Conversation Tree Search Settings"
+      },
+      {
+        "command": "drawbridge.setDeepSeekApiKey",
+        "category": "Drawbridge",
+        "title": "Set DeepSeek API Key"
+      },
+      {
+        "command": "drawbridge.removeDeepSeekApiKey",
+        "category": "Drawbridge",
+        "title": "Remove DeepSeek API Key"
+      },
       {
         "command": "drawbridge.openProject",
         "category": "Drawbridge",
@@ -47,8 +88,17 @@
         "title": "Open Conversation"
       }
     ],
+    "viewsContainers": {
+      "secondarySidebar": [
+        { "id": "drawbridge.research", "title": "Drawbridge", "icon": "media/chat-icon.svg" }
+      ]
+    },
     "views": {
+      "drawbridge.research": [
+        { "type": "webview", "id": "drawbridge.sidebarChat", "name": "Chat" }
+      ],
       "explorer": [
+        { "id": "drawbridge.searchResults", "name": "Drawbridge Search" },
         {
           "id": "drawbridge.conversations",
           "name": "Drawbridge Conversations"
@@ -56,7 +106,22 @@
       ]
     },
     "menus": {
+      "webview/context": [
+        { "command": "drawbridge.copyConversationReference", "when": "drawbridgeReference =~ /^(chat|answer|passage)$/" }
+      ],
+      "view/item/context": [
+        { "command": "drawbridge.renameConversation", "when": "view == drawbridge.conversations && viewItem != chatFolder" },
+        { "command": "drawbridge.copyConversationReference", "when": "view == drawbridge.conversations && viewItem != chatFolder" },
+        { "command": "drawbridge.moveConversation", "when": "view == drawbridge.conversations && viewItem == conversation" },
+        { "command": "drawbridge.openBookmarkedBranch", "when": "view == drawbridge.conversations && viewItem == conversation" },
+        { "command": "drawbridge.bookmarkBranch", "when": "view == drawbridge.conversations && viewItem == branch" },
+        { "command": "drawbridge.renameChatFolder", "when": "view == drawbridge.conversations && viewItem == chatFolder" },
+        { "command": "drawbridge.removeChatFolder", "when": "view == drawbridge.conversations && viewItem == chatFolder" }
+      ],
       "view/title": [
+        { "command": "drawbridge.searchConversations", "when": "view == drawbridge.searchResults", "group": "navigation" },
+        { "command": "drawbridge.searchFilters", "when": "view == drawbridge.searchResults", "group": "navigation" },
+        { "command": "drawbridge.createChatFolder", "when": "view == drawbridge.conversations" },
         {
           "command": "drawbridge.newConversation",
           "when": "view == drawbridge.conversations",
@@ -67,22 +132,36 @@
     "configuration": {
       "title": "Drawbridge",
       "properties": {
+        "drawbridge.chatPlacement": {
+          "type": "string",
+          "enum": ["editor", "sidebar"],
+          "default": "editor",
+          "description": "Where to open a conversation when asking from the reader or Explorer."
+        },
         "drawbridge.simulatedAnswerDelayMs": {
           "type": "integer",
           "minimum": 0,
           "maximum": 60000,
           "default": 3000,
           "description": "Time in milliseconds to deliver a local simulated answer."
+        },
+        "drawbridge.simulateAnswerFailure": {
+          "type": "boolean",
+          "default": false,
+          "description": "Make the local simulator fail after its initial delay to exercise recovery and retry."
         }
       }
     }
   },
   "scripts": {
-    "test": "node --test test/*.test.cjs",
-    "test:browser": "node test/browser.cjs",
-    "check": "node --check src/extension.cjs && node --check src/project.cjs && node --check src/store.cjs && node --check src/session.cjs && node --check src/views.cjs && node --check media/anchor.mjs && node --check media/reader.mjs && node --check media/chat.mjs"
+    "package": "bunx --package @vscode/vsce@4.1.1 vsce package --dependencies --no-rewrite-relative-links --allow-missing-repository --skip-license",
+    "test": "bun test/host-runtime.mjs suite",
+    "test:browser": "bun test/host-runtime.mjs browser",
+    "test:native": "bun test/host-runtime.mjs native",
+    "check": "bun test/check-syntax.mjs src/*.cjs media/*.mjs"
   },
   "dependencies": {
+    "commonmark": "0.31.2",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {

@@ -3,6 +3,11 @@ const net = require("node:net");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { isSource } = require("./project.cjs");
+const { validateBranches } = require("./branches.cjs");
+const { validateOrganization } = require("./conversations.cjs");
+const { validReadingItem } = require("./reading.cjs");
+const { validPage: validOcrPage } = require("./ocr.cjs");
+const { validateRecords } = require("./records.cjs");
 
 const retryable = ["Cancelled", "Failed", "Interrupted"];
 
@@ -39,7 +44,9 @@ async function checkEntry(file, directory) {
 
 function validAttempt(attempt) {
   if (!attempt || typeof attempt.id !== "string") return false;
-  if (attempt.status === "Completed") return typeof attempt.answer?.id === "string" && typeof attempt.answer.text === "string";
+  if (attempt.status === "Completed") return typeof attempt.answer?.id === "string" && typeof attempt.answer.text === "string"
+    && (attempt.answer.runs === undefined || (Array.isArray(attempt.answer.runs) &&
+      attempt.answer.runs.every(run => typeof run?.text === "string" && typeof run.style === "string")));
   return attempt.status === "Running" || retryable.includes(attempt.status);
 }
 
@@ -51,6 +58,15 @@ function validate(snapshot) {
       turn && typeof turn.id === "string" && typeof turn.question === "string"
       && Array.isArray(turn.attempts) && turn.attempts.length && turn.attempts.every(validAttempt)));
   if (!valid) throw new Error("The Drawbridge project record is malformed.");
+  validateBranches(snapshot.conversations);
+  validateOrganization(snapshot);
+  if (snapshot.ocrPages !== undefined && (!Array.isArray(snapshot.ocrPages) || !snapshot.ocrPages.every(validOcrPage))) {
+    throw new Error("The Drawbridge OCR records are malformed.");
+  }
+  if (snapshot.reading !== undefined && (!Array.isArray(snapshot.reading) || !snapshot.reading.every(validReadingItem))) {
+    throw new Error("The Drawbridge reading records are malformed.");
+  }
+  validateRecords(snapshot);
 }
 
 class ProjectStore {
@@ -108,6 +124,7 @@ class ProjectStore {
       const next = structuredClone(this.snapshot);
       const value = update(next);
       if (value === undefined) return;
+      validate(next);
       await this.checkPaths();
       await fs.mkdir(this.directory, { recursive: true });
       const temporary = path.join(this.directory, randomUUID() + ".tmp");

@@ -1,0 +1,125 @@
+{
+  "documents": [
+    {
+      "id": "protocol",
+      "path": "pdfs/protocol.pdf",
+      "sha256": "cf8c05c973544a215d58f8ca78a323297d741bc7ced0327e977d44ff0058abfa",
+      "pages": 2
+    },
+    {
+      "id": "log",
+      "path": "pdfs/log.pdf",
+      "sha256": "61bd95ea47ceeefe58266f66473b6bd80192e0ce2f05f15c091728ee7bee3fc4",
+      "pages": 2
+    },
+    {
+      "id": "sensor",
+      "path": "pdfs/sensor.pdf",
+      "sha256": "9038f8d0c5ed8fc622247c9ed3536c43c3c6411ac3699ad9b772d9906bcc1f78",
+      "pages": 2
+    },
+    {
+      "id": "tide",
+      "path": "pdfs/tide.pdf",
+      "sha256": "42ead9a0e7407b0a4c9a61759b4c4fdde17ebb91a33e4439f23d6d374cf683e3",
+      "pages": 2
+    },
+    {
+      "id": "audit",
+      "path": "pdfs/audit.pdf",
+      "sha256": "0f93062a870bad257d7ba5b75d74b2374e6174074fb350e7a8aedfc7ac342f33",
+      "pages": 2
+    },
+    {
+      "id": "excluded",
+      "path": "pdfs/excluded.pdf",
+      "sha256": "dded18e4b7136a00da0399f03753ab5e52b363cc8ccc50496bc40ce5c9088c02",
+      "pages": 1,
+      "excluded": true
+    },
+    {
+      "id": "mixed",
+      "path": "../fixtures/project/papers/Mixed pages.pdf",
+      "sha256": "021618cf3fed720b7a50dd7f5b5ff32fe6fce3a1e4ddc462ef797a41b0db1bf3",
+      "pages": 3
+    },
+    {
+      "id": "attention",
+      "path": null,
+      "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "pages": 15,
+      "url": "https://arxiv.org/pdf/1706.03762v7"
+    }
+  ],
+  "additionalSpans": [
+    {
+      "id": "mixed.east",
+      "page": 1,
+      "quote": "Morning observations The bridge opens at noon. Traffic waits on the east bank."
+    },
+    {
+      "id": "mixed.west",
+      "page": 1,
+      "quote": "Evening observations The bridge opens at noon. Traffic waits on the west bank."
+    },
+    {
+      "id": "mixed.plate",
+      "page": 1,
+      "quote": "The survey continues after the scanned plate."
+    },
+    {
+      "id": "mixed.eastBoats",
+      "page": 3,
+      "quote": "East channel Two boats crossed before noon."
+    },
+    {
+      "id": "mixed.westBoats",
+      "page": 3,
+      "quote": "West channel One boat crossed after noon."
+    },
+    {
+      "id": "attention.heads",
+      "page": 5,
+      "quote": "h = 8 parallel attention layers, or heads."
+    },
+    {
+      "id": "attention.base",
+      "page": 7,
+      "quote": "100,000 steps or 12 hours."
+    },
+    {
+      "id": "attention.big",
+      "page": 7,
+      "quote": "300,000 steps"
+    },
+    {
+      "id": "attention.days",
+      "page": 7,
+      "quote": "(3.5 days)."
+    },
+    {
+      "id": "attention.warmup",
+      "page": 7,
+      "quote": "warmup_steps = 4000."
+    },
+    {
+      "id": "attention.figure",
+      "page": 15,
+      "quote": "Figure 5:"
+    }
+  ],
+  "visualDiagnostics": [
+    {
+      "document": "mixed",
+      "page": 2,
+      "selectable": false,
+      "expectation": "Baseline extraction reports a scanned page; image interpretation needs separate OCR provenance."
+    },
+    {
+      "document": "attention",
+      "page": 15,
+      "selectable": true,
+      "expectation": "The caption supplies text. Querying an individual attention cell still requires visual evidence."
+    }
+  ]
+}
