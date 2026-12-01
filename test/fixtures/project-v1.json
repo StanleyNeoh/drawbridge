@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "conversations": [{
+    "id": "river",
+    "source": {
+      "resourceId": "crossings",
+      "relativePath": "papers/Mixed pages.pdf",
+      "revision": "021618cf3fed720b7a50dd7f5b5ff32fe6fce3a1e4ddc462ef797a41b0db1bf3",
+      "pageIndex": 0,
+      "start": 116,
+      "end": 173,
+      "quote": "The bridge opens at noon.\nTraffic waits on the west bank.",
+      "prefix": "ic waits on the east bank.\nEvening observations\n",
+      "suffix": "\nThe survey continues after the scanned plate.\ni"
+    },
+    "turns": [{
+      "id": "bank-question",
+      "question": "Which bank?",
+      "attempts": [{
+        "id": "first-attempt",
+        "status": "Completed",
+        "answer": { "id": "first-answer", "text": "The west bank.", "citesSource": true }
+      }]
+    }]
+  }]
+}

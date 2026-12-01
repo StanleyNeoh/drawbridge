@@ -1,0 +1,68 @@
+%PDF-1.5
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 1 << /S /D >>] >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 9 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<<  /Length 381 >>
+stream
+BT /F1 24 Tf 22 TL 50 730 Td (River crossings) Tj ET
+BT /F1 14 Tf 22 TL 50 660 Td (Morning observations) Tj T* (The bridge opens at noon.) Tj T* (Traffic waits on the east bank.) Tj T* (Evening observations) Tj T* (The bridge opens at noon.) Tj T* (Traffic waits on the west bank.) Tj T* (The survey continues after the scanned plate.) Tj ET
+BT /F1 14 Tf 22 TL 302 30 Td (i) Tj ET
+
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Plate 8 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<<  /Length 36 >>
+stream
+q 405 0 0 135 100 375 cm /Plate Do Q
+endstream
+endobj
+8 0 obj
+<< /Type /XObject /Subtype /Image /Width 27 /Height 9 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter [/ASCIIHexDecode /FlateDecode] /Length 121 >>
+stream
+789cfbf0011f90000230f9014a82191f6004940b252530a43ea04b210c81982df14102aa1faa1acd58093429097429090cb7c15d881300005591acf9>
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<<  /Length 296 >>
+stream
+BT /F1 24 Tf 22 TL 50 730 Td (River crossings, continued) Tj ET
+BT /F1 14 Tf 22 TL 50 650 Td (East channel) Tj T* (Two boats crossed) Tj T* (before noon.) Tj ET
+BT /F1 14 Tf 22 TL 325 650 Td (West channel) Tj T* (One boat crossed) Tj T* (after noon.) Tj ET
+BT /F1 14 Tf 22 TL 302 30 Td (2) Tj ET
+
+endstream
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000112 00000 n 
+0000000181 00000 n 
+0000000251 00000 n 
+0000000377 00000 n 
+0000000810 00000 n 
+0000000942 00000 n 
+0000001029 00000 n 
+0000001335 00000 n 
+0000001462 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+1811
+%%EOF

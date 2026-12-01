@@ -1,0 +1,13 @@
+body { height: 100vh; margin: 0; padding: 0; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: .5em; padding: .6em; }
+#page-number { width: 5ch; }
+#status { margin: 0; padding: .4em .8em; }
+#status:empty { display: none; }
+#viewport { overflow: auto; flex: 1; min-height: 0; }
+#surface { position: relative; margin-inline: auto; background: white; }
+canvas { display: block; }
+#highlights { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.mark { position: absolute; border: 0; padding: 0; background: rgba(245, 191, 35, .4); pointer-events: none; }
+.mark.active { outline: 1px solid #775300; }
+button.mark::after { content: ""; position: absolute; top: 0; right: 0; width: 8px; height: 8px; background: #795200; pointer-events: auto; cursor: pointer; }
+@media (forced-colors: active) { .mark { outline: 1px solid Highlight; } button.mark::after { background: Highlight; } }

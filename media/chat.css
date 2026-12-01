@@ -1,0 +1,11 @@
+body { padding: 0 1em; }
+main { max-width: 48rem; margin: 1em auto; }
+h1 { font-size: 1.25rem; }
+h2 { font-size: 1rem; }
+section, article { margin-block: 1em; }
+blockquote { border-inline-start: 3px solid var(--vscode-textBlockQuote-border); margin: .5em 0; padding: .4em .8em; }
+blockquote, .answer, h1, h2 { white-space: pre-wrap; overflow-wrap: anywhere; }
+article { border-top: 1px solid var(--vscode-widget-border, currentColor); }
+label { display: block; font-weight: bold; margin-bottom: .4em; }
+textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; margin-bottom: .6em; }
+#status { color: var(--vscode-descriptionForeground); }

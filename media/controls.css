@@ -1,0 +1,8 @@
+body { color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif); }
+button, input, select, textarea { font: inherit; border: 1px solid var(--vscode-contrastBorder, transparent); border-radius: 2px; padding: .35em .6em; }
+button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; }
+button:hover:enabled { background: var(--vscode-button-hoverBackground); }
+button:disabled { opacity: .55; cursor: default; }
+input, select, textarea { color: var(--vscode-input-foreground); background: var(--vscode-input-background); }
+:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+[hidden] { display: none !important; }

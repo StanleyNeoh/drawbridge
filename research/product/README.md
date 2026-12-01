@@ -2,6 +2,8 @@
 
 **Status** · Proposed MVP requirements for review, 1 December 2026. The brainstorm defines the requested behavior. Decisions below that need product or pilot confirmation are marked as proposed. The [delivery backlog](TODO.md) maps every requirement to implementation and verification tasks.
 
+**Implementation · 2 December 2026.** The first development build opens project PDFs, saves passage-linked questions and streams local simulated answers. The project includes a runnable sample and separate checks for the browser and native Windows workbench. [Development build](../../README.md) · [Verification record](../../test/README.md)
+
 ## Product and release outcome
 
 Drawbridge lets a reader work through a PDF, ask a question about an exact passage, keep reading while the answer runs, and follow up on individual claims without losing the main conversation. An investigation remains usable after a restart or when the reader moves the project folder to a new Windows computer.

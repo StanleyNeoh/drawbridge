@@ -1,0 +1,91 @@
+{
+  "name": "drawbridge",
+  "displayName": "Drawbridge",
+  "publisher": "drawbridge-local",
+  "description": "Read local PDFs and keep conversations linked to the passages that started them.",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "vscode": "^1.148.0",
+    "node": ">=22.13.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./src/extension.cjs",
+  "activationEvents": [
+    "onWebviewPanel:drawbridge.conversation"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "drawbridge.reader",
+        "displayName": "Drawbridge PDF",
+        "selector": [
+          {
+            "filenamePattern": "*.[pP][dD][fF]"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "commands": [
+      {
+        "command": "drawbridge.openProject",
+        "category": "Drawbridge",
+        "title": "Open Project Folder"
+      },
+      {
+        "command": "drawbridge.newConversation",
+        "category": "Drawbridge",
+        "title": "New Conversation",
+        "icon": "$(add)"
+      },
+      {
+        "command": "drawbridge.openConversation",
+        "category": "Drawbridge",
+        "title": "Open Conversation"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "drawbridge.conversations",
+          "name": "Drawbridge Conversations"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "drawbridge.newConversation",
+          "when": "view == drawbridge.conversations",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Drawbridge",
+      "properties": {
+        "drawbridge.simulatedAnswerDelayMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000,
+          "default": 3000,
+          "description": "Time in milliseconds to deliver a local simulated answer."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs",
+    "test:browser": "node test/browser.cjs",
+    "check": "node --check src/extension.cjs && node --check src/project.cjs && node --check src/store.cjs && node --check src/session.cjs && node --check src/views.cjs && node --check media/anchor.mjs && node --check media/reader.mjs && node --check media/chat.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "puppeteer-core": "25.19.0"
+  }
+}

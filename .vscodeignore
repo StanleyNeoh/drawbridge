@@ -1,0 +1,8 @@
+.vscode/**
+brainstorm/**
+research/**
+test/**
+**/.drawbridge/**
+**/*.map
+node_modules/pdfjs-dist/legacy/**
+node_modules/pdfjs-dist/types/**
