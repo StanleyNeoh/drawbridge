@@ -17,12 +17,21 @@ const profile = app.commandLine.getSwitchValue("user-data-dir");
 if (profile) app.setPath("userData", path.resolve(profile));
 
 function registerAppProtocol() {
+  const fonts = path.join(path.dirname(require.resolve("pdfjs-dist/package.json")), "standard_fonts");
+  const standardFonts = new Set(fs.readdirSync(fonts).filter(name => /\.(?:pfb|ttf)$/.test(name)));
   const assets = new Set(fs.readdirSync(dist, { withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => "/" + entry.name));
+  for (const name of fs.readdirSync(path.join(dist, "fonts"))) {
+    if (/\.(?:woff2?|ttf)$/.test(name)) assets.add("/fonts/" + name);
+  }
 
   protocol.handle("drawbridge", (request) => {
     const url = new URL(request.url);
+    const font = url.pathname.slice("/standard_fonts/".length);
+    if (request.method === "GET" && url.host === "app" && url.pathname.startsWith("/standard_fonts/") && standardFonts.has(font)) {
+      return net.fetch(pathToFileURL(path.join(fonts, font)).href);
+    }
     if (request.method !== "GET" || url.host !== "app" || !assets.has(url.pathname)) {
       return new Response(null, { status: 404 });
     }

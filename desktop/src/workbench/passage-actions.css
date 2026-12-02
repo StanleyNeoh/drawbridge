@@ -1,0 +1,12 @@
+.wb-passage-popover {
+  position: fixed; inset: auto; margin: 0; padding: 7px; width: min(270px, 85vw);
+  box-sizing: border-box; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 4px; box-shadow: 0 3px 14px #0003;
+}
+.wb-passage-popover textarea {
+  width: 100%; box-sizing: border-box; padding: 5px; font: inherit; color: inherit;
+  background: var(--canvas); border: 1px solid var(--line); resize: none;
+}
+.wb-passage-buttons, .wb-passage-more { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.wb-passage-more { border-top: 1px solid var(--line); padding-top: 4px; }
+.wb-passage-popover [role="alert"]:empty { display: none; }

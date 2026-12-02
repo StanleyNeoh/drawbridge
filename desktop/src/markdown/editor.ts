@@ -16,9 +16,9 @@ interface EditorOptions {
   primaryHost: HTMLElement;
   secondaryHost: HTMLElement;
   decorations: Extension;
-  onSelection: () => void;
   onChange: (changes: ChangeDesc, doc: Text) => void;
   onTask: (view: EditorView) => boolean;
+  onContextMenu: (view: EditorView, x: number, y: number) => boolean;
 }
 
 export function createMarkdownEditors(options: EditorOptions) {
@@ -63,9 +63,6 @@ export function createMarkdownEditors(options: EditorOptions) {
       }
       options.onChange(changes, source.state.doc);
     }
-    if (source === active && (changed.length > 0 || transactions.some((tr) => tr.selection))) {
-      options.onSelection();
-    }
   }
 
   function makeView(parent: HTMLElement, doc: Text | string, label: string, ownsHistory: boolean): EditorView {
@@ -85,9 +82,28 @@ export function createMarkdownEditors(options: EditorOptions) {
           ownsHistory ? history() : [],
           options.decorations,
           EditorView.domEventHandlers({
+            mousedown(event, view) {
+              if (event.button !== 2) return false;
+              const range = view.state.selection.main;
+              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              if (range.empty || pos === null || pos < range.from || pos > range.to) return false;
+              event.preventDefault();
+              return true;
+            },
+            contextmenu(event, view) {
+              if (!options.onContextMenu(view, event.clientX, event.clientY)) return false;
+              event.preventDefault();
+              return true;
+            },
+            keydown(event, view) {
+              if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return false;
+              const at = view.coordsAtPos(view.state.selection.main.head);
+              if (!at || !options.onContextMenu(view, at.left, at.bottom)) return false;
+              event.preventDefault();
+              return true;
+            },
             focus: (_event, view) => {
               active = view;
-              options.onSelection();
             },
           }),
           keymap.of([
@@ -124,7 +140,6 @@ export function createMarkdownEditors(options: EditorOptions) {
         if (active === secondary) active = primary;
         secondary.destroy();
         secondary = undefined;
-        options.onSelection();
       }
     },
   };

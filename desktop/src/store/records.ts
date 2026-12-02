@@ -142,6 +142,14 @@ export function chat(value: unknown): ChatRecordV1 {
     const attempt = turn.attempt;
     parseUuid(attempt.id);
     check(typeof attempt.startedAt === "string");
+    if (attempt.requests !== undefined) {
+      check(Array.isArray(attempt.requests));
+      for (const snapshot of attempt.requests) {
+        object(snapshot);
+        check((snapshot.provider === "deepseek" || snapshot.provider === "mock") && typeof snapshot.prompt === "string");
+        object(snapshot.body);
+      }
+    }
     if (attempt.status === "queued" || attempt.status === "running") continue;
     check(typeof attempt.finishedAt === "string");
     if (attempt.status === "completed") message(attempt.answer);

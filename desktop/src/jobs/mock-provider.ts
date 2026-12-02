@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { parseUuid, type ProviderFailure } from "../shared/forest-contracts";
+import { parseUuid, type ChatRequestSnapshot, type ProviderFailure } from "../shared/forest-contracts";
 import type {
   ChatProviderAnswer, ChatProviderRequest, MarkdownProviderAnswer, MarkdownProviderRequest,
   ModelProvider, ProviderMessage, ProviderReply,
 } from "../shared/provider-contracts";
 import { branchAnswerFixture, markdownEditsFixture } from "../shared/provider-fixtures";
+import mockChatReplies from "../shared/mock-chat-replies.json";
 
 function waitForReply(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -32,15 +33,24 @@ function instructionOf(messages: ProviderMessage[]): string {
 export class MockProvider implements ModelProvider {
   constructor(private readonly delayMs = 350) {}
 
-  async answer(request: ChatProviderRequest, signal: AbortSignal): Promise<ProviderReply<ChatProviderAnswer>> {
+  async answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>> {
+    const prompt = instructionOf(request.messages);
+    if (!signal.aborted && inspect) await inspect({ provider: "mock", prompt, body: {
+      messages: request.messages.map(message => ({ ...message })),
+      evidence: request.evidence.map(item => item.kind === "text" ? { ...item } :
+        { id: item.id, kind: item.kind, mimeType: item.mimeType, bytes: `[image omitted: ${item.bytes.byteLength} bytes]` }),
+    } });
     await waitForReply(this.delayMs, signal);
     if (signal.aborted) return { status: "canceled" };
-    const question = instructionOf(request.messages);
+    const question = prompt.split("\n\nSelected passage:\n", 1)[0];
     const code = failure(question);
     if (code) return { status: "failed", code };
     if (JSON.stringify(request) === JSON.stringify(branchAnswerFixture.request)) return structuredClone(branchAnswerFixture.reply);
 
-    const lead = `Mock response to “${question}”.`;
+    // The persisted transcript keeps retries and reopened conversations deterministic.
+    const previousAnswers = request.messages.filter(message => message.role === "assistant").length;
+    const sample = mockChatReplies[previousAnswers % mockChatReplies.length];
+    const lead = `Mock response to “${question}”.\n\n${sample}`;
     if (question.startsWith("/suggest-search ") && !request.evidence.some(item => item.id.startsWith("web-"))) {
       return { status: "completed", answer: { text: lead, citations: [], suggestedSearch: question.slice(16).trim() } };
     }
@@ -48,7 +58,7 @@ export class MockProvider implements ModelProvider {
     const image = request.evidence.find(item => item.kind === "image");
     if (!excerpt && image) return { status: "completed", answer: { text: lead + "\n\nThe mock model cannot interpret the selected page image.", citations: [] } };
     if (!excerpt || excerpt.kind !== "text") return { status: "completed", answer: { text: lead, citations: [] } };
-    const prefix = lead + "\n\nSource excerpt\n";
+    const prefix = lead + "\n\n### Source excerpt\n\n";
     const text = prefix + excerpt.text;
     return { status: "completed", answer: { text, citations: [{ claim: { from: prefix.length, to: text.length }, evidenceIds: [excerpt.id] }] } };
   }

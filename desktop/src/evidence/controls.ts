@@ -5,6 +5,7 @@ import { eligible, policy } from "./research";
 import "./controls.css";
 
 export interface ResearchControls {
+  sourcePath?(): string | undefined;
   session(): ForestSession;
   tree(): TreeRecordV1 | undefined;
   api: Pick<ForestWorkbenchApi, "researchSettings" | "decide" | "openWebEvidence">;
@@ -23,28 +24,44 @@ function select(name: string, values: string[], initial: string) {
 }
 
 export function scopeControls(research: ResearchControls, report: (reason: unknown) => void) {
-  const details = element("details", "wb-research");
+  const details = element("details", "wb-research wb-scope");
   const summary = element("summary", undefined, "Research scope");
   const scope = select("Source context", ["passage", "paragraph", "section", "resource"], "paragraph");
   const web = element("input"); web.type = "checkbox";
-  const resources = element("div");
+  const sourceName = element("span","wb-scope-source");
+  const sourceField = element("label", "wb-scope-field", "Source context");
+  sourceField.append(scope);
+  const sourceGroup = element("section","wb-scope-section");
+  sourceGroup.append(sourceName,sourceField);
+  const resources = element("div","wb-scope-files");
+  const other = element("section","wb-scope-section");
+  other.append(element("strong",undefined,"Additional files"),resources);
+  const webGroup = element("section","wb-scope-section");
+  webGroup.append(label("Search the web (Wikipedia)", web),
+    button("Search permissions", () => settingsDialog(research, rebuild, report)));
+  const body = element("div","wb-scope-body");
+  body.append(sourceGroup,other,webGroup);
   const selections = new Set<ResearchScope["resourceIds"][number]>();
   function rebuild() {
     const { forest, availableResourceIds } = research.session();
     const tree = research.tree();
     const rules = policy(forest.settings, tree);
-    resources.replaceChildren(element("small", undefined, "Other resources · " + rules.otherResources + " · Web search · " + rules.webSearch));
+    const path = research.sourcePath?.() ?? (tree?.root.kind !== "chat" ? tree?.root.relativePath : undefined);
+    sourceName.textContent = path ?? "Standalone conversation";
+    sourceName.title = path ?? "";
+    resources.replaceChildren();
     for (const file of forest.resources) {
-      if (tree?.root.kind !== "chat" && tree?.root.resourceId === file.resourceId) continue;
+      if (file.relativePath === path) continue;
       if (!availableResourceIds.includes(file.resourceId) || !eligible(file, rules) || rules.otherResources === "deny") { selections.delete(file.resourceId); continue; }
       const box = element("input"); box.type = "checkbox"; box.checked = selections.has(file.resourceId);
       box.addEventListener("change", () => { if (box.checked) selections.add(file.resourceId); else selections.delete(file.resourceId); });
       resources.append(label(file.relativePath, box));
     }
+    if (!resources.childElementCount)
+      resources.append(element("small",undefined,rules.otherResources === "deny" ? "Additional files are disabled in permissions." : "No other eligible files."));
   }
   details.addEventListener("toggle", () => { if (details.open) rebuild(); });
-  details.append(summary, label("Source context", scope), label("Search the web (Wikipedia)", web), resources,
-    button("Search permissions", () => settingsDialog(research, rebuild, report)));
+  details.append(summary, body);
   return { element: details, value: (): ResearchScope => ({ maximumSourceContext: scope.value as ResearchScope["maximumSourceContext"], resourceIds: [...selections], requestWebSearch: web.checked }) };
 }
 
@@ -121,7 +138,10 @@ export function evidenceView(history: EvidenceHistory, answer: string, open: (so
     for (const source of matches) claim.append(button(title(source!), () => open(source!)));
     detail.append(claim);
   }
-  for (const source of sources) detail.append(button(title(source), () => open(source)));
+  for (const source of sources) {
+    detail.append(button(title(source), () => open(source)));
+    if (source.kind === "local" && source.excerpt) detail.append(element("blockquote", "wb-chat-excerpt", source.excerpt));
+  }
   for (const search of Array.isArray(history.searches) ? history.searches : []) detail.append(element("p", undefined, search.status + " · " + search.query));
   for (const skipped of Array.isArray(history.skipped) ? history.skipped : []) detail.append(element("p", undefined, "Skipped · " + skipped));
   return detail;

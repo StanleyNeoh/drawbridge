@@ -63,7 +63,7 @@ export function mountDiscovery(options: Controls) {
         .map(value => [value, value || "All match types"]));
       const unavailable = element("input"); unavailable.type = "checkbox";
       const label = element("label"); label.append(unavailable, "Unavailable sources");
-      controls.append(query, files, classes, label);
+      controls.append(query, files, classes, label, button("Organize library", () => { dialog.close(); show("Library"); }));
       const render = () => {
         const results = searchForest(session, query.value, files.value === "current" ? current : files.value, classes.value, unavailable.checked);
         output.replaceChildren();
@@ -137,8 +137,9 @@ export function mountDiscovery(options: Controls) {
     controls.append(filter, scale("Zoom out", "−", () => zoom(0.8)), scale("Zoom in", "+", () => zoom(1.25)),
       scale("Fit graph", "Fit", () => graph?.fit(undefined, 24)));
     const canvas = element("div", "discovery-canvas");
-    const links = element("nav", "discovery-graph-links"); links.setAttribute("aria-label", "Mind map navigation");
-    output.append(canvas, links);
+    const links = select("Mind map navigation", []);
+    controls.append(links);
+    output.append(canvas);
     let linked: Link[] = [];
     const render = () => {
       const { nodes, edges } = forestGraph(options.session(), linked);
@@ -156,7 +157,12 @@ export function mountDiscovery(options: Controls) {
           relationships.set(id, descriptions);
         }
       }
-      links.replaceChildren();
+      links.replaceChildren(new Option("Go to node or relationship…",""));
+      links.onchange = () => {
+        const edge = filteredEdges.find((_, i) => links.value === "edge-" + i);
+        if (edge) visit(edge.target, edge.anchor);
+        else if (ids.has(links.value)) visit(links.value);
+      };
       graph?.destroy();
       const palette = getComputedStyle(dialog);
       graph = cytoscape({
@@ -178,13 +184,13 @@ export function mountDiscovery(options: Controls) {
         if (edge && !nodes.find(node => node.id === edge.source)?.unavailable) visit(edge.target, edge.anchor);
       });
       for (const node of visible) {
-        const link = button(node.label + (node.unavailable ? " (unavailable)" : ""), () => visit(node.id), "discovery-row");
+        const link = new Option(node.label + (node.unavailable ? " (unavailable)" : ""), node.id);
         const related = relationships.get(node.id);
         if (related) link.setAttribute("aria-description", related.join(". "));
         link.disabled = node.unavailable; links.append(link);
       }
-      for (const edge of filteredEdges) {
-        const link = button(describe(edge), () => visit(edge.target, edge.anchor), "discovery-row");
+      for (const [index,edge] of filteredEdges.entries()) {
+        const link = new Option(describe(edge), "edge-" + index);
         link.disabled = Boolean(byId.get(edge.anchor ? edge.source : edge.target)?.unavailable);
         links.append(link);
       }
@@ -192,7 +198,7 @@ export function mountDiscovery(options: Controls) {
     render(); filter.addEventListener("change", render);
     void options.host.cheatsheetLinks().then(result => { if (dialog.open) { linked = result; render(); } }).catch(report);
   }
-  for (const [name, icon] of [["Search", "search"], ["Library", "library"], ["Mind map", "graph"]] as const) {
+  for (const [name, icon] of [["Search", "search"], ["Mind map", "graph"]] as const) {
     options.toolbar.append(iconButton(name, icon, () => show(name)));
   }
 }

@@ -7,7 +7,7 @@ import { _electron } from "playwright-core";
 
 const desktop = path.resolve(import.meta.dirname, "../..");
 if (process.versions.bun) {
-  const runner = Bun.spawn([createRequire(import.meta.url)("electron"), import.meta.filename], {
+  const runner = Bun.spawn([createRequire(import.meta.url)("electron"), import.meta.filename, ...process.argv.slice(2)], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdout: "inherit", stderr: "inherit",
   });
   process.exit(await runner.exited);
@@ -22,10 +22,17 @@ try {
   await writeFile(path.join(folder, "notes.md"), "# Research\n\nEvidence from a selected file.\n");
   await cp(path.join(desktop, "fixtures/windows/forest/papers/mixed-scan.pdf"), path.join(folder, "source.pdf"));
   const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
-  app = await _electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [desktop, "--drawbridge-hidden", "--user-data-dir=" + profile], env });
+  const candidate = process.argv[2] && path.resolve(process.argv[2]);
+  app = await _electron.launch({ executablePath: candidate || createRequire(import.meta.url)("electron"),
+    args: [...(candidate ? [] : [desktop]), "--drawbridge-hidden", "--user-data-dir=" + profile], env });
+  const checkFont = message => {
+    if (/standardFontDataUrl|Unable to load font data/i.test(message.text())) errors.push(message.text());
+  };
+  app.on("console", checkFont);
   const page = await app.firstWindow();
   page.setDefaultTimeout(12000);
   page.on("pageerror", error => errors.push(String(error)));
+  page.on("console", checkFont);
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, folder);
   await page.getByRole("button", { name: "Open forest" }).click();
   await page.getByRole("button", { name: "New chat" }).click();

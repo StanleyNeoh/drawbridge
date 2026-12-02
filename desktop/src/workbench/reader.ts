@@ -3,6 +3,8 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFWorker } from "pdfjs-
 import { parseUuid, type PdfTextAnchorV1, type PdfRegionAnchorV1, type ResourceRecord } from "../shared/forest-contracts";
 import { button, element } from "./elements";
 import { exactRange, selectedQuote } from "./selection";
+import { passageHover } from "./passage-hover";
+import { passageActions, passageKeyboard } from "./passage-actions";
 
 export type PdfAnchor = PdfTextAnchorV1 | PdfRegionAnchorV1;
 export type ReaderState = { page: number; zoom: number; bookmarks: number[] };
@@ -15,16 +17,18 @@ interface ReaderOptions {
   saved?: ReaderState;
   save(state: ReaderState): void;
   ask(selection?: Selection): Promise<void>;
-  explain(selection: Selection): Promise<void>;
-  note(selection: Selection): Promise<void>;
-  highlight(selection:Selection): Promise<void>;
+  explain(selection: Selection, question: string): Promise<void>;
+  note(selection: Selection, body: string): Promise<void>;
   marks(): ReaderMark[];
+  previewText?(anchor: PdfAnchor): string;
+  removePassage?(anchor:PdfAnchor):void;
 }
 
 export function createReader(options: ReaderOptions) {
   let revision = options.file.revision;
   const source = { kind: "pdf" as const, resourceId: options.file.resourceId, relativePath: options.file.relativePath };
   const panel = element("section", "wb-panel wb-paper-panel");
+  const preview = passageHover(panel);
   panel.setAttribute("aria-label", options.file.relativePath);
   const bar = element("header", "wb-panel-bar wb-reader-bar");
   const current = element("input");
@@ -47,7 +51,9 @@ export function createReader(options: ReaderOptions) {
   canvas.setAttribute("aria-label", "PDF page");
   let layer = element("div", "wb-text-layer");
   const marks = element("div", "wb-reader-marks");
+  const markedAnchors = new WeakMap<Element,PdfAnchor>();
   surface.append(canvas, layer, marks);
+  const releaseKeys = passageKeyboard(surface);
   scroll.append(surface);
   const status = element("p", "wb-reader-status");
   status.setAttribute("role", "status");
@@ -95,16 +101,25 @@ export function createReader(options: ReaderOptions) {
     void action().catch(reason => { if (!disposed) say(reason instanceof Error ? reason.message : String(reason)); });
   }
   const ask = button("Ask about source", () => run(() => options.ask(selected)));
-  const explain = button("Explain this", () => { if (selected) run(() => options.explain(selected!)); });
-  const note = button("Add note", () => { if (selected) run(() => options.note(selected!)); });
-  const highlight = button("Highlight", () => { if (selected) run(() => options.highlight(selected!)); });
-  highlight.disabled = true;
-  note.disabled = true;
-  for (const control of [ask, note,highlight,explain]) control.addEventListener("pointerdown", event => event.preventDefault());
-  const passageActions = element("div","wb-actions");
-  passageActions.hidden = true;
-  passageActions.append(explain,note,highlight);
-  bar.append(prev, current, count, next, zoom, bookmark, list, region, ask,passageActions);
+  ask.addEventListener("pointerdown", event => event.preventDefault());
+  bar.append(prev, current, count, next, zoom, bookmark, list, region, ask);
+  surface.addEventListener("contextmenu", event => {
+    if (event.defaultPrevented) return;
+    const saved = event.target instanceof Element ? markedAnchors.get(event.target) : undefined;
+    if (!rendered) return;
+    const active = Array.from(marks.querySelectorAll(".wb-active-mark")).map(node => node.getBoundingClientRect());
+    const keyboard = !event.clientX && !event.clientY;
+    const inside = keyboard || active.some(rect => rect.left <= event.clientX && rect.right >= event.clientX &&
+      rect.top <= event.clientY && rect.bottom >= event.clientY);
+    const target = selected && inside ? selected : saved ? {anchor:saved} : undefined;
+    if (!target) return;
+    event.preventDefault(); preview.hide();
+    passageActions(panel, keyboard ? active[0]?.left ?? 0 : event.clientX, keyboard ? active[0]?.bottom ?? 0 : event.clientY, {
+      note: body => options.note(target, body),
+      explain: question => options.explain(target, question),
+      more: saved && options.removePassage ? [{label:"Delete passage",run:()=>options.removePassage!(saved)}] : [],
+    });
+  });
   panel.append(bar, status, scroll);
   list.addEventListener("change", () => { if (list.value) go(Number(list.value)); list.value = ""; });
   current.addEventListener("change", () => go(current.valueAsNumber));
@@ -118,7 +133,10 @@ export function createReader(options: ReaderOptions) {
   function putMark(rect: { x:number; y:number; width:number; height:number }, entry?: ReaderMark) {
     const node = entry ? button("", entry.open, "wb-reader-mark") : element("span", "wb-reader-mark wb-active-mark");
     if (entry) {
-      node.title = entry.label; node.setAttribute("aria-label", entry.label); node.toggleAttribute("data-unread",!!entry.unread);
+      node.setAttribute("aria-label", entry.label); node.toggleAttribute("data-unread",!!entry.unread);
+      node.addEventListener("pointerenter", event => preview.show(options.previewText?.(entry.anchor) || entry.label, event.clientX, event.clientY));
+      node.addEventListener("pointerleave", preview.hide);
+      markedAnchors.set(node,entry.anchor);
       if(entry.unread) node.setAttribute("aria-description","Unread answer");
       const position = entry.anchor.kind === "pdf-text" ? entry.anchor.text.from : Math.round(entry.anchor.region.y*100);
       node.style.setProperty("--mark-hue",String((position * 47) % 360));
@@ -138,7 +156,8 @@ export function createReader(options: ReaderOptions) {
     const range = exactRange(layer, anchor.text);
     for (const rect of range?.getClientRects() ?? []) {
       if (!rect.width || !rect.height) continue;
-      const mark = putMark({ x: rect.left - box.left, y: rect.top - box.top, width: rect.width, height: rect.height }, first ? undefined : entry);
+      const mark = putMark({ x: rect.left - box.left, y: rect.top - box.top, width: rect.width, height: rect.height }, entry);
+      if (entry && first) mark.tabIndex = -1;
       first ??= mark;
     }
     return first;
@@ -158,9 +177,19 @@ export function createReader(options: ReaderOptions) {
     const text = selectedQuote(layer);
     if (!text) return;
     selected = { anchor: { version: 1, kind: "pdf-text", source, revision, pageIndex: page - 1, extractionVersion: "pdfjs-textlayer-v1", text } };
-    requested = undefined; passageActions.hidden = false; highlight.disabled = note.disabled = false; draw();
+    requested = undefined; draw();
   }
   document.addEventListener("selectionchange", listenSelection);
+  function clearOnClickAway(event: PointerEvent) {
+    if (event.button !== 0 || (!selected && !requested) || !(event.target instanceof Element)) return;
+    if (bar.contains(event.target) || event.target.closest("dialog, [popover], .wb-reader-mark")) return;
+    selected = requested = undefined;
+    if (status.textContent === "Image region selected.") say("");
+    const selection = window.getSelection();
+    if (selection?.anchorNode && layer.contains(selection.anchorNode)) selection.removeAllRanges();
+    draw();
+  }
+  document.addEventListener("pointerdown", clearOnClickAway, true);
   function normalized(event: PointerEvent) {
     const rect = surface.getBoundingClientRect();
     return { x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) };
@@ -195,7 +224,7 @@ export function createReader(options: ReaderOptions) {
     const capture = await new Promise<Blob | null>(resolve => clip.toBlob(resolve,"image/png"));
     if (!capture || disposed || captured !== generation) return;
     selected = { anchor: { version: 1, kind: "pdf-region", source, revision, pageIndex: page-1, region: bounds, screenshotId: parseUuid(crypto.randomUUID()) }, capture };
-    requested = undefined; passageActions.hidden = false; highlight.disabled = note.disabled = false; regionMode = false;
+    requested = undefined; regionMode = false;
     surface.classList.remove("wb-select-region"); region.setAttribute("aria-pressed","false");
     say("Image region selected."); draw();
   });
@@ -205,7 +234,7 @@ export function createReader(options: ReaderOptions) {
     const ticket = ++generation;
     const number = page;
     const renderScale = scale;
-    rendered = false; passageActions.hidden = true; highlight.disabled = note.disabled = true; ask.disabled = true; stopDrag();
+    rendered = false; ask.disabled = true; stopDrag();
     say("Loading page…"); current.value = String(number); count.textContent = "/ " + pdf.numPages;
     prev.disabled = number <= 1; next.disabled = number >= pdf.numPages; bookmarkControls();
     try {
@@ -222,7 +251,7 @@ export function createReader(options: ReaderOptions) {
       const text = new pdfjs.TextLayer({ textContentSource: sourcePage.streamTextContent(), container: nextLayer, viewport: vp });
       await Promise.all([sourcePage.render({canvas: nextCanvas, viewport: vp, transform:[dpr,0,0,dpr,0,0]}).promise, text.render()]);
       if (disposed || ticket !== generation) return;
-      canvas = nextCanvas; layer = nextLayer; rendered = true; ask.disabled = false; passageActions.hidden = !selected; highlight.disabled = note.disabled = !selected;
+      canvas = nextCanvas; layer = nextLayer; rendered = true; ask.disabled = false;
       listenSelection();
       say(layer.textContent.trim() ? "" : "This page has no selectable text. Select an image region to ask or add a note.");
       draw(!!requested);
@@ -239,7 +268,8 @@ export function createReader(options: ReaderOptions) {
       port = new Worker(new URL(workerAsset, document.baseURI), { type: "module" });
       const failed = new Promise<never>((_, reject) => port!.addEventListener("error", () => reject(new Error("The PDF worker failed to load.")), { once: true }));
       worker = pdfjs.PDFWorker.create({ port });
-      task = pdfjs.getDocument({ data: new Uint8Array(data.content), worker, useSystemFonts: true, useWasm: false });
+      task = pdfjs.getDocument({ data: new Uint8Array(data.content), worker, useSystemFonts: true, useWasm: false,
+        standardFontDataUrl: new URL("standard_fonts/", document.baseURI).href });
       pdf = await Promise.race([task.promise, failed]);
       if (disposed) return;
       page = Math.max(1, Math.min(page,pdf.numPages)); current.max = String(pdf.numPages);
@@ -250,8 +280,11 @@ export function createReader(options: ReaderOptions) {
   return { element: panel, draw, jump(anchor: PdfAnchor) {
     selected = undefined; requested = anchor; page = anchor.pageIndex + 1; save(); void render();
   }, dispose() {
+    releaseKeys();
     disposed = true; generation++;
     document.removeEventListener("selectionchange", listenSelection);
+    document.removeEventListener("pointerdown", clearOnClickAway, true);
+    preview.dispose();
     const release = () => { worker?.destroy(); port?.terminate(); };
     if (task) void task.destroy().catch(() => {}).finally(release); else release();
   }};

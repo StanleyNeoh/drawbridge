@@ -109,6 +109,8 @@ button { color: inherit; }
 #model-settings { display: grid; gap: 6px; width: 230px; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
 #model-settings select { margin: 0; }
 #model-settings small { color: var(--muted); }
+.app-settings.model-switch { width: auto; display: inline-flex; align-items: center; gap: 6px; padding-inline: 5px; }
+#active-model { font-size: 12px; color: var(--muted); }
 #theme-status:not(:empty) { display: block; max-width: 220px; margin-top: 8px; }
 .app-tabs button[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
 .app-tabs button:focus-visible { outline-offset: -4px; }
@@ -119,3 +121,15 @@ button { color: inherit; }
   .app-header { padding-inline: 10px; }
   .app-tabs button { padding-inline: 6px; }
 }
+#open-forest { display: inline-flex; align-items: center; gap: 6px; width: auto; padding-inline: 6px; font-size: 13px; }
+#welcome { width: min(460px, 90%); margin: 15vh auto 0; }
+#welcome h1 { font-size: 21px; font-weight: 600; }
+#welcome p { color: var(--muted); line-height: 1.5; }
+#example { background: var(--surface); color: var(--ink); border: 1px solid var(--line); padding: 5px 10px; cursor: pointer; }
+#open-forest[hidden] { display: none; }
+#home { background: transparent; color: var(--ink); border: 0; cursor: pointer; }
+.home-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#choose-folder { border: 1px solid var(--accent); background: var(--accent); color: var(--surface); padding: 5px 12px; cursor: pointer; }
+#recent-forest { margin-top: 24px; border-top: 1px solid var(--line); }
+#recent-forest h2 { color: var(--muted); font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+#resume-forest { border: 0; padding: 4px 0; background: transparent; color: var(--accent); cursor: pointer; }

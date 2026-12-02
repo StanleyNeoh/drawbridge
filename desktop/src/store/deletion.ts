@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { parseUuid, type ChatRecordV1, type NoteRecordV1, type PassageAnchorV1 } from "../shared/forest-contracts";
+import { parseUuid, type DeletionTarget, type ChatRecordV1, type NoteRecordV1, type PassageAnchorV1 } from "../shared/forest-contracts";
 import { ForestFiles, missing } from "./files";
 
 export interface DeletionPlan { notes: string[]; chats: string[]; anchors: string[]; revision: string }
@@ -15,12 +15,12 @@ export function locationKey(anchor: PassageAnchorV1) {
   return JSON.stringify([anchor.kind, source, anchor.revision, page, range, box, anchor.kind === "pdf-text" ? anchor.extractionVersion : undefined]);
 }
 
-export function deletionPlan(anchor: PassageAnchorV1, chats: ChatRecordV1[], notes: NoteRecordV1[], anchors: {id: string; anchor: PassageAnchorV1}[]) {
-  const key = locationKey(anchor);
+export function deletionPlan(target: DeletionTarget, chats: ChatRecordV1[], notes: NoteRecordV1[], anchors: {id: string; anchor: PassageAnchorV1}[]) {
+  const key = "id" in target ? JSON.stringify([target.kind, target.id]) : locationKey(target);
   const deleted = new Set<string>();
   const children = new Map<string, string[]>();
   for (const chat of chats) {
-    if (chat.parent && locationKey(chat.parent.anchor) === key) deleted.add(chat.id);
+    if ((target.kind === "conversation" && target.id === chat.id) || (chat.parent && locationKey(chat.parent.anchor) === key)) deleted.add(chat.id);
     if (chat.parent?.kind === "branch") {
       const id = chat.parent.anchor.chatId;
       if (!children.has(id)) children.set(id, []);
@@ -32,10 +32,10 @@ export function deletionPlan(anchor: PassageAnchorV1, chats: ChatRecordV1[], not
     || ("chatId" in item.anchor && deleted.has(item.anchor.chatId));
   const linkedChats = chats.filter(chat => deleted.has(chat.id));
   if (linkedChats.some(chat => chat.turns.some(turn => turn.attempt.status === "running" || turn.attempt.status === "queued"))) {
-    throw new Error("Cancel the running conversation before removing this highlight");
+    throw new Error("Cancel the running conversation before deleting it.");
   }
-  const linkedNotes = notes.filter(affected);
-  const linkedAnchors = anchors.filter(affected);
+  const linkedNotes = notes.filter(note => affected(note) || (target.kind === "note" && note.id === target.id));
+  const linkedAnchors = anchors.filter(mark => affected(mark) || (target.kind === "highlight" && mark.id === target.id));
   return { chats: linkedChats.map(chat => chat.id).sort(), notes: linkedNotes.map(note => note.id).sort(),
     anchors: linkedAnchors.map(anchor => anchor.id).sort(), revision: digest(JSON.stringify([key, linkedChats, linkedNotes, linkedAnchors])) };
 }
@@ -44,7 +44,8 @@ const directories = { chats: ".chats", notes: ".meta/notes", anchors: ".meta/anc
 type Removal = { kind: keyof typeof directories; id: string; digest: string };
 const fileOf = (entry: Removal) => `${directories[entry.kind]}/${parseUuid(entry.id)}.json`;
 
-export async function beginRemoval(files: ForestFiles, plan: DeletionPlan) {
+type RemoveRoots = (deletedChatIds: Set<string>) => Promise<void>;
+export async function beginRemoval(files: ForestFiles, plan: DeletionPlan, removeRoots: RemoveRoots) {
   const entries: Removal[] = [];
   for (const kind of ["chats", "notes", "anchors"] as const) for (const id of plan[kind]) {
     const entry: Removal = { kind, id, digest: "" };
@@ -53,21 +54,24 @@ export async function beginRemoval(files: ForestFiles, plan: DeletionPlan) {
   }
   if (!entries.length) throw new Error("This highlight has already been removed");
   await files.write(removalJournal, JSON.stringify({ version: 1, entries }));
-  await recoverRemoval(files);
+  await recoverRemoval(files, removeRoots);
 }
 
-export async function recoverRemoval(files: ForestFiles) {
+export async function recoverRemoval(files: ForestFiles, removeRoots: RemoveRoots) {
   let bytes: Buffer;
   try { bytes = await files.read(removalJournal); } catch (error) { if (missing(error)) return; throw error; }
   const operation = JSON.parse(bytes.toString("utf8"));
   if (operation?.version !== 1 || !Array.isArray(operation.entries)) throw new Error("Invalid pending highlight removal");
+  const deletedChats = new Set<string>();
   for (const entry of operation.entries) {
     if (!entry || !Object.hasOwn(directories, entry.kind) || !/^[a-f0-9]{64}$/.test(entry.digest)) throw new Error("Invalid pending record removal");
     const name = fileOf(entry);
+    if (entry.kind === "chats") deletedChats.add(entry.id);
     try {
       if (digest(await files.read(name)) !== entry.digest) throw new Error("A record changed during highlight removal");
       await files.remove(name);
     } catch (error) { if (!missing(error)) throw error; }
   }
+  if (deletedChats.size) await removeRoots(deletedChats);
   await files.remove(removalJournal);
 }

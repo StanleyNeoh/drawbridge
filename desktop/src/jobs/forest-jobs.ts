@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  parseDocumentRevision, parseUuid, type ChatAttemptV1, type ChatMessage, type ChatParentV1,
+  parseDocumentRevision, parseUuid, visiblePassageText, type ChatAttemptV1, type ChatMessage, type ChatParentV1, type ChatRequestSnapshot,
   type ChatRecordV1, type ChatTextAnchorV1, type ResourceRecord,
   type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope, type ResearchPrompt, type ResearchDecision,
 } from "../shared/forest-contracts";
@@ -204,13 +204,16 @@ export class ForestJobs {
       if (job.controller.signal.aborted) return;
       if (scope.requestWebSearch) await this.web(job, chat, research, question.slice(0, 500));
       job.controller.signal.throwIfAborted();
-      let reply = await this.provider.answer(request, job.controller.signal);
+      const inspect = async (snapshot: ChatRequestSnapshot) => {
+        await this.transition(job, attempt => ({ ...attempt, requests: [...attempt.requests ?? [], snapshot] }));
+      };
+      let reply = await this.provider.answer(request, job.controller.signal, inspect);
       if (!scope.requestWebSearch && reply.status === "completed" && typeof reply.answer.suggestedSearch === "string" && reply.answer.suggestedSearch.trim()) {
         const ran = await this.web(job, chat, research, reply.answer.suggestedSearch.trim().slice(0, 500));
-        if (ran) reply = await this.provider.answer(request, job.controller.signal);
+        if (ran) reply = await this.provider.answer(request, job.controller.signal, inspect);
       }
       await this.transition(job, attempt => {
-        const base = { id: attempt.id, startedAt: attempt.startedAt, finishedAt: now(), evidence: research.history };
+        const base = { ...attempt, finishedAt: now(), evidence: research.history };
         if (reply.status === "completed") {
           const answer = message(reply.answer.text);
           research.history.citations = validatedCitations(answer.text, reply.answer.citations, research.history);
@@ -254,7 +257,7 @@ export class ForestJobs {
   private async requestFor(chat: ChatRecordV1, job: Job) {
     const turn = chat.turns.find(item => item.question.id === job.questionId)!;
     const scope = parseScope(turn.scope);
-    const segments = [conversation(chat, job.questionId)];
+    const segments = [{ chat, messages: conversation(chat, job.questionId) }];
     const visited = new Set([chat.id]);
     let root = chat;
     while (root.parent?.kind === "branch") {
@@ -263,7 +266,7 @@ export class ForestJobs {
       visited.add(anchor.chatId);
       root = await this.store.readChat(anchor.chatId);
       if (root.treeId !== chat.treeId) throw new Error("Branch is outside this tree");
-      segments.push(conversation(root, anchor.messageId, anchor));
+      segments.push({ chat: root, messages: conversation(root, anchor.messageId, anchor) });
     }
     const research = emptyResearch();
     const anchor = root.parent?.kind === "source" ? root.parent.anchor : undefined;
@@ -291,7 +294,29 @@ export class ForestJobs {
       try { await retrieve(this.store, research, file, id === rootId ? anchor : undefined, scope.maximumSourceContext, turn.question.text, job.controller.signal); }
       catch { job.controller.signal.throwIfAborted(); research.history.skipped.push(file.relativePath + " (unavailable)"); }
     }
-    return { request: { messages: segments.reverse().flat(), evidence: research.payload }, research, scope, question: turn.question.text };
+    // Each branch starts with the passage that prompted it. Keep preceding parent
+    // turns through the branch point and omit later turns and sibling conversations.
+    const messages = segments.reverse().flatMap(({chat: entry, messages}) => {
+      const parent = entry.parent;
+      if (!parent) return messages;
+      let passage: string | undefined;
+      if (parent.kind === "branch") passage = visiblePassageText(parent.anchor.text);
+      else {
+        const source = parent.anchor;
+        // A saved source anchor alone does not grant access. Only reattach material
+        // included by this request's current retrieval and permission checks.
+        const included = research.history.sources.some(item => item.kind === "local" &&
+          item.anchor.source.resourceId === source.source.resourceId && item.anchor.revision === source.revision &&
+          (source.kind === "pdf-region" ? item.anchor.kind === "pdf-region" && item.anchor.screenshotId === source.screenshotId :
+            "text" in item.anchor && item.anchor.kind === source.kind &&
+            (source.kind !== "pdf-text" || item.anchor.kind === "pdf-text" && source.pageIndex === item.anchor.pageIndex) &&
+            item.anchor.text.from <= source.text.from && source.text.to <= item.anchor.text.to));
+        if (included) passage = source.kind === "pdf-region" ? "Image region on page " + (source.pageIndex + 1) : visiblePassageText(source.text);
+      }
+      if (passage) messages[0] = { role:"user", text: messages[0].text + "\n\nSelected passage:\n" + passage };
+      return messages;
+    });
+    return { request: { messages, evidence: research.payload }, research, scope, question: turn.question.text };
   }
 }
 

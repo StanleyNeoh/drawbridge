@@ -1,4 +1,5 @@
 .md-workspace {
+  container-type: inline-size;
   --md-selection: #d1e4fa;
   --md-action: #335ea8;
   --md-action-hover: #234b8b;
@@ -15,7 +16,19 @@
 .md-completion { color: var(--muted); font-style: italic; }
 .md-preview { overflow: auto; min-width: 0; padding: 0 12px; background: var(--surface); color: var(--ink); }
 .md-preview p { white-space: pre-wrap; }
-.md-preview math { font-size: 1.1em; }
+.md-preview .katex { white-space: nowrap; overflow-wrap: normal; }
+.md-preview .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: .2em; }
+.wb-chat-message > .md-preview { padding: 0; background: transparent; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.wb-chat-message > .md-preview :is(p, ul, ol, pre, table, blockquote) { margin: .4em 0; }
+.wb-chat-message > .md-preview :is(h1, h2, h3, h4, h5, h6) { color: inherit; margin: .7em 0 .25em; font-size: 1.12em; }
+.wb-chat-message > .md-preview h1 { font-size: 1.35em; }
+.wb-chat-message > .md-preview h2 { font-size: 1.22em; }
+.md-preview :is(ul, ol) { padding-inline-start: 1.65em; }
+.md-preview li > p { margin: 0; }
+.md-preview pre { padding: .6em; overflow-x: auto; background: var(--canvas); border: 1px solid var(--line); border-radius: 3px; }
+.md-preview table { border-collapse: collapse; }
+.md-preview :is(td, th) { border: 1px solid var(--line); padding: .2em .5em; }
+.md-preview blockquote { padding-inline-start: .8em; border-inline-start: 2px solid var(--line); }
 
 [data-theme="dark"] .md-workspace {
   --md-selection: #334c69;
@@ -110,14 +123,30 @@
 
 .md-workspace button:hover:enabled { border-color: var(--muted); background: var(--canvas); }
 .md-workspace button:disabled { color: var(--muted); cursor: default; }
-.md-workspace :is(#md-task-action, .md-task-action):enabled,
 .md-workspace .md-send:enabled {
   color: white;
   border-color: var(--md-action);
   background: var(--md-action);
 }
-.md-workspace :is(#md-task-action, .md-task-action):hover:enabled,
 .md-workspace .md-send:hover:enabled { background: var(--md-action-hover); }
+.md-context-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 3px 10px #0003;
+}
+.md-context-menu button {
+  min-width: 130px;
+  text-align: left;
+  border-color: transparent;
+  font-weight: 400;
+}
+.md-context-menu button:focus-visible { outline-offset: -2px; }
 
 .md-body {
   display: grid;
@@ -170,7 +199,7 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
-  width: clamp(254px, 29vw, 366px);
+  width: clamp(180px, 42cqw, 366px);
   background: var(--surface);
   border-left: 1px solid var(--line);
 }
@@ -278,7 +307,6 @@
 }
 
 @media (max-width: 640px) {
-  .md-task { width: clamp(184px, 45vw, 270px); }
   .md-task-header, .md-task-thread, .md-composer { padding-inline: 8px; }
   .md-editor .cm-content { padding-right: 6px; }
   .md-editor .cm-gutterElement { padding-inline: 4px; }
@@ -290,4 +318,9 @@
   .md-editor .md-proposal-removal { color: CanvasText; }
   .md-proposal, .md-context { border: 1px solid CanvasText; }
   .md-editor .cm-focused { outline-color: Highlight; }
+}
+.md-saved-passage { background: #d6a43230; border-bottom: 1px solid #b38519; }
+::highlight(md-saved-passage) { background-color: #d6a43255; text-decoration: underline #b38519; }
+@media (forced-colors: active) {
+  ::highlight(md-saved-passage) { background-color: Mark; color: MarkText; }
 }

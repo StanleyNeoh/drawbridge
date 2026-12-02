@@ -100,6 +100,11 @@
 }
 
 .wb-tree { display: grid; gap: 3px; }
+.wb-node-head { display: flex; align-items: center; min-width: 0; }
+.wb-node-toggle { flex: 0 0 18px; align-self: stretch; color: var(--muted); border: 0; background: transparent; cursor: pointer; }
+.wb-node-toggle:hover { background: var(--wb-hover); }
+.wb-node-children { margin-inline-start: 10px; padding-inline-start: 3px; border-inline-start: 1px solid var(--line); }
+.wb-tree-bookmark { margin-inline-start: auto; }
 
 .wb-tree-title {
   margin: 0 7px 5px;
@@ -411,9 +416,11 @@
 .wb-icon-new-chat { border-radius: 3px 3px 3px 0; }
 .wb-icon-new-chat::before { inset: 2px 6px; }
 .wb-icon-new-chat::after { content: ""; position: absolute; inset: 4px 3px; background: currentColor; }
-.wb-icon-resize { border: 0; }
-.wb-icon-resize::before { content: "↔"; inset: -4px 0; background: transparent; font: bold 19px/1 system-ui; }
 .wb-history { flex: 1; min-height: 0; overflow: auto; }
+.wb-chat-panel { overflow: hidden; }
+.wb-chat-panel > .wb-panel-bar { max-height: 35%; overflow: auto; }
+.wb-chat-panel > .wb-composer { flex: 0 0 auto; max-height: 60%; overflow: auto; background: var(--surface); }
+.wb-question-label { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
 .wb-history .wb-turn { margin: 0; max-width: none; }
 .wb-turn p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wb-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; padding: 6px; border-top: 1px solid var(--line); align-items: end; }
@@ -459,6 +466,19 @@ button.wb-reader-mark { pointer-events: auto; cursor: pointer; }
 .wb-ancestors button { margin: 4px; }
 .wb-note-dialog { max-height: 80vh; max-width: min(640px,92vw); }
 .wb-note-dialog h2 { margin-bottom: 8px; }
+.wb-chat-details { width: min(340px, 82vw); }
+.wb-chat-details form { grid-template-columns: minmax(0,1fr); gap: 12px; }
+.wb-prompt-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.wb-prompt-header h3 { margin: 0; }
+.wb-sent-passage { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--muted); }
+.wb-request-dialog { width: min(680px,85vw); }
+.wb-request-dialog pre { max-height: 55vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.wb-detail-field { display: grid; gap: 4px; }
+.wb-detail-bookmark { display: flex; align-items: center; gap: 6px; }
+.wb-chat-details input[type="checkbox"] { margin: 0; }
+.wb-chat-details [role="alert"]:empty { display: none; }
+.wb-dialog-actions { display: flex; justify-content: flex-end; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.wb-dialog-actions [type="submit"] { background: var(--accent); color: var(--surface); }
 .wb-annotations { display:grid; gap:8px; max-height:54vh; overflow:auto; }
 .wb-annotations section { padding:4px; border-bottom:1px solid var(--line); }
 .wb-annotation-chat { display:block; font-size:12px; }

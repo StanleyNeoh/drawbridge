@@ -1,10 +1,37 @@
 import type { ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../shared/forest-contracts";
 import type { HostOperations } from "../shared/host-contracts";
+import { visiblePassageText, type ChatRequestSnapshot, type DeletionTarget } from "../shared/forest-contracts";
 import { exactRange, selectedQuote } from "./selection";
-import { researchPreview } from "../markdown/preview";
+import { previewRange, researchPreview, selectedPreviewQuote } from "../markdown/preview";
+import { passageHover } from "./passage-hover";
+import { passageActions, passageKeyboard } from "./passage-actions";
 import { button, element } from "./elements";
 import type { ForestSettings, ResearchPrompt, ResearchDecision, ResearchScope } from "../shared/forest-contracts";
 import { scopeControls, evidenceView, permissionControls, type ResearchControls } from "../evidence/controls";
+
+function inspectRequests(root: HTMLElement, requests: ChatRequestSnapshot[]) {
+  const dialog = element("dialog", "wb-note-dialog wb-request-dialog");
+  dialog.setAttribute("aria-label", "Request body");
+  const heading = element("h2", "wb-bar-title", "Request body");
+  const requestNumber = element("select");
+  requestNumber.setAttribute("aria-label", "Request");
+  for (let i = 0; i < requests.length; i++) requestNumber.add(new Option("Request " + (i + 1), String(i)));
+  requestNumber.selectedIndex = requests.length - 1;
+  const provider = element("p"), payload = element("pre");
+  function display() {
+    const request = requests[requestNumber.selectedIndex];
+    provider.textContent = request.provider === "mock" ? "Local mock input" : "DeepSeek · POST /chat/completions";
+    payload.textContent = JSON.stringify(request.body, null, 2);
+  }
+  display();
+  requestNumber.addEventListener("change", display);
+  dialog.append(heading);
+  if (requests.length > 1) dialog.append(requestNumber);
+  dialog.append(provider, payload, button("Close", () => dialog.close()));
+  root.append(dialog);
+  dialog.addEventListener("close", () => dialog.remove(), {once:true});
+  dialog.showModal();
+}
 
 export interface DeletionPlan { notes: string[]; chats: string[]; anchors: string[]; revision: string }
 
@@ -46,8 +73,8 @@ export interface ForestWorkbenchApi {
   updateChat?(id:string,label:string,bookmarked:boolean): Promise<unknown>;
   updateNote?(id:string,title:string,body:string): Promise<unknown>;
   saveHighlight?(anchor:PassageAnchorV1): Promise<unknown>;
-  planDeletion?(anchor:PassageAnchorV1): Promise<DeletionPlan>;
-  confirmDeletion?(anchor:PassageAnchorV1, plan:DeletionPlan): Promise<unknown>;
+  planDeletion?(target:DeletionTarget): Promise<DeletionPlan>;
+  confirmDeletion?(target:DeletionTarget, plan:DeletionPlan): Promise<unknown>;
 }
 
 export function chatTitle(chat: ChatRecordV1) {
@@ -59,15 +86,17 @@ export function pending(chat: ChatRecordV1) {
 }
 
 interface ConversationOptions {
+  previewText?(anchor: PassageAnchorV1): string;
+  onPassageContext?(event: MouseEvent, anchor: PassageAnchorV1): void;
+  removePassage?(anchor:PassageAnchorV1):void;
   chat?: ChatRecordV1;
   source?: ResourceRecord;
   open(id: string): void;
   openSource?(): void;
   sourceUnavailable?: boolean;
   branch?(anchor: ChatTextAnchorV1): void;
-  explain?(anchor:ChatTextAnchorV1): Promise<void>;
-  note?(anchor: PassageAnchorV1): void;
-  highlight?(anchor:PassageAnchorV1): Promise<void>;
+  explain?(anchor:ChatTextAnchorV1, question:string): Promise<void>;
+  note?(anchor: PassageAnchorV1, body:string): Promise<void>;
   retry?(questionId: string, attemptId: string): Promise<void>;
   ancestors?: ChatRecordV1[];
   details?(chat:ChatRecordV1): void;
@@ -96,7 +125,7 @@ export function createConversation(options: ConversationOptions) {
   const anchor=options.chat?.parent?.anchor;
   if (anchor && "text" in anchor) {
     const excerpt=element("details","wb-ancestors");
-    excerpt.append(element("summary",undefined,"Original excerpt"),element("blockquote","wb-chat-excerpt",anchor.text.quote));
+    excerpt.append(element("summary",undefined,"Original excerpt"),element("blockquote","wb-chat-excerpt",visiblePassageText(anchor.text)));
     sourceBar.append(excerpt);
   }
   if (options.ancestors?.length) {
@@ -112,11 +141,21 @@ export function createConversation(options: ConversationOptions) {
   const history = element("div", "wb-history");
   let lastSelection: ChatTextAnchorV1 | undefined;
   let latest = options.chat;
+  const quoteOf = (node: HTMLElement) => node.classList.contains("md-preview") ? selectedPreviewQuote(node) : selectedQuote(node);
+  const rangeOf = (node: HTMLElement, saved: ChatTextAnchorV1["text"]) => node.classList.contains("md-preview")
+    ? previewRange(node, saved) : exactRange(node, saved);
+  function clearPassage() {
+    lastSelection = undefined;
+    for (const group of history.querySelectorAll("[data-passage]")) group.removeAttribute("data-passage");
+  }
   function rememberSelection() {
     const selection = window.getSelection();
     const owner = selection?.anchorNode?.parentElement?.closest<HTMLElement>("[data-message-id]");
-    if (!owner || !history.contains(owner) || !latest) return;
-    const text = selectedQuote(owner);
+    if (!owner || !history.contains(owner) || !latest || selection?.isCollapsed) {
+      clearPassage();
+      return;
+    }
+    const text = quoteOf(owner);
     if (!text) return;
     const message = latest.turns.flatMap(({question,attempt}) => attempt.status==="completed" ? [question,attempt.answer] : [question])
       .find(message => message.id === owner.dataset.messageId);
@@ -125,20 +164,35 @@ export function createConversation(options: ConversationOptions) {
     for (const group of history.querySelectorAll(".wb-chat-message")) group.toggleAttribute("data-passage",group.contains(owner));
   }
   document.addEventListener("selectionchange", rememberSelection);
+  const releaseKeys = passageKeyboard(history, () => {
+    rememberSelection();
+    if (lastSelection) options.branch?.(lastSelection);
+  });
+  function clickAway(event: PointerEvent) {
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    const keep = event.target.closest(".wb-chat-message[data-passage] button");
+    if (keep && history.contains(keep)) return;
+    const selection = window.getSelection();
+    if (selection?.rangeCount && history.contains(selection.anchorNode)) selection.removeAllRanges();
+    clearPassage();
+  }
+  document.addEventListener("pointerdown", clickAway, true);
   history.setAttribute("aria-live", "polite");
   const form = element("form", "wb-composer");
+  form.setAttribute("aria-label", "Conversation message");
   const input = element("textarea");
   input.rows = 2;
-  input.placeholder = "Ask a question";
-  input.setAttribute("aria-label", "Question");
+  input.id = "question-" + crypto.randomUUID();
+  const label = element("label", "wb-question-label", "Question");
+  label.htmlFor = input.id;
   const send = element("button", "wb-button", "Send");
   send.type = "submit";
-  send.title = "Send question (Ctrl+Enter)";
+  send.title = "Send question (Enter). Shift+Enter adds a new line.";
   send.setAttribute("aria-label", "Send question");
   const error = element("p", "wb-action-error");
   error.setAttribute("role", "alert");
   error.hidden = true;
-  form.append(input, send, error);
+  form.append(label, input, send, error);
   const scope = options.research && scopeControls(options.research, showError);
   if (scope) form.append(scope.element);
   panel.append(history, form);
@@ -160,7 +214,7 @@ export function createConversation(options: ConversationOptions) {
     error.hidden = true;
     try {
       await options.ask(question, scope?.value());
-      input.value = "";
+      if (input.value.trim() === question) input.value = "";
     } catch (reason) {
       showError(reason);
     } finally {
@@ -170,25 +224,65 @@ export function createConversation(options: ConversationOptions) {
   });
   input.addEventListener("input", controls);
   input.addEventListener("keydown", event => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
-      form.requestSubmit();
+      if (!event.repeat) form.requestSubmit();
     }
   });
   let signature: string | undefined;
-  const highlights: Array<{ name:string; range:Range }> = [];
+  const highlights: Array<{ name:string; range:Range; anchor:PassageAnchorV1 }> = [];
+  const hover = passageHover(panel);
+  function markedAt(event: MouseEvent) {
+    const message = event.target instanceof Element && event.target.closest("[data-message-id]");
+    if (!message) return;
+    return highlights.find(({range}) => message.contains(range.commonAncestorContainer) &&
+      Array.from(range.getClientRects()).some(rect => event.clientX >= rect.left && event.clientX < rect.right &&
+        event.clientY >= rect.top && event.clientY < rect.bottom))?.anchor;
+  }
+  history.addEventListener("pointermove", event => {
+    const anchor = markedAt(event);
+    const preview = anchor && options.previewText?.(anchor);
+    if (preview) hover.show(preview, event.clientX, event.clientY);
+    else hover.hide();
+  });
+  history.addEventListener("pointerleave", () => hover.hide());
+  history.addEventListener("contextmenu", event => {
+    const saved = markedAt(event);
+    const owner = event.target instanceof Element && event.target.closest<HTMLElement>("[data-message-id]");
+    if (owner && latest && options.note && options.explain) {
+      const text = quoteOf(owner);
+      const message = latest.turns.flatMap(turn => turn.attempt.status === "completed" ? [turn.question, turn.attempt.answer] : [turn.question])
+        .find(message => message.id === owner.dataset.messageId);
+      if (text && message) {
+        const anchor: ChatTextAnchorV1 = {version:1, kind:"chat-text", chatId:latest.id, messageId:message.id, revision:message.revision, text};
+        const range = rangeOf(owner,text);
+        const rect = range?.getBoundingClientRect();
+        event.preventDefault(); hover.hide();
+        passageActions(panel, event.clientX || rect?.left || 0, event.clientY || rect?.bottom || 0, {
+          note: body => options.note!(anchor, body),
+          explain: question => options.explain!(anchor, question),
+          more: saved && options.removePassage ? [{label:"Delete passage",run:()=>options.removePassage!(saved)}] : [],
+        });
+        return;
+      }
+    }
+    if (saved) options.onPassageContext?.(event, saved);
+  });
   function clearHighlights() {
     for (const {name,range} of highlights) CSS.highlights.get(name)?.delete(range);
     highlights.length=0;
   }
   function update(chat?: ChatRecordV1) {
     latest = chat;
+    input.placeholder = chat?.turns.length ? "Ask a follow-up…" : "Ask a question…";
     const prompts = options.research?.session().prompts?.filter(item => item.chatId === chat?.id) ?? [];
     const children = options.branches?.() ?? [];
     const marks=options.marks?.() ?? [];
     const next = JSON.stringify([chat ?? null, prompts, children.map(c=>[c.chat.id,chatTitle(c.chat),c.unread]),marks]);
     if (next === signature) return;
     signature = next;
+    hover.hide();
+    clearPassage();
     clearHighlights();
     history.replaceChildren();
     active = chat ? pending(chat) : false;
@@ -198,89 +292,29 @@ export function createConversation(options: ConversationOptions) {
       const prompt = element("div", "wb-chat-message wb-chat-question");
       const questionText = element("p", undefined, question.text);
       questionText.dataset.messageId = question.id;
-      prompt.append(element("h3", undefined, "You"), questionText);
-      function questionPassage() {
-        const text = selectedQuote(questionText);
-        if (!text && lastSelection?.messageId===question.id) return lastSelection;
-        if (!text || !chat) return;
-        return { version:1 as const, kind:"chat-text" as const, chatId:chat.id, messageId:question.id, revision:question.revision,text };
-      }
-      if (options.branch || options.note) {
-        const actions=element("span","wb-question-actions");
-        const branch=button("Branch from question",()=>{
-          const anchor=questionPassage(); if(anchor) options.branch?.(anchor);
-          else showError(new Error("Select text in the question first."));
-        });
-        const note=button("Note on question",()=>{
-          const anchor=questionPassage(); if(anchor) options.note?.(anchor);
-          else showError(new Error("Select text in the question first."));
-        });
-        for(const action of [branch,note]) action.addEventListener("pointerdown",e=>e.preventDefault());
-        if(options.branch) actions.append(branch);
-        if(options.note) actions.append(note);
-        prompt.append(actions);
+      const promptHeader = element("header", "wb-prompt-header");
+      promptHeader.append(element("h3", undefined, "You"));
+      const requests = attempt.requests;
+      const sent = requests?.at(-1)?.prompt;
+      if (requests?.length) promptHeader.append(button("Request body", () => inspectRequests(panel, requests)));
+      prompt.append(promptHeader, questionText);
+      if (sent !== undefined && sent !== question.text) {
+        if (sent.startsWith(question.text)) prompt.append(element("pre", "wb-sent-passage", sent.slice(question.text.length).trimStart()));
+        else { questionText.textContent = sent; delete questionText.dataset.messageId; }
       }
       const reply = element("div", "wb-chat-message");
       reply.append(element("h3", undefined, "Assistant"));
       if (attempt.status === "completed") {
-        const answer = element("p", undefined, attempt.answer.text);
+        const answer = researchPreview(attempt.answer.text);
         answer.dataset.messageId = attempt.answer.id;
         reply.append(answer);
-        if (/\$[^$]+\$|\*\*[^*]+\*\*|^#{1,6}\s/m.test(attempt.answer.text)) {
-          const formatted = document.createElement("details");
-          const summary = element("summary", undefined, "Formatted answer");
-          formatted.append(summary, researchPreview(attempt.answer.text));
-          reply.append(formatted);
-        }
         const whole = { version: 1 as const, kind: "whole-answer" as const, chatId: chat!.id, messageId: attempt.answer.id, revision: attempt.answer.revision };
-        function passage() {
-          const text = selectedQuote(answer);
-          return text ? { ...whole, kind: "chat-text" as const, text } :
-            lastSelection?.messageId === whole.messageId ? lastSelection : undefined;
-        }
-        if (options.branch) {
-          let pointerAnchor: ChatTextAnchorV1 | undefined;
-          const branch = button("Branch from passage", () => {
-            const anchor = pointerAnchor ?? passage();
-            pointerAnchor = undefined;
-            if (anchor) options.branch!(anchor);
-            else showError(new Error("Select a passage in this answer first."));
-          });
-          branch.addEventListener("pointerdown", event => { pointerAnchor = passage(); event.preventDefault(); });
-          branch.classList.add("wb-passage-action");
-          reply.append(branch);
-        }
-        if (options.explain) {
-          const explain = button("Explain this", async () => {
-            const anchor = passage();
-            if (!anchor) { showError(new Error("Select a passage in this answer first.")); return; }
-            explain.disabled=true;
-            try { await options.explain!(anchor); }
-            catch (reason) { showError(reason); }
-            finally { explain.disabled=false; }
-          });
-          explain.addEventListener("pointerdown", event=>event.preventDefault()); reply.append(explain);
-          explain.classList.add("wb-passage-action");
-        }
-        if (options.note) {
-          const note = button("Add note", () => options.note!(passage() ?? whole));
-          note.addEventListener("pointerdown", event => event.preventDefault());
-          reply.append(note);
-        }
-        if (options.highlight) {
-          const highlight = button("Highlight answer passage", async () => {
-            const anchor=passage();
-            if (!anchor) {showError(new Error("Select a passage in this answer first.")); return;}
-            try {await options.highlight!(anchor);} catch(reason) {showError(reason);}
-          });
-          highlight.addEventListener("pointerdown",event=>event.preventDefault());
-          highlight.classList.add("wb-passage-action");
-          reply.append(highlight);
-        }
         for (const child of children) {
           if (child.chat.parent?.kind !== "branch" || child.chat.parent.anchor.messageId !== whole.messageId) continue;
           const marker = button(chatTitle(child.chat),() => options.open(child.chat.id),"wb-source-link wb-branch-marker");
-          marker.title = child.chat.parent.anchor.text.quote;
+          marker.title = visiblePassageText(child.chat.parent.anchor.text);
+          const childAnchor = child.chat.parent.anchor;
+          marker.addEventListener("contextmenu", event => options.onPassageContext?.(event, childAnchor));
           marker.toggleAttribute("data-unread",child.unread);
           reply.append(marker);
         }
@@ -317,18 +351,23 @@ export function createConversation(options: ConversationOptions) {
       if (!node) continue;
       let range:Range|undefined;
       if(anchor.kind==="whole-answer") {range=document.createRange();range.selectNodeContents(node);}
-      else range=exactRange(node,anchor.text);
+      else range=rangeOf(node,anchor.text);
       if(!range) continue;
       const name="wb-chatmark-"+(anchor.kind==="chat-text" ? anchor.text.from%3 : 0);
       if(!CSS.highlights.has(name)) CSS.highlights.set(name,new Highlight());
-      CSS.highlights.get(name)!.add(range); highlights.push({name,range});
+      CSS.highlights.get(name)!.add(range); highlights.push({name,range,anchor});
     }
   }
   update(options.chat);
-  return { element: panel, update, dispose() { clearHighlights();document.removeEventListener("selectionchange",rememberSelection); }, jump(anchor: ChatTextAnchorV1|WholeAnswerAnchorV1) {
+  return { element: panel, update, dispose() {
+    releaseKeys();
+    clearHighlights(); hover.dispose();
+    document.removeEventListener("selectionchange", rememberSelection);
+    document.removeEventListener("pointerdown", clickAway, true);
+  }, jump(anchor: ChatTextAnchorV1|WholeAnswerAnchorV1) {
     const answer = Array.from(history.querySelectorAll<HTMLElement>("[data-message-id]")).find(node => node.dataset.messageId === anchor.messageId);
     if (anchor.kind==="whole-answer" && answer) { answer.scrollIntoView({block:"center"}); return; }
-    const range = answer && anchor.kind==="chat-text" && exactRange(answer, anchor.text);
+    const range = answer && anchor.kind==="chat-text" && rangeOf(answer, anchor.text);
     if (!range) { showError(new Error("Could not locate the saved parent passage.")); return; }
     const selection = window.getSelection();
     selection?.removeAllRanges(); selection?.addRange(range);

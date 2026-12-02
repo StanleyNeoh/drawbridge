@@ -191,6 +191,31 @@ test("linked deletion previews distinct descendants, rejects stale confirmation 
   assert.equal(reopened.notes.some(n => n.id === note.id), false);
   assert.equal(reopened.anchors.length, 0);
 });
+test("deleting individual explorer items preserves adjacent records and removes standalone tree roots", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const before = await store.snapshot();
+  const anchor = before.chats[0].parent!.anchor;
+  const mark = await store.addHighlight(anchor);
+  const note = { version: 1 as const, id: parseUuid(randomUUID()), anchor, body: "Independent note" };
+  await store.saveNote(note);
+  const target = { kind: "note" as const, id: note.id };
+  const plan = await store.planDeletion(target);
+  assert.deepEqual(plan.chats, []); assert.deepEqual(plan.anchors, []);
+  await store.confirmDeletion(target, plan);
+  assert.equal((await store.readAnchor(mark.id)).id, mark.id);
+  const tree = before.forest.trees.find(t => t.root.kind === "chat")!;
+  assert.ok(tree.root.kind === "chat");
+  const chatTarget = {kind:"conversation" as const, id:tree.root.chatId};
+  const chatPlan = await store.planDeletion(chatTarget);
+  assert.deepEqual(chatPlan.chats, [tree.root.chatId]);
+  await store.confirmDeletion(chatTarget, chatPlan);
+  const after = await (await ForestStore.open(root)).snapshot();
+  assert.ok(after.forest.trees.every(entry => entry.id !== tree.id));
+  assert.equal(after.chats.length, before.chats.length - 1);
+  assert.equal(after.anchors.length, before.anchors.length + 1);
+});
+
 test("PDF links survive a unique move, replacement, return of the original, and copying the forest", async () => {
   const { root, parent } = await temporary(false);
   const path = join(root, "paper.pdf");

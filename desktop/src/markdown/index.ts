@@ -2,16 +2,21 @@ import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { createMarkdownEditors } from "./editor";
-import { exampleMarkdown, mapTaskEdits, requestEdits, type TaskEdit } from "./model";
+import { mapTaskEdits, type TaskEdit } from "./model";
 import { proposalDecorations } from "./proposals";
 import "./markdown.css";
 import type { QuotedRange } from "../shared/forest-contracts";
 import { inlineWriting } from "./inline";
-import { researchPreview } from "./preview";
-
-const initialPrompt = "Clarify the definition and add a calibration caveat.";
+import type { MarkdownAnchorV1 } from "../shared/forest-contracts";
+import { previewRange, researchPreview, selectedPreviewQuote } from "./preview";
+import { locateQuote, markdownPassages, refreshSavedPassages, type SavedMarkdownPassage } from "./passages";
+import { passageHover } from "../workbench/passage-hover";
+import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 
 interface OpenDocument {
+  removePassage?(anchor: MarkdownAnchorV1): void;
+  onPassageContext?(event: MouseEvent, anchor: MarkdownAnchorV1): void;
+  savedPassages?(): SavedMarkdownPassage[];
   externalText(): Promise<string | undefined>;
   openLink(href: string): void;
   complete(prefix: string): Promise<string>;
@@ -19,18 +24,23 @@ interface OpenDocument {
   content: string;
   change(text: string): void;
   ask(selection?: QuotedRange): Promise<void>;
+  note(selection: QuotedRange, body: string): Promise<void>;
+  explain(selection: QuotedRange, question: string): Promise<void>;
   propose(quote: string, instruction: string, signal: AbortSignal): Promise<TaskEdit[]>;
 }
 
-export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
+export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   root.innerHTML = `
     <div class="md-workspace">
       <div class="md-filebar">
-        <h1>expected-value.md</h1>
+        <h1></h1>
         <div class="md-file-actions">
           <button id="md-split" class="md-icon" type="button" aria-label="Split editor" title="Split editor" aria-pressed="false"><span aria-hidden="true"></span></button>
-          <button id="md-task-action" type="button" aria-controls="md-task" aria-expanded="false">Add task</button>
         </div>
+      </div>
+      <div class="md-context-menu" id="md-menu" popover="auto" role="menu" aria-label="Markdown selection">
+        <button id="md-task-action" type="button" role="menuitem" aria-controls="md-task" aria-keyshortcuts="Control+Shift+Enter">Add task</button>
+        <button id="md-remove-passage" type="button" role="menuitem" hidden>Delete passage</button>
       </div>
       <div class="md-body">
         <div class="md-panes">
@@ -62,18 +72,25 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
               <button class="md-send" id="md-send" type="submit">Send</button>
               <button id="md-cancel" type="button" hidden>Cancel request</button>
             </div>
-            <div class="md-hint" id="md-request-hint">Ctrl+Enter to send. Use /fail to simulate a request failure.</div>
+            <div class="md-hint" id="md-request-hint">Ctrl+Enter to send</div>
           </form>
         </aside>
       </div>
-      <div class="md-status" id="md-status" role="status">Select text, then choose Add task or press Ctrl+Shift+Enter.</div>
+      <div class="md-status" role="status">
+        <span id="md-edit-status">Right-click a selection to add a task, or press Ctrl+Shift+Enter.</span>
+        <span id="md-preview-status" hidden>Right-click selected text to add a note or ask a question.</span>
+      </div>
     </div>
   `;
 
   const nodes = new Map(Array.from(root.querySelectorAll<HTMLElement>("[id]"), node => [node.id, node]));
   const get = <T extends HTMLElement = HTMLElement>(id: string) => nodes.get(id)! as T;
   const task = get("md-task");
+  const menu = get("md-menu");
   const taskAction = get<HTMLButtonElement>("md-task-action");
+  const deleteAction = get<HTMLButtonElement>("md-remove-passage");
+  let menuAnchor: MarkdownAnchorV1 | undefined;
+  deleteAction.addEventListener("click", () => { menu.hidePopover(); if (menuAnchor) file.removePassage?.(menuAnchor); });
   const splitAction = get<HTMLButtonElement>("md-split");
   const secondaryPane = get("md-secondary-pane");
   const form = get<HTMLFormElement>("md-form");
@@ -81,22 +98,17 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
   const send = get<HTMLButtonElement>("md-send");
   const cancel = get<HTMLButtonElement>("md-cancel");
   const turns = get<HTMLOListElement>("md-turns");
-  const status = get("md-status");
+  const status = get("md-edit-status");
+  const previewStatus = get("md-preview-status");
+  const editHint = status.textContent;
+  const previewHint = previewStatus.textContent;
+  const currentStatus = () => rendered ? previewStatus : status;
   const ask = document.createElement("button");
-  if (file) {
-    root.querySelector("h1")!.textContent = file.name;
-    ask.type = "button";
-    ask.textContent = "Ask about source";
-    root.querySelector(".md-file-actions")!.prepend(ask);
-    ask.addEventListener("click", () => {
-      const view = editors.current();
-      const { from, to, empty } = view.state.selection.main;
-      const text = view.state.doc.toString();
-      void file.ask(empty ? undefined : { from, to, quote: text.slice(from,to),
-        prefix: text.slice(Math.max(0, from - 32), from), suffix: text.slice(to, to + 32) })
-        .catch(error => { status.textContent = String(error); });
-    });
-  }
+  root.querySelector("h1")!.textContent = file.name;
+  ask.type = "button";
+  ask.textContent = "Ask about source";
+  root.querySelector(".md-file-actions")!.prepend(ask);
+  ask.addEventListener("click", () => void file.ask().catch(error => { currentStatus().textContent = String(error); }));
   let taskEditor: EditorView | undefined;
   let proposals: TaskEdit[] = [];
   let requesting: AbortController | undefined;
@@ -104,26 +116,23 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
   let syncing = false;
 
   const decoration = proposalDecorations(acceptEdit, discardEdit);
-  const inline = file && inlineWriting(file.complete, () => !requesting && !proposals.length,
+  const inline = inlineWriting(file.complete, () => !requesting && !proposals.length,
     message => { status.textContent = message; });
-  if (inline) {
-    const suggest = document.createElement("button");
-    suggest.type = "button";
-    suggest.textContent = "Suggest";
-    suggest.title = "Suggest a continuation (Alt+/)";
-    suggest.addEventListener("click", () => {
-      const view = editors.current(); view.focus(); void inline.request(view);
-    });
-    root.querySelector(".md-file-actions")!.append(suggest);
-  }
+  const suggest = document.createElement("button");
+  suggest.type = "button";
+  suggest.textContent = "Suggest";
+  suggest.title = "Suggest a continuation (Alt+/)";
+  suggest.addEventListener("click", () => {
+    const view = editors.current(); view.focus(); void inline.request(view);
+  });
+  root.querySelector(".md-file-actions")!.append(suggest);
   const editors = createMarkdownEditors({
     primaryHost: get("md-primary"),
     secondaryHost: get("md-secondary"),
-    doc: file?.content ?? exampleMarkdown,
-    decorations: [decoration.extension, inline?.extension ?? []],
-    onSelection: updateTaskAction,
+    doc: file.content,
+    decorations: [decoration.extension, inline.extension, markdownPassages(() => file.savedPassages?.() ?? [])],
     onChange(changes, doc) {
-      if (!syncing) file?.change(doc.toString());
+      if (!syncing) file.change(doc.toString());
       if (proposals.length === 0) return;
       const updated = mapTaskEdits(proposals, changes, doc);
       const changed = updated.filter((edit, index) => edit.stale && !proposals[index].stale);
@@ -135,45 +144,158 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
       showProposals();
     },
     onTask: showTask,
-  });
-  if (file) {
-    function followLink() {
-      const view = editors.current();
-      const position = view.state.selection.main.head;
-      const line = view.state.doc.lineAt(position);
-      for (const match of line.text.matchAll(/\[[^\]]*\]\(([^)\n]+)\)/g)) {
-        if (position >= line.from + match.index && position <= line.from + match.index + match[0].length) {
-          file!.openLink(match[1]);
-          return true;
-        }
+    onContextMenu(view, x, y) {
+      const position = view.posAtCoords({x,y}) ?? view.state.selection.main.head;
+      const text = view.state.doc.toString();
+      menuAnchor = file.savedPassages?.().find(entry => {
+        const from = locateQuote(text, entry.anchor.text, entry.sameRevision);
+        return from >= 0 && position >= from && position < from + entry.anchor.text.quote.length;
+      })?.anchor;
+      const {from,to,empty} = view.state.selection.main;
+      if (!empty) {
+        const quote = {from, to, quote:text.slice(from,to), prefix:text.slice(Math.max(0,from-32),from), suffix:text.slice(to,to+32)};
+        const saved = menuAnchor;
+        const more = [{label: taskEditor ? "Open task chat" : "Add task", run:() => { showTask(view); }}];
+        if (saved && file.removePassage) more.push({label:"Delete passage", run:()=>file.removePassage!(saved)});
+        passageActions(root, x, y, {note:body=>file.note(quote,body), explain:question=>file.explain(quote,question), more});
+        return true;
       }
-      return false;
+      deleteAction.hidden = !menuAnchor || !file.removePassage;
+      taskAction.hidden = view.state.selection.main.empty && !taskEditor;
+      if (taskAction.hidden && deleteAction.hidden) return false;
+      menuView = view;
+      menu.style.left = x + "px";
+      menu.style.top = y + "px";
+      taskAction.textContent = taskEditor ? "Open task chat" : "Add task";
+      menu.showPopover();
+      const bounds = menu.getBoundingClientRect();
+      menu.style.left = Math.max(0, Math.min(x, window.innerWidth - bounds.width)) + "px";
+      menu.style.top = Math.max(0, Math.min(y, window.innerHeight - bounds.height)) + "px";
+      (taskAction.hidden ? deleteAction : taskAction).focus();
+      return true;
+    },
+  });
+  let menuView: EditorView | undefined;
+  const previewPassage = passageHover(root);
+  root.addEventListener("pointerover", event => {
+    const marker = event.target instanceof Element && event.target.closest<HTMLElement>(".md-saved-passage");
+    if (marker) previewPassage.show(marker.dataset.passagePreview || "", event.clientX, event.clientY);
+    else previewPassage.hide();
+  });
+  function clearSelection(event: PointerEvent) {
+    if (event.button !== 0 || !(event.target instanceof Element) || root.contains(event.target) ||
+        event.target.closest("dialog,[popover]") || taskEditor) return;
+    for (const view of editors.views()) {
+      const selection = view.state.selection.main;
+      if (!selection.empty) view.dispatch({selection: {anchor: selection.head}});
     }
-    const preview = document.createElement("button");
-    preview.type = "button";
-    preview.textContent = "Preview";
-    preview.setAttribute("aria-pressed", "false");
-    const panes = root.querySelector<HTMLElement>(".md-panes")!;
-    let rendered: HTMLElement | undefined;
-    preview.addEventListener("click", () => {
-      if (rendered) { rendered.remove(); rendered = undefined; panes.hidden = false; editors.focus(); }
-      else { rendered = researchPreview(editors.current().state.doc.toString()); panes.after(rendered); panes.hidden = true; }
-      preview.setAttribute("aria-pressed", String(Boolean(rendered)));
-    });
-    root.querySelector(".md-file-actions")!.append(preview);
-    root.addEventListener("click", event => { if (event.ctrlKey && followLink()) event.preventDefault(); });
-    root.addEventListener("keydown", event => {
-      if (event.altKey && event.key === "Enter" && followLink()) event.preventDefault();
-    });
   }
+  document.addEventListener("pointerdown", clearSelection, true);
+  menu.addEventListener("keydown", event => {
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !taskAction.hidden && !deleteAction.hidden) {
+      event.preventDefault();
+      (document.activeElement === taskAction ? deleteAction : taskAction).focus();
+      return;
+    }
+    if (event.key !== "Escape" && event.key !== "Tab") return;
+    event.preventDefault();
+    menu.hidePopover();
+    editors.focus(menuView);
+  });
+  function followLink() {
+    const view = editors.current();
+    const position = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(position);
+    for (const match of line.text.matchAll(/\[[^\]]*\]\(([^)\n]+)\)/g)) {
+      if (position >= line.from + match.index && position <= line.from + match.index + match[0].length) {
+        file.openLink(match[1]);
+        return true;
+      }
+    }
+    return false;
+  }
+  const preview = document.createElement("button");
+  preview.type = "button";
+  preview.textContent = "Preview";
+  preview.setAttribute("aria-pressed", "false");
+  const panes = root.querySelector<HTMLElement>(".md-panes")!;
+  let rendered: HTMLElement | undefined;
+  let releasePreviewKeys: (()=>void) | undefined;
+  const previewMarks = new Map<Range, SavedMarkdownPassage>();
+  function clearPreviewMarks() {
+    const highlights = CSS.highlights.get("md-saved-passage");
+    for (const range of previewMarks.keys()) highlights?.delete(range);
+    previewMarks.clear();
+    previewPassage.hide();
+  }
+  function updatePreviewMarks() {
+    clearPreviewMarks();
+    if (!rendered) return;
+    const text = editors.current().state.doc.toString();
+    const highlights = CSS.highlights.get("md-saved-passage") ?? new Highlight();
+    CSS.highlights.set("md-saved-passage", highlights);
+    for (const entry of file.savedPassages?.() ?? []) {
+      const saved = entry.anchor.text;
+      const from = locateQuote(text, saved, entry.sameRevision);
+      if (from < 0) continue;
+      const range = previewRange(rendered, {...saved, from, to:from + saved.quote.length});
+      if (range) { highlights.add(range); previewMarks.set(range,entry); }
+    }
+  }
+  function previewMarkAt(event: MouseEvent) {
+    for (const [range, entry] of previewMarks) {
+      if (Array.from(range.getClientRects()).some(rect => event.clientX >= rect.left && event.clientX < rect.right &&
+        event.clientY >= rect.top && event.clientY < rect.bottom)) return entry;
+    }
+  }
+  function togglePreview() {
+    if (rendered) {
+      releasePreviewKeys?.(); releasePreviewKeys = undefined;
+      clearPreviewMarks();
+      rendered.remove(); rendered = undefined; panes.hidden = false; editors.focus();
+    } else {
+      rendered = researchPreview(editors.current().state.doc.toString());
+      const article = rendered;
+      article.tabIndex = -1;
+      article.addEventListener("pointermove", event => {
+        const mark = previewMarkAt(event);
+        if (mark) previewPassage.show(mark.preview,event.clientX,event.clientY);
+        else previewPassage.hide();
+      });
+      article.addEventListener("pointerleave",previewPassage.hide);
+      article.addEventListener("contextmenu", event => {
+        const mark = previewMarkAt(event);
+        const text = selectedPreviewQuote(article);
+        if (!text) {
+          if (mark) file.onPassageContext?.(event,mark.anchor);
+          return;
+        }
+        event.preventDefault();
+        const range = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+        passageActions(root, event.clientX || range.left, event.clientY || range.bottom, {
+          note: body => file.note(text,body), explain: question => file.explain(text,question),
+          more: mark && file.removePassage ? [{label:"Delete passage",run:()=>file.removePassage!(mark.anchor)}] : [],
+        });
+      });
+      releasePreviewKeys = passageKeyboard(article);
+      panes.after(rendered); panes.hidden = true;
+      updatePreviewMarks();
+    }
+    const inPreview = Boolean(rendered);
+    splitAction.hidden = inPreview;
+    suggest.hidden = inPreview;
+    status.hidden = inPreview;
+    previewStatus.hidden = !inPreview;
+    previewStatus.textContent = previewHint;
+    preview.setAttribute("aria-pressed", String(inPreview));
+  }
+  preview.addEventListener("click", togglePreview);
+  root.querySelector(".md-file-actions")!.append(preview);
+  root.addEventListener("click", event => { if (!rendered && event.ctrlKey && followLink()) event.preventDefault(); });
+  root.addEventListener("keydown", event => {
+    if (!rendered && event.altKey && event.key === "Enter" && followLink()) event.preventDefault();
+  });
 
-  function updateTaskAction() {
-    if (file) ask.textContent = editors.current().state.selection.main.empty ? "Ask about source" : "Ask about selection";
-    taskAction.disabled = !taskEditor && editors.current().state.selection.main.empty;
-    taskAction.setAttribute("aria-expanded", String(!task.hidden));
-    taskAction.textContent = taskEditor && task.hidden ? "Show task chat" : "Add task";
-    taskAction.hidden = !task.hidden;
-  }
 
   function showTask(view = editors.current()) {
     if (!taskEditor) {
@@ -181,19 +303,16 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
       if (selection.empty) return false;
       taskEditor = view;
       get("md-excerpt").textContent = view.state.sliceDoc(selection.from, selection.to);
-      input.value = file ? "" : initialPrompt;
+      input.value = "";
       status.textContent = "Editing available. Send a request to generate suggestions.";
     }
     task.hidden = false;
-    updateTaskAction();
     input.focus();
-    if (input.value === initialPrompt && !hasResponse) input.select();
     return true;
   }
 
   function collapseTask() {
     task.hidden = true;
-    updateTaskAction();
     editors.focus(taskEditor);
   }
 
@@ -236,8 +355,7 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
     status.textContent = `${refine ? "Refining" : "Generating"} edits. The document is read-only in all views.`;
 
     try {
-      const result = file ? await file.propose(get("md-excerpt").textContent ?? "", prompt, request.signal)
-        : await requestEdits(editors.current().state.doc, prompt, refine, request.signal);
+      const result = await file.propose(get("md-excerpt").textContent ?? "", prompt, request.signal);
       if (requesting !== request) return;
       proposals = result;
       hasResponse = true;
@@ -264,22 +382,20 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
   }
 
   async function acceptEdit(edit: TaskEdit, view: EditorView) {
-    if (file) {
-      const before = view.state.doc;
-      try {
-        const latest = await file.externalText();
-        if (latest !== undefined && view.state.doc === before && !requesting) {
-          const previous = before.toString();
-          let start = 0, oldEnd = previous.length, newEnd = latest.length;
-          while (start < oldEnd && start < newEnd && previous[start] === latest[start]) start++;
-          while (oldEnd > start && newEnd > start && previous[oldEnd-1] === latest[newEnd-1]) { oldEnd--; newEnd--; }
-          syncing = true;
-          try { view.dispatch({ changes: { from: start, to: oldEnd, insert: latest.slice(start,newEnd) },
-            annotations: Transaction.addToHistory.of(false) }); }
-          finally { syncing = false; }
-        } else if (view.state.doc !== before) return;
-      } catch (error) { status.textContent = String(error); return; }
-    }
+    const before = view.state.doc;
+    try {
+      const latest = await file.externalText();
+      if (latest !== undefined && view.state.doc === before && !requesting) {
+        const previous = before.toString();
+        let start = 0, oldEnd = previous.length, newEnd = latest.length;
+        while (start < oldEnd && start < newEnd && previous[start] === latest[start]) start++;
+        while (oldEnd > start && newEnd > start && previous[oldEnd-1] === latest[newEnd-1]) { oldEnd--; newEnd--; }
+        syncing = true;
+        try { view.dispatch({ changes: { from: start, to: oldEnd, insert: latest.slice(start,newEnd) },
+          annotations: Transaction.addToHistory.of(false) }); }
+        finally { syncing = false; }
+      } else if (view.state.doc !== before) return;
+    } catch (error) { status.textContent = String(error); return; }
     const current = proposals.find((proposal) => proposal.section === edit.section);
     if (requesting || !current || current.stale) return;
     if (view.state.sliceDoc(current.from, current.to) !== current.original) {
@@ -317,7 +433,10 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
     editors.setSplit(split);
     showProposals();
   });
-  taskAction.addEventListener("click", () => showTask());
+  taskAction.addEventListener("click", () => {
+    menu.hidePopover();
+    showTask(menuView);
+  });
   get("md-collapse").addEventListener("click", collapseTask);
   task.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
@@ -344,52 +463,61 @@ export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
     input.focus();
   });
 
-  updateTaskAction();
-  if (file) {
-    const suffix = "-" + crypto.randomUUID();
-    for (const node of root.querySelectorAll<HTMLElement>("[id]")) {
-      node.classList.add(node.id);
-      node.id += suffix;
-    }
-    for (const attr of ["aria-controls", "aria-labelledby", "aria-describedby", "for"]) {
-      for (const node of root.querySelectorAll("[" + attr + "]")) node.setAttribute(attr, node.getAttribute(attr)! + suffix);
-    }
+  const suffix = "-" + crypto.randomUUID();
+  for (const node of root.querySelectorAll<HTMLElement>("[id]")) {
+    node.classList.add(node.id);
+    node.id += suffix;
+  }
+  for (const attr of ["aria-controls", "aria-labelledby", "aria-describedby", "for"]) {
+    for (const node of root.querySelectorAll("[" + attr + "]")) node.setAttribute(attr, node.getAttribute(attr)! + suffix);
   }
   return {
-    focus: () => editors.focus(),
+    focus: () => rendered ? rendered.focus() : editors.focus(),
+    refreshPassages() {
+      for (const view of editors.views()) if (view.dom.isConnected) view.dispatch({effects: refreshSavedPassages.of()});
+      updatePreviewMarks();
+    },
     async jump(saved: QuotedRange, sameRevision: boolean) {
       const view = editors.current();
       const before = view.state.doc;
-      const disk = await file?.externalText();
+      const disk = await file.externalText();
       if (view.state.doc !== before) return;
       if (disk !== undefined) {
         syncing = true;
         try { view.dispatch({changes:{from:0,to:before.length,insert:disk},annotations:Transaction.addToHistory.of(false)}); }
         finally {syncing=false;}
         sameRevision=false;
+        if (rendered) { togglePreview(); togglePreview(); }
       }
       const text = view.state.doc.toString();
-      let from = saved.from;
-      if (!sameRevision || text.slice(from, saved.to) !== saved.quote) {
-        from = text.indexOf(saved.quote);
-        if (saved.quote && from>=0 && text.indexOf(saved.quote,from+1)>=0) {
-          const matches:number[]=[];
-          for (let index=from; index>=0; index=text.indexOf(saved.quote,index+1)) {
-            if ((saved.prefix || saved.suffix) &&
-              text.slice(Math.max(0,index-saved.prefix.length),index)===saved.prefix &&
-              text.startsWith(saved.suffix,index+saved.quote.length)) matches.push(index);
-          }
-          from=matches.length===1 ? matches[0] : -1;
-        }
-        if (from < 0 || !saved.quote) {
-          status.textContent = "Original location unavailable. Saved excerpt: " + saved.quote;
+      const from = locateQuote(text, saved, sameRevision);
+      if (from < 0) {
+        currentStatus().textContent = "Original location unavailable. Saved excerpt: " + saved.quote;
+        return;
+      }
+      currentStatus().textContent = rendered ? previewHint : editHint;
+      if (rendered) {
+        const range = previewRange(rendered, {...saved, from, to:from + saved.quote.length});
+        if (range) {
+          rendered.focus({preventScroll:true});
+          const selection = window.getSelection()!;
+          selection.removeAllRanges(); selection.addRange(range);
+          const start = range.startContainer;
+          (start instanceof Element ? start : start.parentElement)?.scrollIntoView({block:"center"});
           return;
         }
+        togglePreview();
       }
       view.dispatch({ selection: { anchor: from, head: from + saved.quote.length }, scrollIntoView: true });
-      status.textContent="";
       view.focus();
     },
-    dispose() { requesting?.abort(); requesting = undefined; for (const view of editors.views()) view.destroy(); },
+    dispose() {
+      releasePreviewKeys?.();
+      clearPreviewMarks();
+      requesting?.abort(); requesting = undefined;
+      previewPassage.dispose();
+      document.removeEventListener("pointerdown", clearSelection, true);
+      for (const view of editors.views()) view.destroy();
+    },
   };
 }

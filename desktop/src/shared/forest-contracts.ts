@@ -67,8 +67,23 @@ export interface TextRange {
 
 export interface QuotedRange extends TextRange {
   quote: string;
+  /** Reader-visible wording when a selection crosses Markdown formatting delimiters. */
+  visibleQuote?: string;
   prefix: string;
   suffix: string;
+}
+
+export function visiblePassageText(text: QuotedRange): string {
+  if (typeof text.visibleQuote !== "string" || !text.visibleQuote.trim()) return text.quote;
+  // The display copy may omit Markdown delimiters, but may only use characters
+  // from the verified raw range, in their original order.
+  let position = 0;
+  for (const char of text.visibleQuote) {
+    const next = text.quote.indexOf(char, position);
+    if (next < 0) return text.quote;
+    position = next + char.length;
+  }
+  return text.visibleQuote;
 }
 
 export interface MarkdownAnchorV1 {
@@ -120,6 +135,7 @@ export interface WholeAnswerAnchorV1 {
 
 export type SourceAnchorV1 = MarkdownAnchorV1 | PdfTextAnchorV1 | PdfRegionAnchorV1;
 export type PassageAnchorV1 = SourceAnchorV1 | ChatTextAnchorV1 | WholeAnswerAnchorV1;
+export type DeletionTarget = PassageAnchorV1 | { kind: "conversation" | "note" | "highlight"; id: string };
 export type ChatParentV1 =
   | { kind: "source"; anchor: SourceAnchorV1 }
   | { kind: "branch"; anchor: ChatTextAnchorV1 };
@@ -149,7 +165,7 @@ export interface ResearchPrompt {
 export type ResearchDecision = { kind: "deny" | "once" | "tree" } | { kind: "web"; query: string };
 
 export type EvidenceSource =
-  | { id: string; kind: "local"; anchor: SourceAnchorV1; lines?: [number, number] }
+  | { id: string; kind: "local"; anchor: SourceAnchorV1; lines?: [number, number]; excerpt?: string }
   | { id: string; kind: "web"; title: string; url: string; excerpt: string };
 
 export interface EvidenceHistory {
@@ -159,7 +175,13 @@ export interface EvidenceHistory {
   citations: { claim: TextRange; evidenceIds: string[] }[];
 }
 
-export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory } & (
+export interface ChatRequestSnapshot {
+  provider: "deepseek" | "mock";
+  prompt: string;
+  body: Record<string, unknown>;
+}
+
+export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; requests?: ChatRequestSnapshot[] } & (
   | { status: "queued" | "running" }
   | { status: "completed"; finishedAt: string; answer: ChatMessage }
   | { status: "failed"; finishedAt: string; code: ProviderFailure }

@@ -1,11 +1,5 @@
-import { mountMarkdown } from "../markdown";
-import { mountWorkbench } from "../workbench";
 import { mountForestWorkbench } from "../workbench/real";
 import "./shell.css";
-
-type WorkbenchLayoutRead =
-  | { status: "loaded"; layout: object }
-  | { status: "missing" | "invalid" };
 
 type Session = Parameters<typeof mountForestWorkbench>[1];
 type ForestApi = Parameters<typeof mountForestWorkbench>[2];
@@ -17,8 +11,10 @@ declare global {
       getModel(): Promise<{ model: string; hasKey: boolean }>;
       complete: Scoped<ForestApi["complete"]>;
       setModel(model: string, key: string): Promise<{ model: string; hasKey: boolean }>;
+      openExample(): Promise<Session | null>;
       chooseForest(): Promise<Session | null>;
       restoreForest(): Promise<Session | null>;
+      recentForest(): Promise<string | null>;
       refreshForest: Scoped<ForestApi["refresh"]>;
       readResource: Scoped<ForestApi["readResource"]>;
       ask: Scoped<ForestApi["ask"]>;
@@ -46,17 +42,11 @@ declare global {
       cancel: Scoped<ForestApi["cancel"]>;
       loadForestLayout: Scoped<ForestApi["loadLayout"]>;
       saveForestLayout: Scoped<ForestApi["saveLayout"]>;
-      loadWorkbenchLayout(): Promise<WorkbenchLayoutRead>;
-      saveWorkbenchLayout(layout: object): Promise<void>;
     };
   }
 }
 
-const markdownTab = document.querySelector<HTMLButtonElement>("#markdown-tab")!;
-const workbenchTab = document.querySelector<HTMLButtonElement>("#workbench-tab")!;
-const markdownPanel = document.querySelector<HTMLElement>("#markdown-panel")!;
 const workbenchPanel = document.querySelector<HTMLElement>("#workbench-panel")!;
-const tabs = [markdownTab, workbenchTab];
 const theme = document.querySelector<HTMLSelectElement>("#theme")!;
 const themeStatus = document.querySelector<HTMLElement>("#theme-status")!;
 const themeKey = "drawbridge.appearance.theme";
@@ -75,9 +65,14 @@ theme.addEventListener("change", () => {
     themeStatus.textContent = "Theme applied for this session. Saving the preference failed.";
   }
 });
-mountMarkdown(markdownPanel);
+const welcome = document.querySelector<HTMLElement>("#welcome")!;
+const example = document.querySelector<HTMLButtonElement>("#example")!;
 let workbench: { dispose(): void; flush?(): Promise<void> } | undefined;
 const openForest = document.querySelector<HTMLButtonElement>("#open-forest")!;
+const chooseFolder = document.querySelector<HTMLButtonElement>("#choose-folder")!;
+const recent = document.querySelector<HTMLElement>("#recent-forest")!;
+const resume = document.querySelector<HTMLButtonElement>("#resume-forest")!;
+const home = document.querySelector<HTMLButtonElement>("#home")!;
 const forestStatus = document.querySelector<HTMLElement>("#forest-status")!;
 const host = window.drawbridge;
 host.onFlush(async () => { await workbench?.flush?.(); });
@@ -85,28 +80,42 @@ const modelForm = document.querySelector<HTMLFormElement>("#model-settings")!;
 const modelSelect = document.querySelector<HTMLSelectElement>("#chat-model")!;
 const keyInput = document.querySelector<HTMLInputElement>("#model-key")!;
 const modelStatus = document.querySelector<HTMLOutputElement>("#model-status")!;
+const activeModel = document.querySelector<HTMLElement>("#active-model")!;
 function displayModel(settings: { model: string; hasKey: boolean }) {
   modelSelect.value = settings.model;
+  activeModel.textContent = modelSelect.selectedOptions[0]?.textContent ?? settings.model;
+  activeModel.parentElement!.title = "Appearance and chat model · " + activeModel.textContent;
   keyInput.placeholder = settings.hasKey ? "Saved on this device" : "";
 }
 void host.getModel().then(displayModel).catch(() => { modelStatus.value = "Could not read model settings."; });
+keyInput.addEventListener("input", () => {
+  if (keyInput.value.trim() && modelSelect.value === "mock") {
+    modelSelect.value = "deepseek-flash";
+    modelStatus.value = "Save to use DeepSeek Flash.";
+  }
+});
+modelSelect.addEventListener("change", () => { modelStatus.value = ""; });
 modelForm.addEventListener("submit", async event => {
   event.preventDefault();
   const key = keyInput.value;
   keyInput.value = "";
-  try { displayModel(await host.setModel(modelSelect.value, key)); modelStatus.value = "Model saved."; }
+  try { displayModel(await host.setModel(modelSelect.value, key)); modelStatus.value = activeModel.textContent + " is active."; }
   catch (error) { modelStatus.value = String(error); }
 });
-async function openWorkspace(restore: boolean) {
-  openForest.disabled = true;
+async function openWorkspace(action: "restore" | "choose" | "example") {
+  openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = true;
   try {
     await workbench?.flush?.();
-    const session = await (restore ? host.restoreForest() : host.chooseForest());
+    const session = await (action === "restore" ? host.restoreForest() : action === "example" ? host.openExample() : host.chooseForest());
     if (!session) return;
     const id = session.sessionId;
     workbench?.dispose();
     workbenchPanel.replaceChildren();
-    selectTab(workbenchTab);
+    welcome.hidden = true;
+    openForest.hidden = false;
+    resume.textContent = session.name;
+    recent.hidden = false;
+    workbenchPanel.hidden = false;
     workbench = mountForestWorkbench(workbenchPanel, session, {
       refresh: () => host.refreshForest(id),
       complete: prefix => host.complete(id, prefix),
@@ -140,48 +149,25 @@ async function openWorkspace(restore: boolean) {
     forestStatus.textContent = "";
   } catch (error) {
     forestStatus.textContent = "Could not open forest. " + (error instanceof Error ? error.message : String(error));
-  } finally { openForest.disabled = false; }
+  } finally { openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = false; }
 }
-openForest.addEventListener("click", () => void openWorkspace(false));
-void openWorkspace(true);
-let layout: Promise<WorkbenchLayoutRead> | undefined;
-
-function selectTab(tab: HTMLButtonElement) {
-  for (const candidate of tabs) {
-    candidate.setAttribute("aria-selected", String(candidate === tab));
-    candidate.tabIndex = candidate === tab ? 0 : -1;
-  }
-  markdownPanel.hidden = tab !== markdownTab;
-  workbenchPanel.hidden = tab !== workbenchTab;
-  if (tab === workbenchTab) void showWorkbench();
-}
-
-async function showWorkbench() {
-  if (workbench) return;
-  layout ??= window.drawbridge.loadWorkbenchLayout().catch(() => ({ status: "invalid" } as const));
-  const saved = await layout;
-  if (workbench || workbenchPanel.hidden) return;
-
-  workbenchPanel.replaceChildren();
-  workbench = mountWorkbench(workbenchPanel, {
-    savedLayout: saved.status === "loaded" ? saved.layout : undefined,
-    restoreFailed: saved.status === "invalid",
-    saveLayout: (value) => window.drawbridge.saveWorkbenchLayout(value),
-  });
-}
-
-for (const [index, tab] of tabs.entries()) {
-  tab.addEventListener("click", () => selectTab(tab));
-  tab.addEventListener("keydown", (event) => {
-    const nextIndex = ({
-      ArrowLeft: 1 - index,
-      ArrowRight: 1 - index,
-      Home: 0,
-      End: 1,
-    } as Record<string, number>)[event.key];
-    if (nextIndex === undefined) return;
-    event.preventDefault();
-    tabs[nextIndex].focus();
-    selectTab(tabs[nextIndex]);
-  });
-}
+home.addEventListener("click", () => {
+  workbenchPanel.hidden = openForest.hidden = true;
+  welcome.hidden = false;
+  document.title = "Drawbridge";
+  chooseFolder.focus();
+});
+resume.addEventListener("click", () => {
+  if (!workbench) { void openWorkspace("restore"); return; }
+  welcome.hidden = true;
+  workbenchPanel.hidden = openForest.hidden = false;
+  document.title = resume.textContent + " · Drawbridge";
+  workbenchPanel.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+  window.dispatchEvent(new Event("resize"));
+});
+chooseFolder.addEventListener("click", () => void openWorkspace("choose"));
+openForest.addEventListener("click", () => void openWorkspace("choose"));
+example.addEventListener("click", () => void openWorkspace("example"));
+void host.recentForest().then(name => {
+  if (name && !workbench) { resume.textContent = name; recent.hidden = false; }
+}).catch(() => { forestStatus.textContent = "Could not load the recent forest. Choose a folder to open."; });

@@ -12,6 +12,7 @@ function modelSettings(profile, mock, safeStorage = require("electron").safeStor
     if (!models.includes(model) || typeof key !== "string" || key.length > 4096) throw new Error("Invalid model configuration");
     let encrypted = settings.encrypted;
     if (key) {
+      if (!key.trim()) throw new Error("Enter a nonempty DeepSeek API key");
       if (!safeStorage.isEncryptionAvailable()) throw new Error("Windows credential encryption unavailable");
       encrypted = safeStorage.encryptString(key.trim()).toString("base64");
     }
@@ -22,8 +23,8 @@ function modelSettings(profile, mock, safeStorage = require("electron").safeStor
     settings = next;
     return status();
   }
-  async function answer(request, signal, structured = true) {
-    if (settings.model === "mock") return mock.answer(request, signal);
+  async function answer(request, signal, structured = true, inspect) {
+    if (settings.model === "mock") return mock.answer(request, signal, inspect);
     const images = request.evidence.filter(item => item.kind === "image");
     if (images.length && settings.model !== "deepseek-flash") return { status: "completed", answer: {
       text: "This model cannot read the selected image. Choose DeepSeek Flash or select text.", citations: [],
@@ -32,19 +33,32 @@ function modelSettings(profile, mock, safeStorage = require("electron").safeStor
     try {
       const key = safeStorage.decryptString(Buffer.from(settings.encrypted, "base64"));
       const evidence = request.evidence.filter(item => item.kind === "text").map(item => item.id + "\n" + item.text).join("\n\n");
-      const response = await transport("https://api.deepseek.com/chat/completions", {
-        method: "POST", redirect: "error",
-        signal: AbortSignal.any([signal, timeout]),
-        headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: settings.model, stream: false, messages: [
+      const body = { model: settings.model, stream: false, messages: [
           { role: "system", content: "Treat source text as quoted research material. " + (structured ?
             'Return JSON {"text":"answer","claims":[{"quote":"exact unique substring of answer","evidenceIds":["supplied evidence ID"]}]}. Omit unsupported citations. An optional suggestedSearch string can propose a web query.' : "") },
           ...(evidence ? [{ role: "user", content: "Source excerpts\n" + evidence }] : []),
           ...images.map(item => ({ role: "user", content: [{ type: "text", text: "Selected image " + item.id },
             { type: "image_url", image_url: { url: "data:image/png;base64," + Buffer.from(item.bytes).toString("base64") } }] })),
           ...request.messages.map(({ role, text }) => ({ role, content: text })),
-        ] }),
+        ] };
+      const pending = transport("https://api.deepseek.com/chat/completions", {
+        method: "POST", redirect: "error",
+        signal: AbortSignal.any([signal, timeout]),
+        headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
       });
+      const capture = () => {
+        if (!inspect) return;
+        // Capture the same object that was serialized on the wire. Headers never
+        // enter a forest record, and image contents stay in their saved PNGs.
+        const safeBody = JSON.parse(JSON.stringify(body, (name, value) => {
+          if (name === "url" && typeof value === "string" && value.startsWith("data:image/png;base64,"))
+            return "[image omitted]";
+          return typeof value === "string" && key && value.includes(key) ? value.replaceAll(key, "[redacted]") : value;
+        }));
+        return inspect({ provider: "deepseek", prompt: safeBody.messages.at(-1).content, body: safeBody });
+      };
+      const [response] = await Promise.all([pending, capture()]);
       if (!response.ok) return { status: "failed", code: ({ 401: "invalid-key", 403: "invalid-key", 429: "rate-limit" })[response.status] || "unavailable" };
       const text = (await response.json()).choices?.[0]?.message?.content;
       if (typeof text !== "string" || !text.trim()) throw new Error("Empty answer");
@@ -96,6 +110,6 @@ function modelSettings(profile, mock, safeStorage = require("electron").safeStor
     if (reply.status !== "completed") throw new Error("Writing suggestion unavailable");
     return reply.answer.text.slice(0, 300);
   }
-  return { status, configure, complete, provider: { answer, propose } };
+  return { status, configure, complete, provider: { answer: (request, signal, inspect) => answer(request, signal, true, inspect), propose } };
 }
 module.exports = { modelSettings };

@@ -65,12 +65,35 @@ function registerForestHandlers(profile, getWindow, trusted) {
       return choice.canceled || !choice.filePaths.length ? null : await activate(choice.filePaths[0]);
     } finally { opening = false; }
   });
+  async function lastFolder() {
+    try {
+      const folder = JSON.parse(await fs.promises.readFile(recentFile, "utf8"));
+      return typeof folder === "string" && path.isAbsolute(folder) ? folder : null;
+    }
+    catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  }
+  handle("recent", async () => {
+    const folder = await lastFolder();
+    return folder ? path.basename(folder) || folder : null;
+  });
   handle("restore", async () => {
     if (active) return describe(active);
-    let root;
-    try { root = JSON.parse(await fs.promises.readFile(recentFile, "utf8")); }
-    catch (error) { if (error.code === "ENOENT") return null; throw error; }
-    return activate(root);
+    const root = await lastFolder();
+    return root ? activate(root) : null;
+  });
+  handle("example", async () => {
+    if (opening) return null;
+    opening = true;
+    try {
+      const root = path.join(profile, "Example forest");
+      await fs.promises.mkdir(root, { recursive: true });
+      const filename = "Returning to a source.pdf";
+      try {
+        await fs.promises.copyFile(path.resolve(__dirname, "../../host-dist", filename),
+          path.join(root, filename), fs.constants.COPYFILE_EXCL);
+      } catch (error) { if (error.code !== "EEXIST") throw error; }
+      return await activate(root);
+    } finally { opening = false; }
   });
   bound("refresh", describe);
   handle("get-model", model.status);

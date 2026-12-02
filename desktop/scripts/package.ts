@@ -8,15 +8,18 @@ const release = path.join(desktop, "release");
 await mkdir(release, { recursive: true });
 const destination = await mkdtemp(path.join(release, "Drawbridge-"));
 const runtime: string = createRequire(import.meta.url)("electron");
-await cp(path.dirname(runtime), destination, { recursive: true });
+await cp(path.dirname(runtime), destination, {
+  recursive: true,
+  filter: source => !source.toLowerCase().endsWith(".log"),
+});
 await rename(path.join(destination, path.basename(runtime)), path.join(destination, "Drawbridge.exe"));
 const resources = path.join(destination, "resources");
 await rm(path.join(resources, "default_app.asar"), { force: true });
 const app = path.join(resources, "app");
-for (const relative of ["dist", "host-dist", "src/host", "package.json"]) {
+for (const relative of ["dist", "host-dist/forest-services.cjs", "host-dist/Returning to a source.pdf", "src/host", "package.json"]) {
   await cp(path.join(desktop, relative), path.join(app, relative), { recursive: true });
 }
-for (const relative of ["pdfjs-dist/package.json", "pdfjs-dist/legacy/build/pdf.mjs",
+for (const relative of ["pdfjs-dist/package.json", "pdfjs-dist/standard_fonts", "pdfjs-dist/legacy/build/pdf.mjs",
   "pdfjs-dist/legacy/build/pdf.worker.mjs", "@napi-rs/canvas", "@napi-rs/canvas-win32-x64-msvc"]) {
   await cp(path.join(desktop, "node_modules", relative), path.join(app, "node_modules", relative), { recursive: true });
 }

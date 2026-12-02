@@ -8,6 +8,7 @@ import type { ChatProviderRequest, ModelProvider, ProviderReply, ChatProviderAns
 import { branchAnswerFixture, markdownEditsFixture } from "../shared/provider-fixtures";
 import { ForestJobs } from "./forest-jobs";
 import { MockProvider } from "./mock-provider";
+import mockChatReplies from "../shared/mock-chat-replies.json";
 
 async function withForest(run: (store: ForestStore, dir: string) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), "drawbridge-job-"));
@@ -61,23 +62,75 @@ test("question is durable before dispatch and a canceled provider cannot overwri
 });
 
 test("a nested branch sends only its ancestor transcript and original source passage", async () => {
-  await withForest(async store => {
+  await withForest(async (store, dir) => {
     const nested = await store.readChat("30000000-0000-4000-8000-000000000003");
     if (nested.parent?.kind !== "branch") throw new Error("Invalid fixture");
     const requests: ChatProviderRequest[] = [];
     const mock = new MockProvider(0);
-    const jobs = new ForestJobs(store, { propose: mock.propose.bind(mock), answer(request, signal) {
+    const jobs = new ForestJobs(store, { propose: mock.propose.bind(mock), answer(request, signal, inspect) {
       requests.push(request);
-      return mock.answer(request, signal);
+      return mock.answer(request, signal, inspect);
     } });
     const receipt = await jobs.ask(nested.parent, nested.turns[0].question.text);
     await idle(jobs);
     expect(requests).toHaveLength(1);
-    expect(requests[0].messages).toEqual(branchAnswerFixture.request.messages);
+    const quotes = ["Expected log growth compares compounded wealth", "A total loss removes the chance to compound.", "wealth is zero"];
+    const sent = branchAnswerFixture.request.messages.map((msg,i) => msg.role === "user"
+      ? { role: msg.role, text: msg.text + "\n\nSelected passage:\n" + quotes[i/2] } : msg);
+    expect(requests[0].messages).toEqual(sent);
     expect(requests[0].evidence).toEqual([{ id: "source-1", kind: "text", text: "Expected log growth compares compounded wealth" }]);
-    const reopened = await store.readChat(receipt.chatId);
+    const reopened = await (await ForestStore.open(dir)).readChat(receipt.chatId);
     expect(reopened.treeId).toBe(nested.treeId);
     expect(reopened.parent).toEqual(nested.parent);
+    expect(reopened.turns[0].attempt.requests).toEqual([{ provider:"mock", prompt:sent.at(-1)!.text, body:{...requests[0]} }]);
+    await jobs.ask(null, "What about another example?", receipt.chatId);
+    await idle(jobs);
+    expect(requests[1].messages.slice(0,-2)).toEqual(sent);
+    expect(requests[1].messages.at(-1)?.text).toBe("What about another example?");
+    // Revoking access removes the source excerpt from subsequent assembled prompts.
+    await store.updateResearchSettings(null, { exclusions:{directories:[], resourceIds:[(await store.readManifest()).resources[0].resourceId]} });
+    await jobs.ask(nested.parent, "Recheck the passage.");
+    await idle(jobs);
+    expect(requests[2].messages[0]).toEqual(branchAnswerFixture.request.messages[0]);
+    expect(requests[2].evidence).toEqual([]);
+  });
+});
+
+test("Markdown preview evidence uses the displayed selection and cites its raw range", async () => {
+  await withForest(async (store, dir) => {
+    const document = "The **north bed** dried slowly after rainfall.";
+    const file = await store.createMarkdown("rain.md", document);
+    const quote = "north bed** dried";
+    const visibleQuote = "north bed dried";
+    const from = document.indexOf(quote);
+    const text = { quote, visibleQuote, from, to:from + quote.length, prefix:document.slice(0,from), suffix:document.slice(from + quote.length) };
+    const anchor = { version:1 as const, kind:"markdown-text" as const, revision:file.revision,
+      source:{ resourceId:file.resourceId, relativePath:file.relativePath, kind:"markdown" as const }, text };
+    const jobs = new ForestJobs(store, new MockProvider(0));
+    const question = "Explain this observation.";
+    const receipt = await jobs.ask({kind:"source", anchor}, question);
+    await idle(jobs);
+    const saved = await (await ForestStore.open(dir)).readChat(receipt.chatId);
+    expect(saved.parent?.anchor).toEqual(anchor);
+    const {attempt} = saved.turns[0];
+    const prompt = question + "\n\nSelected passage:\n" + visibleQuote;
+    expect(attempt.requests?.[0]).toMatchObject({ prompt, body:{
+      messages:[{role:"user", text:prompt}], evidence:[{id:"source-1", kind:"text", text:visibleQuote}],
+    } });
+    expect(attempt.evidence?.sources[0]).toMatchObject({excerpt:visibleQuote, anchor:{text:{from, to:from + quote.length, quote}}});
+    // An unsupported display string in a portable forest cannot supply new evidence.
+    const forged = {...anchor, text:{...text, visibleQuote:"a different passage"}};
+    const second = await jobs.ask({kind:"source", anchor:forged}, question);
+    await idle(jobs);
+    const snapshot = (await store.readChat(second.chatId)).turns[0].attempt.requests?.[0];
+    expect(snapshot?.prompt).toBe(question + "\n\nSelected passage:\n" + quote);
+    expect(snapshot?.body.evidence).toEqual([{id:"source-1",kind:"text",text:quote}]);
+    await store.updateResearchSettings(null,{exclusions:{directories:[],resourceIds:[file.resourceId]}});
+    const denied = await jobs.ask({kind:"continue",chatId:receipt.chatId},"Follow up.");
+    await idle(jobs);
+    const excluded = (await store.readChat(denied.chatId)).turns.at(-1)!.attempt.requests?.[0];
+    expect(excluded?.body.evidence).toEqual([]);
+    expect(excluded?.body.messages).toMatchObject([{role:"user",text:question}, {role:"assistant"}, {role:"user",text:"Follow up."}]);
   });
 });
 
@@ -101,4 +154,25 @@ test("mock reproduces evidence, edit ranges and cancellation", async () => {
   expect(await mock.answer(branchAnswerFixture.request, signal)).toEqual(branchAnswerFixture.reply);
   expect(await mock.propose(markdownEditsFixture.request, signal)).toEqual(markdownEditsFixture.reply);
   expect(await mock.propose(markdownEditsFixture.request, AbortSignal.abort())).toEqual({ status: "canceled" });
+});
+
+test("a reopened conversation continues the mock reply list and a new chat starts at the first reply", async () => {
+  await withForest(async (store, dir) => {
+    const jobs = new ForestJobs(store, new MockProvider(0));
+    const first = await jobs.ask(null, "What should I look for?");
+    await idle(jobs);
+    const reopened = await ForestStore.open(dir);
+    const resumedJobs = new ForestJobs(reopened, new MockProvider(0));
+    const second = await resumedJobs.ask(null, "How do I check it?", first.chatId);
+    const independent = await resumedJobs.ask(null, "Start a separate topic");
+    await idle(resumedJobs);
+    expect(second.chatId).toBe(first.chatId);
+    const conversation = await reopened.readChat(first.chatId);
+    expect(conversation.turns).toHaveLength(2);
+    for (const [i, turn] of conversation.turns.entries()) {
+      expect(turn.attempt).toMatchObject({ status: "completed", answer: { text: expect.stringContaining(mockChatReplies[i]) } });
+    }
+    const other = await reopened.readChat(independent.chatId);
+    expect(other.turns[0].attempt).toMatchObject({ status: "completed", answer: { text: expect.stringContaining(mockChatReplies[0]) } });
+  });
 });

@@ -1,6 +1,6 @@
 # Drawbridge desktop
 
-Drawbridge opens local research folders on Windows x64. A forest contains PDFs, ordinary Markdown files, and saved conversations. The **Markdown tasks** tab includes a sample document for trying the editing controls. Files opened from a forest use the real editor and save to disk. [Implementation backlog](../TODO.md)
+Drawbridge opens local research folders on Windows x64. A forest contains PDFs, ordinary Markdown files, and saved conversations. On first launch choose a research folder or open the example paper in its own persistent forest. Files opened from a forest use the real editor and save to disk. [Implementation backlog](../TODO.md)
 
 ## Start on Windows
 
@@ -20,27 +20,31 @@ bun run start --user-data-dir="$drawbridgeProfile"
 
 ## Exercise the build
 
-Choose **Open forest** (folder icon) and select a local folder containing Markdown files or PDFs. For a disposable review, copy `fixtures/portable-forest` to a new directory first. Ask a question beside a source or choose **New chat**. The deterministic mock runs locally. Questions and replies are saved under `.chats`. Copy the whole folder, including `.meta` and `.chats`, to move your research. Drawbridge reopens the last forest and stores its window layout in your Windows profile.
+Choose **Open forest** (folder icon) and select a local folder containing Markdown files or PDFs. For a disposable review, copy `fixtures/portable-forest` to a new directory first. Ask a question beside a source or choose **New chat**. The deterministic mock runs locally. Questions and replies are saved under `.chats`. Copy the whole folder, including `.meta` and `.chats`, to move your research. Home lists the most recent forest. Choose it to resume, or use **Open forest** to select a folder. Click **Drawbridge** in the title bar to return Home. Window layouts are stored in your Windows profile.
 
 To produce a standalone Windows review build, run `bun run package:windows`. Copy the entire generated directory and launch `Drawbridge.exe`. The recipient needs no Bun installation.
 
 Open **Appearance settings** (the gear in the top bar) to choose **Light** or **Dark**. The desktop profile remembers your choice on restart. Press **Escape** to return to the workspace.
 
-1. In **Markdown tasks**, choose **Split editor**. Select text in either pane and choose **Add task**, or press **Ctrl+Shift+Enter**. The selection appears in the task chat and focus moves to the request box. **Escape** collapses the chat and returns focus to the editor.
-2. Send the sample request. Both editor panes remain readable while the document is locked. Find the suggestions under **Definition** and **Calibration**. Refine the request, accept one suggestion in either pane, and press **Ctrl+Z**. The other suggestion stays pending. Edit text covered by a pending suggestion, then refine to update it. Submit `/fail` to check failure recovery, or cancel a running request.
-3. Open **Workbench**. Open the PDF, Markdown and chat tabs from **Explorer**. Drag a tab to another group and move a divider. The **Dock right** and **Dock below** controls also move the active tab. Reopen with the same profile to check the layout. In **Mind map**, open a file or conversation from the graph or the keyboard-accessible node list.
+Drag tabs to split or rearrange the workbench. With a tab active, **Ctrl+Alt+Right** docks it to the right and **Ctrl+Alt+Down** docks it below. Drag a divider or press **Alt+Shift+Arrow** to resize the active group.
+
+Expand a document in Explorer to see its notes, highlights and conversations. **source** marks a conversation about the whole document. **anchored** marks a conversation linked to a passage. Standalone chats appear at the root. Hover over a saved passage to preview its contents. Right-click a conversation in Explorer to rename it or preview its deletion.
+
+Press **Enter** to send and **Shift+Enter** for a new line. Assistant replies display Markdown and math. You can branch from selected words in a formatted reply.
 
 ## Verification
 
 ### Research in a forest
 
-Open a PDF in Explorer, select a passage, and choose **Ask about source** or **Add note**. On an image-only page, choose **Select region** and drag around the material you want to keep. Drawbridge saves that crop under `.meta/screenshots`. Select text in an answer to branch. Use the source or parent button to jump back. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. **Library**, **Search**, and **Mind map** open saved relationships.
+Open a PDF, select a passage and right-click. Enter a note and choose **Add note**, or leave it blank to save a highlight. Type a question and choose **Explain this** to start an anchored conversation. On an image-only page, choose **Select region** and drag around the material you want to keep. Drawbridge saves that crop under `.meta/screenshots`. Select text in an answer to branch. Use the source or parent button to jump back. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to move or rename trees.
 
-In a Markdown file, select text and choose **Add task**. With the local mock, a request such as `Replace "first phrase" with "replacement" and replace "second phrase" with "revision"` proposes two independently reviewable edits anywhere in the file. Each original phrase must occur once. Choose **Suggest** or press **Alt+/** to request a continuation. **Tab** accepts it and **Escape** dismisses it. **Preview** renders Markdown headings, inline formatting and math. **Alt+Enter** follows a forest-relative Markdown link under the cursor.
+In Markdown Edit mode, select text, right-click it, and choose **Add task**. **Shift+F10** opens the same menu from the keyboard. With the local mock, a request such as `Replace "first phrase" with "replacement" and replace "second phrase" with "revision"` proposes two independently reviewable edits anywhere in the file. Each original phrase must occur once. Choose **Suggest** or press **Alt+/** to request a continuation. **Tab** accepts it and **Escape** dismisses it. **Preview** renders Markdown headings, inline formatting and math. In Preview, right-click a selection to save a note or ask about the passage. **Alt+Enter** follows a forest-relative Markdown link under the cursor.
 
 ### Providers and recovery
 
-In the gear menu, choose **DeepSeek Flash** or **DeepSeek V4 Pro**, enter your own API key, and save. Windows encrypts the key for the current user. Chat requests send branch history and permitted source excerpts, and Flash can receive a selected image. Edit requests send the active document. Inline suggestions send up to 800 preceding characters. Search scope and approval controls are in the chat. Web search currently queries English Wikipedia. The local mock reproduces the research workflow with synthetic answers. [DeepSeek chat API](https://api-docs.deepseek.com/) · [Image capabilities](https://api-docs.deepseek.com/guides/vision/)
+In the gear menu, entering a key selects **DeepSeek Flash** by default. You can choose **DeepSeek V4 Pro** before saving. The toolbar shows the active model after saving and restarting. Select **Local mock** and save to return to offline answers. Windows encrypts the key for the current user. Chat requests send branch history and permitted source excerpts, and Flash can receive a selected image. Edit requests send the active document. Inline suggestions send up to 800 preceding characters. Search scope and approval controls are in the chat. Web search currently queries English Wikipedia. The local mock reproduces the research workflow with synthetic answers. [DeepSeek chat API](https://api-docs.deepseek.com/) · [Image capabilities](https://api-docs.deepseek.com/guides/vision/)
+
+Use **Request body** beside a new chat prompt to inspect the messages and evidence captured for that turn. Hosted requests omit authentication headers and replace image bytes with a marker. Local mock inputs are labeled separately. The forest retains these snapshots when you copy it.
 
 After an interrupted request, reopen its chat and choose **Retry**. A unique PDF move preserves the source identity. Missing or ambiguous files retain their saved excerpts. If an external editor changes a Markdown file during editing, Drawbridge preserves the external version and saves the current local draft as a sibling file with `.recovered-` in its name. Review the two copies before merging your changes.
 

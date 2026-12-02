@@ -3,6 +3,7 @@ import { cp, mkdtemp, mkdir, readFile, realpath, rm, readdir, writeFile } from "
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
+import { annotate } from "./selected-passage.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "..");
 const executablePath = path.resolve(process.argv[2]);
@@ -18,7 +19,7 @@ async function launch(profile) {
   app = await _electron.launch({ executablePath, args: ["--drawbridge-hidden", "--user-data-dir=" + path.join(scratch, profile)], env });
   page = await app.firstWindow();
   page.setDefaultTimeout(10000);
-  await page.locator("#markdown-panel .cm-content").first().waitFor({state:"attached"});
+  await button("Open forest").waitFor();
 }
 async function choose(folder) {
   await app.evaluate(({ dialog }, root) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] }); }, folder);
@@ -27,7 +28,7 @@ async function choose(folder) {
 }
 async function select(node, substring) {
   await node.evaluate((element, quote) => {
-    const text = element.firstChild;
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
     const index = text.textContent.toLowerCase().indexOf(quote.toLowerCase());
     if (index < 0) throw new Error("Fixture passage unavailable");
     const range = document.createRange();
@@ -50,23 +51,28 @@ try {
   await run.waitFor();
   await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(b => b.textContent === "Ask about source" && b.offsetWidth && !b.disabled));
   await select(run, "attention mechanisms");
-  await button("Add note").click();
-  await page.getByLabel("Note body").fill("Selected from the original abstract.");
-  await button("Save note").click();
+  await annotate(page,"Add note","Selected from the original abstract.");
   await button("Ask about source").click();
   await submit("What mechanism does the paper use?");
-  const answer = page.locator(".wb-chat-panel:visible .wb-chat-message p[data-message-id]").filter({ hasText: /Mock response/ }).first();
+  const answer = page.locator(".wb-chat-panel:visible .wb-chat-message [data-message-id]").filter({ hasText: /Mock response/ }).first();
   await answer.waitFor();
   await select(answer, "Mock response");
-  await button("Branch from passage").click();
-  await submit("What should the cheatsheet cover?");
+  await annotate(page,"Explain this","What should the cheatsheet cover?");
   await page.locator(".wb-chat-panel:visible").getByText(/Mock response to.*cheatsheet/).first().waitFor();
   await submit("/rasterise Attention summary as " + sheet);
   await page.getByRole("heading", { name: sheet, exact: true }).waitFor();
   const doc = page.locator(".wb-markdown-panel:visible");
   const editor = doc.getByRole("textbox", { name: "Markdown editor", exact: true });
   await editor.press("Control+Home"); await editor.press("Shift+End");
-  await doc.getByRole("button", { name: "Add task" }).click();
+  const taskMenuItem = doc.getByRole("menuitem", { name: "Add task", exact: true });
+  await editor.press("Shift+F10");
+  const passage = page.getByRole("dialog",{name:"Selected passage"});
+  assert.equal(await passage.getByLabel("Note or question").evaluate(item=>item===document.activeElement),true);
+  await page.keyboard.press("Escape");
+  const firstLine = editor.locator(".cm-line").first();
+  await firstLine.click({ button: "right", position: { x: 24, y: 6 } });
+  await taskMenuItem.click();
+  assert.equal(await doc.locator(".md-context blockquote").textContent(), "# Attention summary");
   await doc.getByRole("textbox", { name: "Edit request" }).fill('Replace "Attention summary" with "Attention notes" and replace "Saved source" with "Original paper".');
   await doc.getByRole("button", { name: "Send", exact: true }).click();
   await doc.getByRole("status").getByText(/Suggested edits in Passage 1 and Passage 2/).waitFor();
@@ -83,7 +89,7 @@ try {
   await page.getByLabel("Chat model").selectOption("deepseek-flash");
   await page.getByLabel("DeepSeek API key").fill("synthetic-release-key");
   await button("Save model").click();
-  await page.getByText("Model saved.", { exact: true }).waitFor();
+  await page.locator("#model-status").filter({ hasText: /is active\./ }).waitFor();
   await page.keyboard.press("Escape");
   await app.evaluate(() => {
     globalThis.fetch = async (_url, { signal }) => {
@@ -141,7 +147,7 @@ try {
   await page.getByLabel("Chat model").selectOption("deepseek-flash");
   await page.getByLabel("DeepSeek API key").fill("synthetic-interruption-key");
   await button("Save model").click();
-  await page.getByText("Model saved.", { exact: true }).waitFor();
+  await page.locator("#model-status").filter({ hasText: /is active\./ }).waitFor();
   await page.keyboard.press("Escape");
   await app.evaluate(({ dialog }) => {
     globalThis.fetch = () => { globalThis.fixtureRequestStarted = true; return new Promise(() => {}); };
@@ -165,12 +171,13 @@ try {
   }
   app = undefined;
   await launch("Second clean profile");
+  await page.locator("#resume-forest").click();
   await button("Interrupt this fixture").click();
   await page.getByText("interrupted", { exact: true }).waitFor();
   await button("Appearance settings").click();
   await page.getByLabel("Chat model").selectOption("mock");
   await button("Save model").click();
-  await page.getByText("Model saved.", { exact: true }).waitFor();
+  await page.locator("#model-status").filter({ hasText: /is active\./ }).waitFor();
   await page.keyboard.press("Escape");
   await button("Retry").click();
   await page.locator(".wb-chat-panel:visible").getByText(/Mock response to.*Interrupt this fixture/).first().waitFor();

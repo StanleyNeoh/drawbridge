@@ -23,6 +23,3 @@
 .discovery-canvas { width: 100%; height: min(44vh, 380px); border: 1px solid var(--line); }
 .discovery-graph-links { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 2px; }
 .discovery-error:empty { display: none; }
-.wb-icon-search::before { content: "⚲"; display: inline-block; transform: rotate(42deg); }
-.wb-icon-library::before { content: "▤"; }
-.wb-icon-graph::before { content: "⌘"; }

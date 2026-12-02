@@ -10,6 +10,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 
 let target = desktop;
 const checks: Record<string, string> = {
+  "--live-deepseek": "live-deepseek.mjs",
   "--smoke": "smoke.mjs",
   "--release-smoke": "release-smoke.mjs",
   "--reader-smoke": "research-loop-smoke.mjs",

@@ -10,3 +10,13 @@
 .wb-research-prompt { min-width: 0; margin: 4px 0; border: 1px solid var(--line); }
 .wb-research-prompt input { width: 100%; box-sizing: border-box; padding: 3px; }
 .wb-research-prompt button, .wb-research button { margin: 2px; }
+.wb-composer .wb-scope[open] { max-height: min(240px,34vh); }
+.wb-scope-body { margin: 4px 0; border: 1px solid var(--line); background: var(--canvas); }
+.wb-scope-section { display: grid; gap: 4px; padding: 7px 9px; }
+.wb-scope-section + .wb-scope-section { border-top: 1px solid var(--line); }
+.wb-scope-source { font-weight: 600; overflow-wrap: anywhere; }
+.wb-scope .wb-scope-field:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.wb-scope .wb-scope-field[hidden] { display: none; }
+.wb-scope-files { max-height: 100px; overflow: auto; overflow-wrap: anywhere; }
+.wb-scope small { color: var(--muted); }
+.wb-scope-section .wb-button { width: fit-content; margin: 0; }

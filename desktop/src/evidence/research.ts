@@ -1,5 +1,5 @@
 import {
-  parseUuid, type ContextLimit, type EvidenceHistory, type ForestManifestV1, type ForestSettings,
+  parseUuid, visiblePassageText, type ContextLimit, type EvidenceHistory, type ForestManifestV1, type ForestSettings,
   type QuotedRange, type ResearchScope, type ResourceRecord, type SourceAnchorV1, type TreeRecordV1,
 } from "../shared/forest-contracts";
 import type { ProviderEvidence } from "../shared/provider-contracts";
@@ -66,11 +66,11 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
   limit: ContextLimit, question: string, signal: AbortSignal) {
   signal.throwIfAborted();
   const nextId = () => "source-" + (result.payload.length + 1);
-  function add(anchor: SourceAnchorV1, lines?: [number, number]) {
+  function add(anchor: SourceAnchorV1, lines?: [number, number], readable?: string) {
     if (anchor.kind === "pdf-region") return;
     const id = nextId();
-    result.history.sources.push({ id, kind: "local", anchor, lines });
-    result.payload.push({ id, kind: "text", text: anchor.text.quote });
+    result.history.sources.push({ id, kind: "local", anchor, lines, ...(readable && readable !== anchor.text.quote ? { excerpt: readable } : {}) });
+    result.payload.push({ id, kind: "text", text: readable ?? anchor.text.quote });
   }
   const { resource, content } = await store.readResource(file.resourceId);
   if (original && resource.revision !== original.revision) { result.history.skipped.push(file.relativePath + " (revision changed)"); return; }
@@ -86,14 +86,17 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
     const text = excerpt(content, original?.text, limit, question);
     if (text) {
       const line = content.slice(0,text.from).split("\n").length;
+      const selected = original?.kind === "markdown-text" ? original.text : undefined;
+      const readable = selected && text.from === selected.from && text.to === selected.to ? visiblePassageText(selected) : undefined;
       add({ version: 1, kind: "markdown-text", source: { ...source, kind: "markdown" }, revision: resource.revision, text },
-        [line, line + text.quote.split("\n").length - 1]);
+        [line, line + text.quote.split("\n").length - 1], readable);
     }
     return;
   }
   const modulePath = "pdfjs-dist/legacy/build/pdf.mjs";
   const pdfjs: typeof import("pdfjs-dist") = await import(modulePath);
-  const task = pdfjs.getDocument({ data: new Uint8Array(content), useSystemFonts: false, useWorkerFetch: false });
+  const standardFontDataUrl = require.resolve("pdfjs-dist/package.json").replace(/package\.json$/, "standard_fonts/");
+  const task = pdfjs.getDocument({ data: new Uint8Array(content), useSystemFonts: false, useWorkerFetch: false, standardFontDataUrl });
   try {
     const pdf = await task.promise;
     const selected = original?.kind === "pdf-text" ? original : undefined;
@@ -103,12 +106,25 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
       signal.throwIfAborted();
       const page = await pdf.getPage(index + 1);
       const items = await page.getTextContent();
-      const pageText = items.items.map(item => "str" in item ? item.str : "").join("");
+      // TextLayer and saved citations count characters without synthetic line breaks.
+      // Record line boundaries separately so a readable excerpt still points to the same range.
+      const ends = new Set<number>();
+      let pageText = "";
+      for (const item of items.items) {
+        if (!("str" in item)) continue;
+        pageText += item.str;
+        if (item.hasEOL) ends.add(pageText.length);
+      }
       if (!pageText.trim()) { result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (no text layer)"); continue; }
       if (result.payload.length >= 12) break;
       const text = excerpt(pageText, index === start ? selected?.text : undefined, limit, question);
-      if (text) add({ version: 1, kind: "pdf-text", extractionVersion: "pdfjs-textlayer-v1", pageIndex: index,
-        revision: resource.revision, source: { ...source, kind: "pdf" }, text });
+      if (text) {
+        const boundaries = [...ends].filter(pos => pos > text.from && pos < text.to);
+        const starts = [text.from, ...boundaries];
+        const readable = starts.map((from,i) => pageText.slice(from, boundaries[i] ?? text.to)).join("\n");
+        add({ version: 1, kind: "pdf-text", extractionVersion: "pdfjs-textlayer-v1", pageIndex: index,
+          revision: resource.revision, source: { ...source, kind: "pdf" }, text }, undefined, readable);
+      }
       else result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (passage unavailable)");
     }
   } finally { await task.destroy(); }

@@ -1,4 +1,4 @@
-import type { DocumentRevision, ProviderFailure, TextRange, UUID } from "./forest-contracts";
+import type { ChatRequestSnapshot, DocumentRevision, ProviderFailure, TextRange, UUID } from "./forest-contracts";
 
 export interface ProviderMessage {
   role: "user" | "assistant";
@@ -46,6 +46,6 @@ export type ProviderReply<Answer> =
   | { status: "canceled" };
 
 export interface ModelProvider {
-  answer(request: ChatProviderRequest, signal: AbortSignal): Promise<ProviderReply<ChatProviderAnswer>>;
+  answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>>;
   propose(request: MarkdownProviderRequest, signal: AbortSignal): Promise<ProviderReply<MarkdownProviderAnswer>>;
 }

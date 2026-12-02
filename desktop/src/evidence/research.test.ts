@@ -88,6 +88,22 @@ test("web transport receives only the approved query, repeated searches prompt a
   });
 });
 
+test("the reading guide preserves line boundaries for evidence and raw offsets for citations", async () => {
+  await withStore(async (store, root) => {
+    await copyFile(fileURLToPath(new URL("../../assets/Returning to a source.pdf", import.meta.url)), join(root,"guide.pdf"));
+    const file = (await store.snapshot()).forest.resources[0];
+    const result = emptyResearch();
+    await retrieve(store, result, file, undefined, "resource", "", new AbortController().signal);
+    const source = result.history.sources[0];
+    if (source.kind !== "local" || source.anchor.kind !== "pdf-text") throw Error("Missing passage");
+    expect(source.excerpt).toMatch(/METHODS\s+Returning/);
+    expect(source.excerpt).toMatch(/before\s+rain/);
+    expect(result.payload[0]).toMatchObject({kind:"text",text:source.excerpt});
+    expect(source.anchor.text.quote).toContain("beforerain");
+    expect(source.anchor.text.to - source.anchor.text.from).toEqual(source.anchor.text.quote.length);
+  });
+});
+
 test("PDF retrieval records exact page spans and distinguishes image-only pages", async () => {
   await withStore(async (store, root) => {
     await copyFile(fileURLToPath(new URL("../../fixtures/windows/forest/papers/mixed-scan.pdf", import.meta.url)), join(root,"paper.pdf"));

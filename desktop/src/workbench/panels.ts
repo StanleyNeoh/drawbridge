@@ -57,7 +57,8 @@ export function createPaperPanel(
         port.addEventListener("error", () => reject(new Error("The PDF worker failed to load")), { once: true });
       });
       const worker = pdfjs.PDFWorker.create({ port });
-      const task = pdfjs.getDocument({ data, worker, useSystemFonts: true, useWasm: false });
+      const task = pdfjs.getDocument({ data, worker, useSystemFonts: true, useWasm: false,
+        standardFontDataUrl: new URL("standard_fonts/", document.baseURI).href });
       loading = { task, worker, port };
       const pdf = await Promise.race([task.promise, workerError]);
       const page = await pdf.getPage(1);

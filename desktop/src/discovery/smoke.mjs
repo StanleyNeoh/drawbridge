@@ -9,7 +9,7 @@ import { _electron } from "playwright-core";
 const desktop = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 if (process.versions.bun) {
   const executable = createRequire(import.meta.url)("electron");
-  const child = Bun.spawn([executable, fileURLToPath(import.meta.url)], {
+  const child = Bun.spawn([executable, fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
     cwd: desktop, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdout: "inherit", stderr: "inherit",
   });
   process.exit(await child.exited);
@@ -22,13 +22,17 @@ let app;
 try {
   await cp(join(desktop, "fixtures/portable-forest"), folder, { recursive: true });
   await writeFile(join(profile, "recent-forest.json"), JSON.stringify(folder));
-  const executablePath = process.versions.electron ? process.execPath : createRequire(import.meta.url)("electron");
-  app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden", "--user-data-dir=" + profile], env, timeout: 15000 });
+  const packaged = process.argv[2] && await realpath(process.argv[2]);
+  app = await _electron.launch({
+    executablePath: packaged || process.execPath,
+    args: [...(packaged ? [] : [desktop]), "--drawbridge-hidden", "--user-data-dir=" + profile], env, timeout: 15000,
+  });
   const page = await app.firstWindow({ timeout: 15000 });
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on("pageerror", error => errors.push(String(error)));
   const control = name => page.getByRole("button", { name, exact: true });
+  await page.locator("#resume-forest").click();
   await page.getByRole("heading", { name: "Research", exact: true }).waitFor();
   await control("Search").click();
   await page.getByRole("searchbox").fill("factor of one");
@@ -41,7 +45,8 @@ try {
   assert.match(await readFile(join(folder, "cheatsheets/test.md"), "utf8"), /Conversation summary \(unverified\)/);
   await page.getByRole("button", { name: "Source chat · Zero wealth" }).click();
   await chat.getByText("Start with a factor of one and multiply it by zero.", { exact: true }).waitFor();
-  await control("Library").click();
+  await control("Search").click();
+  await control("Organize library").click();
   await control("Rename or move Compare growth strategies").click();
   await page.getByRole("textbox", { name: "Tree title" }).fill("Growth research");
   await page.getByRole("textbox", { name: "Library folder" }).fill("Reading");
@@ -50,15 +55,16 @@ try {
   await page.keyboard.press("Escape");
   await control("Mind map").click();
   await page.locator(".discovery-canvas canvas").first().waitFor();
-  const relation = page.getByRole("button", { name: "Cheatsheet · Zero wealth → cheatsheets/test.md", exact: true });
-  await relation.waitFor();
-  assert.match(await page.getByRole("navigation", { name: "Mind map navigation" }).getByRole("button", { name: "cheatsheets/test.md", exact: true }).getAttribute("aria-description"), /Cheatsheet · Zero wealth/);
-  await relation.focus(); await relation.press("Enter");
+  const navigation = page.getByLabel("Mind map navigation");
+  const relation = "Cheatsheet · Zero wealth → cheatsheets/test.md";
+  await navigation.getByRole("option",{name:relation, exact:true}).waitFor({state:"attached"});
+  assert.match(await navigation.getByRole("option",{ name:"cheatsheets/test.md", exact:true }).getAttribute("aria-description"), /Cheatsheet · Zero wealth/);
+  await navigation.selectOption({label:relation});
   await page.getByRole("heading", { name: "cheatsheets/test.md" }).waitFor();
   await control("Mind map").click();
   await control("Zoom in").click(); await control("Zoom out").click(); await control("Fit graph").click();
   await page.getByLabel("Mind map filter").selectOption("markdown");
-  await page.getByRole("navigation", { name: "Mind map navigation" }).getByRole("button", { name: "cheatsheets/test.md", exact: true }).click();
+  await navigation.selectOption({label:"cheatsheets/test.md"});
   await page.getByRole("heading", { name: "cheatsheets/test.md" }).waitFor();
   assert.deepEqual(errors, []);
   console.log("Discovery UI passed: exact message selection, branch cheatsheet, portable link, library rename/move, graph zoom/filter/navigation.");

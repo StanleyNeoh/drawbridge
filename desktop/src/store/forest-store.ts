@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import {
   parseDocumentRevision, parseForestRelativePath, parseUuid,
   type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord,
-  type TreeRecordV1,
+  type TreeRecordV1, type DeletionTarget,
 } from "../shared/forest-contracts";
 import { ForestFiles, missing } from "./files";
 import * as records from "./records";
@@ -34,7 +34,6 @@ export class ForestStore {
       for (const dir of [".meta", ".chats", ".meta/notes", ".meta/anchors", ".meta/screenshots"]) {
         await files.directory(dir);
       }
-      await recoverRemoval(files);
       let data: Buffer;
       try { data = await files.read(manifestPath); } catch (error) {
         if (!missing(error)) throw error;
@@ -44,6 +43,7 @@ export class ForestStore {
           await files.write(manifestPath, backup);
           store.recoveryWarning = "Restored the missing forest manifest from its backup.";
           await store.recoverChatCreation();
+          await recoverRemoval(files, store.removeDeletedRoots);
           return;
         } catch (backupError) { if (!missing(backupError)) throw backupError; }
         // A missing manifest in an established forest must not silently replace its identity.
@@ -79,6 +79,7 @@ export class ForestStore {
         await store.writeManifest(record);
       } else await files.write(backupPath, json(record));
       await store.recoverChatCreation();
+      await recoverRemoval(files, store.removeDeletedRoots);
     });
     return store;
   }
@@ -137,6 +138,12 @@ export class ForestStore {
     await this.files.write(backupPath, data);
   }
 
+  private removeDeletedRoots = async (chatIds: Set<string>) => {
+    const forest = await this.manifest();
+    const trees = forest.trees.filter(tree => tree.root.kind !== "chat" || !chatIds.has(tree.root.chatId));
+    if (trees.length !== forest.trees.length) await this.writeManifest({ ...forest, trees });
+  };
+
   private async record<T extends { id: string }>(dir: string, id: string, parse: (value: unknown) => T) {
     const record = parse(await this.jsonFile(`${dir}/${parseUuid(id)}.json`));
     if (record.id !== id) throw new Error("Record identity does not match its filename");
@@ -158,7 +165,7 @@ export class ForestStore {
   snapshot() {
     return this.serial(async () => {
       await this.recoverChatCreation();
-      await recoverRemoval(this.files);
+      await recoverRemoval(this.files, this.removeDeletedRoots);
       const forest = await this.manifest();
       const warnings: string[] = this.recoveryWarning ? [this.recoveryWarning] : [];
       const files: ObservedResource[] = [];
@@ -281,28 +288,29 @@ export class ForestStore {
     });
   }
 
-  private async affectedRecords(value: PassageAnchorV1) {
-    const anchor = records.anchor(value);
+  private async affectedRecords(value: DeletionTarget) {
+    const target = value && (value.kind === "conversation" || value.kind === "note" || value.kind === "highlight")
+      ? { kind: value.kind, id: parseUuid(value.id) } : records.anchor(value);
     const warnings: string[] = [];
     const chats = await this.gather(".chats", records.chat, warnings);
     const notes = await this.gather(".meta/notes", records.note, warnings);
     const anchors = await this.gather(".meta/anchors", standaloneAnchor, warnings);
     if (warnings.length) throw new Error("Resolve unreadable research records before removing a linked highlight.");
-    return deletionPlan(anchor, chats, notes, anchors);
+    return deletionPlan(target, chats, notes, anchors);
   }
 
-  planDeletion(anchor: PassageAnchorV1) {
+  planDeletion(anchor: DeletionTarget) {
     return this.serial(() => this.affectedRecords(anchor));
   }
 
-  confirmDeletion(anchor: PassageAnchorV1, expected: DeletionPlan) {
+  confirmDeletion(anchor: DeletionTarget, expected: DeletionPlan) {
     return this.serial(async () => {
       const current = await this.affectedRecords(anchor);
       if (!expected || expected.revision !== current.revision || (["chats", "notes", "anchors"] as const)
         .some(kind => JSON.stringify(expected[kind]) !== JSON.stringify(current[kind]))) {
         throw new Error("The affected research changed. Review the removal again.");
       }
-      await beginRemoval(this.files, current);
+      await beginRemoval(this.files, current, this.removeDeletedRoots);
     });
   }
 
