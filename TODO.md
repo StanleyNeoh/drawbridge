@@ -97,6 +97,21 @@ Add every actionable in-scope finding from each independent report as an uncheck
 - [x] **QA-07-01 · Medium · Accessible graph relationships.** Name both endpoints for anchored and whole-file links and verify keyboard activation on a larger real graph. [Finding](research/review/iterations/07-release.md)
 - [x] **QA-07-02 · Medium · Background answer focus.** Switch away before the question receipt, preserve the active document, and keep the answer unread until opened. [Finding](research/review/iterations/07-release.md)
 
+### User review · 2 December 2026
+
+The user reported these issues after the release-candidate review. The checks below describe what to verify in the workbench. [Original feedback](research/review/iterations/09-user-workbench-review.md)
+
+- [ ] **QA-09-01 · Markdown task context menu.** Move **Add task** from the top-right toolbar into a context menu at the mouse pointer. Verify that right-clicking selected Markdown preserves the selection and that the action remains accessible by keyboard.
+- [ ] **QA-09-02 · Workbench as the main application.** Open directly into the workbench and remove the separate **Markdown tasks** tab. Verify that a first-time user can open a folder and reach its Markdown files from Explorer.
+- [ ] **QA-09-03 · Dock controls.** Remove the side-dock and bottom-dock toolbar icons. Verify that dragging a tab can still create either split and that keyboard users can reach equivalent commands.
+- [ ] **QA-09-04 · Task creation in a real Markdown file.** Reproduce the reported failure from a Markdown tree node opened in Explorer. Verify that **Add task** opens the task conversation for the selected passage and accepts an edit request.
+- [ ] **QA-09-05 · DeepSeek response fixtures.** Provide a list of predefined response texts for testing. Verify that a question and a follow-up display the expected mock replies through the normal conversation UI without a key.
+- [ ] **QA-09-06 · Continue an existing conversation.** Ensure a visible, keyboard-focusable message field is available after an answer and when reopening the conversation. Verify that sending a follow-up appends it and its reply to that same conversation.
+- [ ] **QA-09-07 · Verify real workbench functionality.** Start with a new folder and a reader-created Markdown file. Open it, start a task from a selection, apply an edit, and continue a chat using the mock replies. Restart and verify the edited file on disk and the saved conversation. Record and fix any step that depends on hardcoded sample content.
+
+- [ ] **QA-09-08 · Highlight the example PDF.** Reproduce the issue in the same example PDF exposed by the application. Verify that dragging across selectable text selects the intended words, that the highlight action creates a visible marker, and that reopening the PDF restores it.
+- [ ] **QA-09-09 · Create a new branch.** Starting from the example PDF, ask about a passage, select text in the answer, and create a child conversation. Verify that the child accepts its first question, appears under the parent, and returns to the selected answer passage after reopening. Record the first step where branch creation fails.
+
 ## Iteration log
 
 ### Iteration 01 · Windows host feasibility

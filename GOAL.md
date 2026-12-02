@@ -10,7 +10,17 @@ Deliver a Windows desktop research workspace that completes the workflow in [the
 4. Save the full review under `research/review/iterations/` with its iteration number. Record the report link and scores in the [iteration log](TODO.md#iteration-log). Add a task for every actionable in-scope finding in the [review follow-ups](TODO.md#review-follow-ups). Combine duplicates only when the resulting task retains each reproduction case and acceptance condition. Link verified fixes back to their issue IDs. Record any out-of-scope suggestion and the scope decision in the report.
 5. Schedule the next iteration from the remaining dependencies and findings. Prioritize data loss, credential exposure, permissions, wrong-source navigation, broken core workflows, and accessibility blockers. Run independent fixes together, then request a fresh independent review after integration. Keep going until the stop conditions below are met.
 
+### Hands-on verification with Electron MCP
+
+For every iteration, the independent reviewer must connect Electron MCP to the exact Windows build under review and use it to interact with the running Drawbridge workbench. For release sign-off, connect to the packaged app. Start each changed workflow from its normal user entry point and exercise the visible controls with mouse or keyboard input. Use a reader-created forest for real-file workflows and the reported example file when reproducing a user finding.
+
+For example, select text in a Markdown file opened from Explorer, right-click the selection, choose **Add task**, submit a request, and check the resulting edit on disk. For PDF and chat changes, drag across text in the example PDF, highlight it, ask a question, select part of the answer, create a branch, and send a follow-up in that conversation. When persistence is part of acceptance, reopen the forest and check the saved result through the UI.
+
+For each workflow, record the starting state, the actions taken through Electron MCP, the expected result, and what appeared in the app. Automated tests and code inspection provide supporting evidence. Mark a workflow **verified** only after observing its expected behavior. If Electron MCP cannot connect or perform a required interaction, record the blocker, mark the affected workflow **unverified**, and keep its acceptance item open.
+
 ## Review coverage
+
+**The independent reviewer also acts as a beta tester.** On every review, launch Drawbridge as a first-time reader and try to accomplish a research task using the cues the app provides. Explore beyond the changed feature and the scripted checks. Look for anything that makes the app feel unfinished or like a demonstration or proof of concept. Examples include a demo tab on first launch, placeholder copy, controls that lead nowhere, and workflows that succeed with sample content but break with the reader’s own files.
 
 Give the reviewer enough time to investigate beyond the changed components. Check each area below against the current build. Mark a feature pending if it has not landed. Mark a workflow unverified if a tool, credential, physical device, or environment prevents the test. Capture the exact blocker and what evidence would close it. Use public or synthetic fixtures for provider tests and keep keys and private materials out of reports.
 
@@ -24,6 +34,7 @@ Retest prior high-impact defects on every relevant build. Include adverse cases 
 
 ## Report and scoring
 
+- For every user-facing experience that appears incomplete or demo-like, record where the reader encountered it, what they expected, and the visible detail or behavior that gave that impression. Deduct from the **UI/UX** score in proportion to its impact, even when the scripted workflow passes. Also deduct from **functionality** when the reader cannot complete the task or use the result. Link each deduction to its finding so the next reviewer can verify the fix.
 - Begin with the build or revision, reviewer, date, Windows environment, display scale, commands, fixtures, coverage, and any limitations.
 - List each verified success, failure, and unverified workflow with evidence. Use file references, screenshots, short recordings, logs, or test names where they help reproduce the result. Describe the user impact of each issue. Include a thorough list of issues and improvements, including small usability defects and code findings.
 - Give each finding a stable ID, severity, affected task or workflow, reproduction steps, expected and observed behavior, evidence, proposed fix, and a check that can verify it. Use **Critical** for likely data, credential, or permission loss or exposure, **High** for blocked or incorrect core workflows, **Medium** for recoverable defects with meaningful impact, and **Low** for minor defects or polish.
