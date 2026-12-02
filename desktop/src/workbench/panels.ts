@@ -10,7 +10,10 @@ export type PanelContent = {
   dispose?: () => void;
 };
 
-export function createPaperPanel(node: Extract<ForestNode, { kind: "pdf" }>): PanelContent {
+export function createPaperPanel(
+  node: { title: string },
+  loadBytes?: () => Promise<Uint8Array>,
+): PanelContent {
   const panel = element("section", "wb-panel wb-paper-panel");
   panel.setAttribute("aria-label", node.title);
   const pageNumber = element("span", "wb-page-number");
@@ -41,12 +44,13 @@ export function createPaperPanel(node: Extract<ForestNode, { kind: "pdf" }>): Pa
     status.textContent = "Loading PDF…";
     retry.hidden = true;
     try {
-      const [pdfjs, response] = await Promise.all([
+      const [pdfjs, data] = await Promise.all([
         import("pdfjs-dist"),
-        fetch(new URL(paperAsset, document.baseURI), { signal: lifetime.signal }),
+        loadBytes ? loadBytes() : fetch(new URL(paperAsset, document.baseURI), { signal: lifetime.signal }).then(async response => {
+          if (!response.ok) throw new Error(`PDF asset returned ${response.status}`);
+          return new Uint8Array(await response.arrayBuffer());
+        }),
       ]);
-      if (!response.ok) throw new Error(`PDF asset returned ${response.status}`);
-      const data = new Uint8Array(await response.arrayBuffer());
       if (disposed) return;
       const port = new Worker(new URL(workerAsset, document.baseURI), { type: "module" });
       const workerError = new Promise<never>((_, reject) => {
@@ -74,7 +78,7 @@ export function createPaperPanel(node: Extract<ForestNode, { kind: "pdf" }>): Pa
       retry.hidden = false;
       console.error("Workbench PDF render failed", error);
     } finally {
-      // Retain the rendered canvas and release the worker after loading the fixture page.
+      // The canvas remains readable after releasing the document and worker.
       stopLoading();
     }
   }
@@ -97,14 +101,12 @@ export function createPaperPanel(node: Extract<ForestNode, { kind: "pdf" }>): Pa
 export function createMarkdownPanel(
   node: Extract<ForestNode, { kind: "markdown" }>,
   openNode: (id: string) => void,
-  openMarkdown: (() => void) | undefined,
 ): PanelContent {
   const panel = element("section", "wb-panel wb-markdown-panel");
   panel.setAttribute("aria-label", node.title);
   const toolbar = element("header", "wb-panel-bar");
   const actions = element("div", "wb-actions");
   actions.append(button("Source chat", () => openNode(node.link.target)));
-  if (openMarkdown) actions.append(button("Markdown task demo", openMarkdown));
   toolbar.append(element("h2", "wb-bar-title", node.id), actions);
   const source = element("pre", "wb-markdown-source");
   source.append(element("code", undefined, markdown.trimEnd()));

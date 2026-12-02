@@ -11,3 +11,13 @@ export function button(label: string, activate: () => void, className = "wb-butt
   control.addEventListener("click", activate);
   return control;
 }
+
+export function iconButton(label: string, icon: string, activate: () => void) {
+  const control = button(label, activate, "wb-button wb-icon-button");
+  control.setAttribute("aria-label", label);
+  control.title = label;
+  const glyph = element("span", `wb-icon wb-icon-${icon}`);
+  glyph.setAttribute("aria-hidden", "true");
+  control.replaceChildren(glyph);
+  return control;
+}

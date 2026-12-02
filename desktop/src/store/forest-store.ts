@@ -1,0 +1,416 @@
+import { createHash, randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import {
+  parseDocumentRevision, parseForestRelativePath, parseUuid,
+  type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord,
+  type TreeRecordV1,
+} from "../shared/forest-contracts";
+import { ForestFiles, missing } from "./files";
+import * as records from "./records";
+import { reconcile, type ObservedResource } from "./resources";
+import { beginRemoval, deletionPlan, locationKey, recoverRemoval, type DeletionPlan } from "./deletion";
+
+const manifestPath = ".meta/forest.json";
+const backupPath = ".meta/forest.bak";
+const transactionPath = ".meta/create-chat.pending.json";
+const pending = new Map<string, Promise<unknown>>();
+const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
+const uuid = () => parseUuid(randomUUID());
+
+function document(bytes: Buffer, kind: ResourceRecord["kind"]) {
+  const content = kind === "markdown" ? bytes.toString("utf8").replace(/\r\n?/g, "\n") : bytes;
+  const digest = createHash("sha256").update(content).digest("hex");
+  return { content, revision: parseDocumentRevision("sha256:" + digest) };
+}
+
+export class ForestStore {
+  private recoveryWarning?: string;
+  private constructor(private files: ForestFiles) {}
+
+  static async open(root: string) {
+    const files = new ForestFiles(await realpath(root));
+    const store = new ForestStore(files);
+    await store.serial(async () => {
+      for (const dir of [".meta", ".chats", ".meta/notes", ".meta/anchors", ".meta/screenshots"]) {
+        await files.directory(dir);
+      }
+      await recoverRemoval(files);
+      let data: Buffer;
+      try { data = await files.read(manifestPath); } catch (error) {
+        if (!missing(error)) throw error;
+        try {
+          const backup = await files.read(backupPath);
+          records.manifest(JSON.parse(backup.toString("utf8")));
+          await files.write(manifestPath, backup);
+          store.recoveryWarning = "Restored the missing forest manifest from its backup.";
+          await store.recoverChatCreation();
+          return;
+        } catch (backupError) { if (!missing(backupError)) throw backupError; }
+        // A missing manifest in an established forest must not silently replace its identity.
+        const oldRecords = await Promise.all([".chats", ".meta/notes", ".meta/anchors", ".meta/screenshots", ".meta"].map(dir => files.entries(dir)));
+        if (oldRecords.slice(0, 4).some(entries => entries.some(entry => /\.(json|png)$/i.test(entry.name)))
+          || oldRecords[4].some(entry => /\.(json|bak)$/i.test(entry.name))) {
+          throw new Error("Forest manifest is missing. Restore .meta/forest.json from a backup to reopen it.");
+        }
+        const forest: ForestManifestV1 = { version: 1, id: uuid(), settings: records.defaultSettings(), resources: [], trees: [] };
+        await store.writeManifest(forest);
+        return;
+      }
+      let input: unknown;
+      try { input = JSON.parse(data.toString("utf8")); } catch { /* A truncated manifest can be recovered below. */ }
+      if (input && typeof input === "object" && "version" in input && input.version !== 0 && input.version !== 1) {
+        throw new Error("Unsupported forest manifest version. Open this forest with its matching application version.");
+      }
+      let decoded;
+      try { decoded = records.manifest(input); } catch {
+        let backup;
+        try { backup = records.manifest(await store.jsonFile(backupPath)); } catch {
+          throw new Error("Unable to read .meta/forest.json or its backup. Restore a valid manifest to reopen this forest.");
+        }
+        const saved = `.meta/forest.damaged-${uuid()}.bak`;
+        await files.write(saved, data);
+        await store.writeManifest(backup.record);
+        store.recoveryWarning = `Restored the forest manifest from its backup. Original data saved at ${saved}.`;
+        decoded = backup;
+      }
+      const { record, migrated } = decoded;
+      if (migrated) {
+        await files.write(".meta/forest.v0.bak", data);
+        await store.writeManifest(record);
+      } else await files.write(backupPath, json(record));
+      await store.recoverChatCreation();
+    });
+    return store;
+  }
+
+  private async serial<T>(fn: () => Promise<T>): Promise<T> {
+    const key = process.platform === "win32" ? this.files.root.toLowerCase() : this.files.root;
+    const next = (pending.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
+    pending.set(key, next);
+    try { return await next; } finally { if (pending.get(key) === next) pending.delete(key); }
+  }
+
+  private async jsonFile(path: string): Promise<unknown> {
+    return JSON.parse((await this.files.read(path)).toString("utf8"));
+  }
+
+  private async manifest() {
+    return records.manifest(await this.jsonFile(manifestPath)).record;
+  }
+
+  readManifest() { return this.manifest(); }
+
+  updateResearchSettings(treeId: string | null, patch: Partial<import("../shared/forest-contracts").ForestSettings>, revoke = false) {
+    return this.serial(async () => {
+      const forest = await this.manifest();
+      if (treeId === null) forest.settings = { ...forest.settings, ...patch };
+      else {
+        const tree = forest.trees.find(item => item.id === parseUuid(treeId));
+        if (!tree) throw new Error("Unknown research tree");
+        tree.overrides = { ...tree.overrides };
+        for (const key of ["webSearch", "otherResources", "exclusions"] as const) {
+          if (!(key in patch)) continue;
+          if (patch[key] == null) delete tree.overrides[key];
+          else Object.assign(tree.overrides, { [key]: patch[key] });
+        }
+        if (revoke) delete tree.carriedApproval;
+      }
+      await this.writeManifest(records.manifest(forest).record);
+    });
+  }
+
+  grantResources(treeId: string, ids: string[]) {
+    return this.serial(async () => {
+      const forest = await this.manifest();
+      const tree = forest.trees.find(item => item.id === parseUuid(treeId));
+      if (!tree) throw new Error("Unknown research tree");
+      tree.carriedApproval = { kind: "tree", treeId: tree.id, resourceIds: [...new Set([
+        ...tree.carriedApproval?.resourceIds ?? [], ...ids.map(parseUuid),
+      ])] };
+      await this.writeManifest(records.manifest(forest).record);
+    });
+  }
+
+  private async writeManifest(forest: ForestManifestV1) {
+    const data = json(forest);
+    await this.files.write(manifestPath, data);
+    await this.files.write(backupPath, data);
+  }
+
+  private async record<T extends { id: string }>(dir: string, id: string, parse: (value: unknown) => T) {
+    const record = parse(await this.jsonFile(`${dir}/${parseUuid(id)}.json`));
+    if (record.id !== id) throw new Error("Record identity does not match its filename");
+    return record;
+  }
+
+  private async gather<T extends { id: string }>(dir: string, parse: (value: unknown) => T, warnings: string[]) {
+    const result: T[] = [];
+    try {
+      const entries = await this.files.entries(dir);
+      for (const name of entries.map(entry => entry.name).filter(name => name.endsWith(".json")).sort()) {
+        try { result.push(await this.record(dir, name.slice(0, -5), parse)); }
+        catch { warnings.push(`Unable to read ${dir}/${name}`); }
+      }
+    } catch { warnings.push(`Unable to list ${dir}`); }
+    return result;
+  }
+
+  snapshot() {
+    return this.serial(async () => {
+      await this.recoverChatCreation();
+      await recoverRemoval(this.files);
+      const forest = await this.manifest();
+      const warnings: string[] = this.recoveryWarning ? [this.recoveryWarning] : [];
+      const files: ObservedResource[] = [];
+      const visit = async (dir: string) => {
+        let entries;
+        try { entries = await this.files.entries(dir); } catch { warnings.push(`Unable to list ${dir || "."}`); return; }
+        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+          if (entry.isSymbolicLink() || (entry.isDirectory() && (
+            (!dir && /^\.(meta|chats)$/i.test(entry.name)) || /^\.(git|hg|svn)$/i.test(entry.name)
+          ))) continue;
+          const path = dir ? dir + "/" + entry.name : entry.name;
+          try {
+            const relativePath = parseForestRelativePath(path);
+            if (entry.isDirectory()) { await visit(path); continue; }
+            if (!entry.isFile() || !/\.(md|markdown|pdf)$/i.test(path)) continue;
+            const kind = /\.pdf$/i.test(path) ? "pdf" : "markdown";
+            const { revision } = document(await this.files.read(path), kind);
+            files.push({ relativePath, revision, kind });
+          } catch { warnings.push(`Unable to read ${path}`); }
+        }
+      };
+      await visit("");
+      const { changed, availableResourceIds } = reconcile(forest.resources, files, warnings);
+      if (changed) await this.writeManifest(forest);
+      const chats = await this.gather(".chats", records.chat, warnings);
+      const notes = await this.gather(".meta/notes", records.note, warnings);
+      const anchors = await this.gather(".meta/anchors", standaloneAnchor, warnings);
+      return { forest, chats, notes, anchors, warnings, availableResourceIds };
+    });
+  }
+
+  async readResource(id: string) {
+    const resource = (await this.manifest()).resources.find(item => item.resourceId === parseUuid(id));
+    if (!resource) throw new Error("Unknown forest resource");
+    const { content, revision } = document(await this.files.read(resource.relativePath), resource.kind);
+    if (resource.kind === "pdf" && revision !== resource.revision) throw new Error("The saved PDF is unavailable at this path");
+    return { resource: { ...resource, revision }, content };
+  }
+
+  writeMarkdown(id: string, expectedRevision: string, text: string) {
+    return this.serial(async () => {
+      parseDocumentRevision(expectedRevision);
+      const resourceId = parseUuid(id);
+      if (typeof text !== "string") throw new Error("Expected Markdown text");
+      const forest = await this.manifest();
+      const resource = forest.resources.find(item => item.resourceId === resourceId);
+      if (!resource || resource.kind !== "markdown") throw new Error("Unknown Markdown resource");
+      const current = await this.files.read(resource.relativePath);
+      if (document(current, "markdown").revision !== expectedRevision) throw new Error("Markdown changed on disk. Reopen the file before saving.");
+      const normalized = text.replace(/\r\n?/g, "\n");
+      const original = current.toString("utf8");
+      const replacement = original.includes("\r\n") && !/(?<!\r)\n/.test(original) ? normalized.replace(/\n/g, "\r\n") : normalized;
+      await this.files.write(resource.relativePath, replacement, { beforeCommit: async () => {
+        if (!current.equals(await this.files.read(resource.relativePath))) throw new Error("Markdown changed while saving");
+      } });
+      const { revision } = document(Buffer.from(replacement), "markdown");
+      resource.revision = revision;
+      await this.writeManifest(forest);
+      return revision;
+    });
+  }
+
+  createMarkdown(path: string, text: string) {
+    return this.serial(async () => {
+      const relativePath = parseForestRelativePath(path);
+      if (!/\.(md|markdown)$/i.test(path) || typeof text !== "string") throw new Error("Expected a Markdown filename and text");
+      const forest = await this.manifest();
+      // Reserve missing registered paths as well: a new cheatsheet must never inherit an old tree.
+      const samePath = (other: string) => process.platform === "win32" ? other.toLowerCase() === path.toLowerCase() : other === path;
+      if (forest.resources.some(item => samePath(item.relativePath))) throw new Error("A forest resource already uses this filename");
+      await this.files.write(relativePath, text, { createOnly: true });
+      const resource: ResourceRecord = { kind: "markdown", relativePath, resourceId: uuid(),
+        revision: document(Buffer.from(text), "markdown").revision };
+      forest.resources.push(resource);
+      await this.writeManifest(forest);
+      return resource;
+    });
+  }
+
+  readChat(id: string) { return this.record(".chats", id, records.chat); }
+  async readTree(id: string) {
+    const treeId = parseUuid(id);
+    const tree = (await this.manifest()).trees.find(item => item.id === treeId);
+    if (!tree) throw new Error("Unknown forest tree");
+    return tree;
+  }
+  readNote(id: string) { return this.record(".meta/notes", id, records.note); }
+  readAnchor(id: string) { return this.record(".meta/anchors", id, standaloneAnchor); }
+  readScreenshot(id: string) { return this.files.read(`.meta/screenshots/${parseUuid(id)}.png`); }
+
+  updateChatDetails(id: string, label: string, bookmarked: boolean) {
+    if (typeof label !== "string" || label.length > 160 || typeof bookmarked !== "boolean") throw new Error("Invalid conversation details");
+    return this.updateChat(id, current => {
+      if (!current) throw new Error("Unknown chat");
+      return { ...current, label: label.trim() || undefined, bookmarked };
+    });
+  }
+
+  updateNote(id: string, title: string, body: string) {
+    return this.serial(async () => {
+      if (typeof title !== "string" || typeof body !== "string" || !body.trim()) throw new Error("Enter a note body");
+      const current = await this.readNote(id);
+      const note = records.note({ ...current, title: title.trim() || undefined, body });
+      await this.files.write(`.meta/notes/${note.id}.json`, json(note));
+      return note;
+    });
+  }
+
+  addHighlight(value: PassageAnchorV1) {
+    return this.serial(async () => {
+      const anchor = records.anchor(value);
+      const warnings: string[] = [];
+      const existing = await this.gather(".meta/anchors", standaloneAnchor, warnings);
+      if (warnings.length) throw new Error(warnings.join(" "));
+      const same = existing.find(record => locationKey(record.anchor) === locationKey(anchor));
+      if (same) return same;
+      const record = standaloneAnchor({ version: 1, id: uuid(), anchor });
+      await this.files.write(`.meta/anchors/${record.id}.json`, json(record));
+      return record;
+    });
+  }
+
+  private async affectedRecords(value: PassageAnchorV1) {
+    const anchor = records.anchor(value);
+    const warnings: string[] = [];
+    const chats = await this.gather(".chats", records.chat, warnings);
+    const notes = await this.gather(".meta/notes", records.note, warnings);
+    const anchors = await this.gather(".meta/anchors", standaloneAnchor, warnings);
+    if (warnings.length) throw new Error("Resolve unreadable research records before removing a linked highlight.");
+    return deletionPlan(anchor, chats, notes, anchors);
+  }
+
+  planDeletion(anchor: PassageAnchorV1) {
+    return this.serial(() => this.affectedRecords(anchor));
+  }
+
+  confirmDeletion(anchor: PassageAnchorV1, expected: DeletionPlan) {
+    return this.serial(async () => {
+      const current = await this.affectedRecords(anchor);
+      if (!expected || expected.revision !== current.revision || (["chats", "notes", "anchors"] as const)
+        .some(kind => JSON.stringify(expected[kind]) !== JSON.stringify(current[kind]))) {
+        throw new Error("The affected research changed. Review the removal again.");
+      }
+      await beginRemoval(this.files, current);
+    });
+  }
+
+  updateChat(id: string, update: (current: ChatRecordV1 | null) => ChatRecordV1) {
+    return this.serial(async () => {
+      let current = null;
+      try { current = await this.readChat(id); } catch (error) { if (!missing(error)) throw error; }
+      const result = records.chat(update(current));
+      if (result.id !== id) throw new Error("Cannot change chat identity");
+      await this.files.write(`.chats/${parseUuid(id)}.json`, json(result));
+      return result;
+    });
+  }
+
+  saveChat(record: ChatRecordV1) { return this.updateChat(record.id, () => record); }
+  saveNote(record: NoteRecordV1) {
+    return this.serial(async () => {
+      const { id } = records.note(record);
+      try { await this.readNote(id); } catch (error) { if (!missing(error)) throw error; }
+      await this.files.write(`.meta/notes/${id}.json`, json(record));
+    });
+  }
+  saveAnchor(id: string, anchor: PassageAnchorV1) {
+    const record = standaloneAnchor({ id, version: 1, anchor });
+    return this.serial(async () => {
+      try { await this.readAnchor(id); } catch (error) { if (!missing(error)) throw error; }
+      await this.files.write(`.meta/anchors/${record.id}.json`, json(record));
+    });
+  }
+  saveScreenshot(id: string, png: Uint8Array) {
+    if (!Buffer.from(png.subarray(0, 8)).equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw new Error("Expected PNG screenshot");
+    return this.serial(() => this.files.write(`.meta/screenshots/${parseUuid(id)}.png`, png));
+  }
+
+  saveTree(tree: TreeRecordV1) {
+    return this.serial(async () => {
+      const record = records.tree(tree);
+      const forest = await this.manifest();
+      const index = forest.trees.findIndex(t => t.id === record.id);
+      if (index < 0) forest.trees.push(record);
+      else forest.trees[index] = record;
+      await this.writeManifest(forest);
+    });
+  }
+
+  updateTree(id: string, update: (current: TreeRecordV1) => TreeRecordV1) {
+    return this.serial(async () => {
+      const treeId = parseUuid(id);
+      const forest = await this.manifest();
+      const index = forest.trees.findIndex(tree => tree.id === treeId);
+      if (index < 0) throw new Error("Unknown forest tree");
+      const previous = forest.trees[index];
+      const next = records.tree(update(previous));
+      if (next.id !== treeId) throw new Error("Cannot change tree identity");
+      if (json(next) !== json(previous)) {
+        forest.trees[index] = next;
+        await this.writeManifest(forest);
+      }
+      return next;
+    });
+  }
+
+  createChat(record: ChatRecordV1, newTree: TreeRecordV1) {
+    return this.serial(async () => {
+      await this.recoverChatCreation();
+      records.tree(newTree);
+      records.chat(record);
+      if (record.treeId !== newTree.id) throw new Error("Chat and tree identities differ");
+      const forest = await this.manifest();
+      const root = newTree.root;
+      const tree = forest.trees.find(item => item.id === newTree.id || (root.kind !== "chat"
+        && item.root.kind !== "chat" && item.root.resourceId === root.resourceId)) ?? newTree;
+      const chat = { ...record, treeId: tree.id };
+      try {
+        await this.readChat(chat.id);
+        throw new Error("Chat already exists");
+      } catch (error) { if (!missing(error)) throw error; }
+      await this.files.write(transactionPath, json({ chat, tree }));
+      await this.recoverChatCreation();
+      return chat;
+    });
+  }
+
+  private async recoverChatCreation() {
+    let data;
+    try { data = await this.jsonFile(transactionPath); } catch (error) { if (missing(error)) return; throw error; }
+    const transaction = data as { chat: unknown; tree: unknown };
+    const chat = records.chat(transaction.chat);
+    const tree = records.tree(transaction.tree);
+    if (chat.treeId !== tree.id) throw new Error("Invalid pending chat transaction");
+    const forest = await this.manifest();
+    if (!forest.trees.some(t => t.id === tree.id)) {
+      forest.trees.push(tree);
+      await this.writeManifest(forest);
+    }
+    try {
+      const existing = await this.readChat(chat.id);
+      if (json(existing) !== json(chat)) throw new Error("Pending chat conflicts with its saved record");
+    } catch (error) {
+      if (!missing(error)) throw error;
+      await this.files.write(`.chats/${chat.id}.json`, json(chat));
+    }
+    await this.files.remove(transactionPath);
+  }
+}
+
+function standaloneAnchor(value: unknown) {
+  if (!value || typeof value !== "object" || !("version" in value) || value.version !== 1
+    || !("id" in value) || !("anchor" in value)) throw new Error("Invalid saved anchor");
+  return { version: 1, id: parseUuid(value.id), anchor: records.anchor(value.anchor) };
+}

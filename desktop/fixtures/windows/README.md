@@ -52,6 +52,22 @@ For each run record the Drawbridge revision, Windows edition and build, Electron
 
 ## Fixture audit
 
+### Scanned-page comparison
+
+On 2 December 2026, Windows English OCR processed page 2 of `mixed-scan.pdf` at 1,224 pixels wide. It recovered the prose above and below the chart. It put the four session labels on separate lines from their values and omitted the 20-second bar label. It read the equation as `= (20 s + 22 s) 21 s`, losing the division by two. The reader ships a page-relative rectangle and PNG crop for scanned evidence. The crop keeps the relationship between each bar and label and preserves the equation. The deterministic mock reports its image-reading limitation in the conversation.
+
+From `desktop`, run `.\scripts\compare-scan.ps1` for the Windows OCR transcript and `bun run smoke:reader` for the region selection, note, question, and restart checks. The test drags across the chart and equation at 50% zoom, then reopens page 2 at the saved region.
+
+### Reader and branch regression
+
+The native Electron run on 2 December 2026 restored the right-column highlight on the repeated instruction at 200% PDF zoom. A 496-pixel dock supported horizontal scrolling, and the keyboard-resized group restored at its saved height of 259 pixels. The run also selected the abstract phrase in the pinned public paper and the word `office` in a generated PDF whose embedded character map explicitly encodes the fi ligature.
+
+A question submitted immediately before returning to the PDF completed in the background. The reader retained focus until the test opened the unread conversation. A branch retained its new label and bookmark across restart. The test opened the ancestor path and returned to the exact parent passage.
+
+The Markdown regression inserts a preface above two identical quotations and checks the restored CodeMirror selection against the second occurrence's exact offset. Inserting another copy with identical surrounding text produces the unavailable notice and preserves the saved excerpt. Alt+Enter on `../papers/two-columns.pdf` opens the referenced PDF from the note. These checks run as part of `bun run smoke:reader`.
+
+### PDF fixture regeneration
+
 The audit uses `uv` with Python 3.12 and PyMuPDF. Omit `--require-paper` for an offline run against the checked-in assets.
 
 ```powershell

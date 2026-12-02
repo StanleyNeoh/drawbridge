@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, net, protocol, session } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -7,6 +7,7 @@ const appUrl = "drawbridge://app/index.html";
 const dist = path.resolve(__dirname, "../../dist");
 const maxLayoutBytes = 128 * 1024;
 let window;
+let forests;
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "drawbridge", privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -35,6 +36,7 @@ function registerLayoutHandlers() {
     event.sender === window?.webContents &&
     event.senderFrame === event.sender.mainFrame &&
     event.senderFrame.url === appUrl;
+  forests = require("./forest-ipc.cjs").registerForestHandlers(app.getPath("userData"), () => window, fromWorkbench);
 
   ipcMain.handle("workbench:load-layout", (event) => {
     if (!fromWorkbench(event)) throw new Error("Unknown layout caller");
@@ -82,6 +84,37 @@ function createWindow() {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
+  let closing = false;
+  window.on("close", (event) => {
+    if (window.webContents.isDestroyed() || window.webContents.isCrashed() || window.webContents.getURL() !== appUrl) return;
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    void (async () => {
+      const id = require("node:crypto").randomUUID();
+      const flushed = await new Promise(resolve => {
+        const finish = ok => { clearTimeout(timeout); ipcMain.off("workspace:flushed", listener); resolve(ok); };
+        const listener = (reply, request, ok) => {
+          if (reply.sender === window.webContents && reply.senderFrame === reply.sender.mainFrame && request === id) finish(ok === true);
+        };
+        const timeout = setTimeout(() => finish(false), 10000);
+        ipcMain.on("workspace:flushed", listener);
+        window.webContents.send("workspace:flush", id);
+      });
+      if (!flushed) {
+        const choice = await dialog.showMessageBox(window, { type: "warning", message: "Markdown saves could not be confirmed.",
+          buttons: ["Keep working", "Close without saving"], defaultId: 0, cancelId: 0 });
+        if (choice.response === 0) return;
+      }
+      if (forests.hasActiveJobs()) {
+        const choice = await dialog.showMessageBox(window, { type: "question", message: "Cancel active requests and close Drawbridge?",
+          buttons: ["Keep working", "Cancel requests and close"], defaultId: 0, cancelId: 0 });
+        if (choice.response === 0) return;
+        await forests.cancelAll();
+      }
+      window.destroy();
+    })().finally(() => { closing = false; });
+  });
   window.on("closed", () => { window = undefined; });
   return window.loadURL(appUrl);
 }

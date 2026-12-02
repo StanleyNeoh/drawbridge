@@ -5,16 +5,30 @@ import { createMarkdownEditors } from "./editor";
 import { exampleMarkdown, mapTaskEdits, requestEdits, type TaskEdit } from "./model";
 import { proposalDecorations } from "./proposals";
 import "./markdown.css";
+import type { QuotedRange } from "../shared/forest-contracts";
+import { inlineWriting } from "./inline";
+import { researchPreview } from "./preview";
 
 const initialPrompt = "Clarify the definition and add a calibration caveat.";
 
-export function mountMarkdown(root: HTMLElement) {
+interface OpenDocument {
+  externalText(): Promise<string | undefined>;
+  openLink(href: string): void;
+  complete(prefix: string): Promise<string>;
+  name: string;
+  content: string;
+  change(text: string): void;
+  ask(selection?: QuotedRange): Promise<void>;
+  propose(quote: string, instruction: string, signal: AbortSignal): Promise<TaskEdit[]>;
+}
+
+export function mountMarkdown(root: HTMLElement, file?: OpenDocument) {
   root.innerHTML = `
     <div class="md-workspace">
       <div class="md-filebar">
         <h1>expected-value.md</h1>
         <div class="md-file-actions">
-          <button id="md-split" type="button" aria-pressed="false">Split editor</button>
+          <button id="md-split" class="md-icon" type="button" aria-label="Split editor" title="Split editor" aria-pressed="false"><span aria-hidden="true"></span></button>
           <button id="md-task-action" type="button" aria-controls="md-task" aria-expanded="false">Add task</button>
         </div>
       </div>
@@ -32,7 +46,7 @@ export function mountMarkdown(root: HTMLElement) {
         <aside id="md-task" class="md-task" aria-labelledby="md-task-title" hidden>
           <div class="md-task-header">
             <h2 id="md-task-title">Task chat</h2>
-            <button id="md-collapse" type="button">Collapse</button>
+            <button id="md-collapse" class="md-icon" type="button" aria-label="Collapse" title="Collapse task chat"><span aria-hidden="true"></span></button>
           </div>
           <div class="md-task-thread">
             <figure class="md-context">
@@ -56,7 +70,8 @@ export function mountMarkdown(root: HTMLElement) {
     </div>
   `;
 
-  const get = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
+  const nodes = new Map(Array.from(root.querySelectorAll<HTMLElement>("[id]"), node => [node.id, node]));
+  const get = <T extends HTMLElement = HTMLElement>(id: string) => nodes.get(id)! as T;
   const task = get("md-task");
   const taskAction = get<HTMLButtonElement>("md-task-action");
   const splitAction = get<HTMLButtonElement>("md-split");
@@ -67,19 +82,48 @@ export function mountMarkdown(root: HTMLElement) {
   const cancel = get<HTMLButtonElement>("md-cancel");
   const turns = get<HTMLOListElement>("md-turns");
   const status = get("md-status");
+  const ask = document.createElement("button");
+  if (file) {
+    root.querySelector("h1")!.textContent = file.name;
+    ask.type = "button";
+    ask.textContent = "Ask about source";
+    root.querySelector(".md-file-actions")!.prepend(ask);
+    ask.addEventListener("click", () => {
+      const view = editors.current();
+      const { from, to, empty } = view.state.selection.main;
+      const text = view.state.doc.toString();
+      void file.ask(empty ? undefined : { from, to, quote: text.slice(from,to),
+        prefix: text.slice(Math.max(0, from - 32), from), suffix: text.slice(to, to + 32) })
+        .catch(error => { status.textContent = String(error); });
+    });
+  }
   let taskEditor: EditorView | undefined;
   let proposals: TaskEdit[] = [];
   let requesting: AbortController | undefined;
   let hasResponse = false;
+  let syncing = false;
 
   const decoration = proposalDecorations(acceptEdit, discardEdit);
+  const inline = file && inlineWriting(file.complete, () => !requesting && !proposals.length,
+    message => { status.textContent = message; });
+  if (inline) {
+    const suggest = document.createElement("button");
+    suggest.type = "button";
+    suggest.textContent = "Suggest";
+    suggest.title = "Suggest a continuation (Alt+/)";
+    suggest.addEventListener("click", () => {
+      const view = editors.current(); view.focus(); void inline.request(view);
+    });
+    root.querySelector(".md-file-actions")!.append(suggest);
+  }
   const editors = createMarkdownEditors({
     primaryHost: get("md-primary"),
     secondaryHost: get("md-secondary"),
-    doc: exampleMarkdown,
-    decorations: decoration.extension,
+    doc: file?.content ?? exampleMarkdown,
+    decorations: [decoration.extension, inline?.extension ?? []],
     onSelection: updateTaskAction,
     onChange(changes, doc) {
+      if (!syncing) file?.change(doc.toString());
       if (proposals.length === 0) return;
       const updated = mapTaskEdits(proposals, changes, doc);
       const changed = updated.filter((edit, index) => edit.stale && !proposals[index].stale);
@@ -92,8 +136,39 @@ export function mountMarkdown(root: HTMLElement) {
     },
     onTask: showTask,
   });
+  if (file) {
+    function followLink() {
+      const view = editors.current();
+      const position = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(position);
+      for (const match of line.text.matchAll(/\[[^\]]*\]\(([^)\n]+)\)/g)) {
+        if (position >= line.from + match.index && position <= line.from + match.index + match[0].length) {
+          file!.openLink(match[1]);
+          return true;
+        }
+      }
+      return false;
+    }
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.textContent = "Preview";
+    preview.setAttribute("aria-pressed", "false");
+    const panes = root.querySelector<HTMLElement>(".md-panes")!;
+    let rendered: HTMLElement | undefined;
+    preview.addEventListener("click", () => {
+      if (rendered) { rendered.remove(); rendered = undefined; panes.hidden = false; editors.focus(); }
+      else { rendered = researchPreview(editors.current().state.doc.toString()); panes.after(rendered); panes.hidden = true; }
+      preview.setAttribute("aria-pressed", String(Boolean(rendered)));
+    });
+    root.querySelector(".md-file-actions")!.append(preview);
+    root.addEventListener("click", event => { if (event.ctrlKey && followLink()) event.preventDefault(); });
+    root.addEventListener("keydown", event => {
+      if (event.altKey && event.key === "Enter" && followLink()) event.preventDefault();
+    });
+  }
 
   function updateTaskAction() {
+    if (file) ask.textContent = editors.current().state.selection.main.empty ? "Ask about source" : "Ask about selection";
     taskAction.disabled = !taskEditor && editors.current().state.selection.main.empty;
     taskAction.setAttribute("aria-expanded", String(!task.hidden));
     taskAction.textContent = taskEditor && task.hidden ? "Show task chat" : "Add task";
@@ -106,7 +181,7 @@ export function mountMarkdown(root: HTMLElement) {
       if (selection.empty) return false;
       taskEditor = view;
       get("md-excerpt").textContent = view.state.sliceDoc(selection.from, selection.to);
-      input.value = initialPrompt;
+      input.value = file ? "" : initialPrompt;
       status.textContent = "Editing available. Send a request to generate suggestions.";
     }
     task.hidden = false;
@@ -161,7 +236,8 @@ export function mountMarkdown(root: HTMLElement) {
     status.textContent = `${refine ? "Refining" : "Generating"} edits. The document is read-only in all views.`;
 
     try {
-      const result = await requestEdits(editors.current().state.doc, prompt, refine, request.signal);
+      const result = file ? await file.propose(get("md-excerpt").textContent ?? "", prompt, request.signal)
+        : await requestEdits(editors.current().state.doc, prompt, refine, request.signal);
       if (requesting !== request) return;
       proposals = result;
       hasResponse = true;
@@ -187,7 +263,23 @@ export function mountMarkdown(root: HTMLElement) {
     }
   }
 
-  function acceptEdit(edit: TaskEdit, view: EditorView) {
+  async function acceptEdit(edit: TaskEdit, view: EditorView) {
+    if (file) {
+      const before = view.state.doc;
+      try {
+        const latest = await file.externalText();
+        if (latest !== undefined && view.state.doc === before && !requesting) {
+          const previous = before.toString();
+          let start = 0, oldEnd = previous.length, newEnd = latest.length;
+          while (start < oldEnd && start < newEnd && previous[start] === latest[start]) start++;
+          while (oldEnd > start && newEnd > start && previous[oldEnd-1] === latest[newEnd-1]) { oldEnd--; newEnd--; }
+          syncing = true;
+          try { view.dispatch({ changes: { from: start, to: oldEnd, insert: latest.slice(start,newEnd) },
+            annotations: Transaction.addToHistory.of(false) }); }
+          finally { syncing = false; }
+        } else if (view.state.doc !== before) return;
+      } catch (error) { status.textContent = String(error); return; }
+    }
     const current = proposals.find((proposal) => proposal.section === edit.section);
     if (requesting || !current || current.stale) return;
     if (view.state.sliceDoc(current.from, current.to) !== current.original) {
@@ -220,7 +312,8 @@ export function mountMarkdown(root: HTMLElement) {
     const split = secondaryPane.hidden === true;
     secondaryPane.hidden = !split;
     splitAction.setAttribute("aria-pressed", String(split));
-    splitAction.textContent = split ? "Close second view" : "Split editor";
+    splitAction.title = split ? "Close second view" : "Split editor";
+    splitAction.setAttribute("aria-label", splitAction.title);
     editors.setSplit(split);
     showProposals();
   });
@@ -252,5 +345,51 @@ export function mountMarkdown(root: HTMLElement) {
   });
 
   updateTaskAction();
-  return { focus: () => editors.focus() };
+  if (file) {
+    const suffix = "-" + crypto.randomUUID();
+    for (const node of root.querySelectorAll<HTMLElement>("[id]")) {
+      node.classList.add(node.id);
+      node.id += suffix;
+    }
+    for (const attr of ["aria-controls", "aria-labelledby", "aria-describedby", "for"]) {
+      for (const node of root.querySelectorAll("[" + attr + "]")) node.setAttribute(attr, node.getAttribute(attr)! + suffix);
+    }
+  }
+  return {
+    focus: () => editors.focus(),
+    async jump(saved: QuotedRange, sameRevision: boolean) {
+      const view = editors.current();
+      const before = view.state.doc;
+      const disk = await file?.externalText();
+      if (view.state.doc !== before) return;
+      if (disk !== undefined) {
+        syncing = true;
+        try { view.dispatch({changes:{from:0,to:before.length,insert:disk},annotations:Transaction.addToHistory.of(false)}); }
+        finally {syncing=false;}
+        sameRevision=false;
+      }
+      const text = view.state.doc.toString();
+      let from = saved.from;
+      if (!sameRevision || text.slice(from, saved.to) !== saved.quote) {
+        from = text.indexOf(saved.quote);
+        if (saved.quote && from>=0 && text.indexOf(saved.quote,from+1)>=0) {
+          const matches:number[]=[];
+          for (let index=from; index>=0; index=text.indexOf(saved.quote,index+1)) {
+            if ((saved.prefix || saved.suffix) &&
+              text.slice(Math.max(0,index-saved.prefix.length),index)===saved.prefix &&
+              text.startsWith(saved.suffix,index+saved.quote.length)) matches.push(index);
+          }
+          from=matches.length===1 ? matches[0] : -1;
+        }
+        if (from < 0 || !saved.quote) {
+          status.textContent = "Original location unavailable. Saved excerpt: " + saved.quote;
+          return;
+        }
+      }
+      view.dispatch({ selection: { anchor: from, head: from + saved.quote.length }, scrollIntoView: true });
+      status.textContent="";
+      view.focus();
+    },
+    dispose() { requesting?.abort(); requesting = undefined; for (const view of editors.views()) view.destroy(); },
+  };
 }

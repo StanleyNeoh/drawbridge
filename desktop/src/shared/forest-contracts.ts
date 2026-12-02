@@ -134,7 +134,32 @@ export interface ChatMessage {
   createdAt: string;
 }
 
-export type ChatAttemptV1 = { id: UUID; startedAt: string } & (
+export interface ResearchScope {
+  maximumSourceContext: ContextLimit;
+  resourceIds: UUID[];
+  requestWebSearch: boolean;
+}
+
+export interface ResearchPrompt {
+  id: UUID;
+  chatId: UUID;
+  attemptId: UUID;
+  request: { kind: "resources"; paths: string[] } | { kind: "web"; query: string };
+}
+export type ResearchDecision = { kind: "deny" | "once" | "tree" } | { kind: "web"; query: string };
+
+export type EvidenceSource =
+  | { id: string; kind: "local"; anchor: SourceAnchorV1; lines?: [number, number] }
+  | { id: string; kind: "web"; title: string; url: string; excerpt: string };
+
+export interface EvidenceHistory {
+  sources: EvidenceSource[];
+  skipped: string[];
+  searches: { query: string; status: "dispatched" | "completed" | "failed" }[];
+  citations: { claim: TextRange; evidenceIds: string[] }[];
+}
+
+export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory } & (
   | { status: "queued" | "running" }
   | { status: "completed"; finishedAt: string; answer: ChatMessage }
   | { status: "failed"; finishedAt: string; code: ProviderFailure }
@@ -148,7 +173,7 @@ export interface ChatRecordV1 {
   parent: ChatParentV1 | null;
   label?: string;
   bookmarked?: boolean;
-  turns: Array<{ question: ChatMessage; attempt: ChatAttemptV1 }>;
+  turns: Array<{ question: ChatMessage; attempt: ChatAttemptV1; scope?: ResearchScope }>;
 }
 
 export interface NoteRecordV1 {
@@ -184,6 +209,8 @@ export type SearchApproval =
   | { kind: "tree"; treeId: UUID; resourceIds: UUID[] };
 
 export interface TreeRecordV1 {
+  libraryFolder?: string;
+  titleOrigin?: "manual" | "generated";
   version: 1;
   id: UUID;
   title: string;

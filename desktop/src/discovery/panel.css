@@ -1,0 +1,28 @@
+.db-discovery {
+  min-width: min(480px, 90vw); width: min(750px, 90vw); max-height: 84vh; overflow: auto;
+  border: 1px solid var(--line); color: var(--ink); background: var(--canvas);
+  box-shadow: 0 6px 26px #0004; padding: 12px; font: inherit;
+}
+.db-discovery::backdrop { background: #10141b66; }
+.db-discovery header, .discovery-controls, .discovery-library-row, .discovery-edit {
+  display: flex; align-items: center; gap: 5px;
+}
+.db-discovery header { justify-content: space-between; }
+.db-discovery h2 { font-size: 15px; margin: 2px 0 8px; }
+.discovery-controls, .discovery-edit { flex-wrap: wrap; }
+.discovery-controls input[type=search] { flex: 1 1 220px; }
+.db-discovery input, .db-discovery select { background: var(--canvas); color: var(--ink); border: 1px solid var(--line); padding: 4px; max-width: 100%; }
+.discovery-controls label { display: flex; align-items: center; }
+.discovery-results { margin-top: 8px; }
+.discovery-results summary { cursor: pointer; font-weight: 600; padding: 3px; }
+.discovery-results details > :not(summary) { margin-left: 10px; }
+.discovery-row { display: block; background: transparent; color: inherit; border: 0; padding: 4px 5px; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.discovery-row:hover { background: var(--wb-hover, var(--line)); }
+.discovery-row:disabled { opacity: .65; }
+.discovery-library-row .discovery-row { flex: 1; }
+.discovery-canvas { width: 100%; height: min(44vh, 380px); border: 1px solid var(--line); }
+.discovery-graph-links { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 2px; }
+.discovery-error:empty { display: none; }
+.wb-icon-search::before { content: "⚲"; display: inline-block; transform: rotate(42deg); }
+.wb-icon-library::before { content: "▤"; }
+.wb-icon-graph::before { content: "⌘"; }

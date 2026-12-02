@@ -2,7 +2,8 @@ import {
   defaultKeymap, history, isolateHistory, redo, undo,
 } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { syntaxHighlighting } from "@codemirror/language";
+import { classHighlighter } from "@lezer/highlight";
 import {
   Compartment, EditorState, Transaction, type ChangeDesc, type Extension, type Text,
 } from "@codemirror/state";
@@ -80,7 +81,7 @@ export function createMarkdownEditors(options: EditorOptions) {
           EditorView.contentAttributes.of({ "aria-label": label, tabindex: "0" }),
           readOnly.of(lockExtension()),
           markdown(),
-          syntaxHighlighting(defaultHighlightStyle),
+          syntaxHighlighting(classHighlighter),
           ownsHistory ? history() : [],
           options.decorations,
           EditorView.domEventHandlers({

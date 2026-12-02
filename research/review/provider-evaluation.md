@@ -1,0 +1,13 @@
+# Research provider evaluation
+
+The Windows build defaults to a deterministic local mock. Its purpose is to test what reaches a provider, which evidence IDs return, and how edits, failures and cancellation affect a forest. Select a hosted model in the gear menu to run inference. [Provider transport tests](../../desktop/scripts/model.test.ts) · [Evidence policy tests](../../desktop/src/evidence/research.test.ts)
+
+| Candidate | Setup and data flow | Evidence and quality | Cost and latency |
+| --- | --- | --- | --- |
+| Local mock | Runs in the desktop host without a key. Web lookup is a separate opt-in operation. | Repeats the selected excerpt, cites its supplied evidence ID, and exercises disjoint edit requests. It reports unavailable image interpretation. | No inference fee. The adapter uses an artificial 350 ms response delay. |
+| DeepSeek Flash | Requires a user key. Sends authorized excerpts, branch messages, and selected image crops to DeepSeek. | Supports text and image questions. Fixture transport verifies that only exact, uniquely located claims with known evidence IDs become citation links. Real answer accuracy and image interpretation await a live test. | Published uncached input costs $0.15–$0.30 per million tokens and output costs $0.60–$1.20. Live latency and billed usage are unmeasured. |
+| DeepSeek V4 Pro | Uses the same Windows-encrypted key and hosted text request path. | Supports text evidence. Drawbridge shows a capability message for an image-only question. No comparative quality result is available. | Published uncached input costs $0.66–$1.32 per million tokens and output costs $1.98–$3.96. Live latency and billed usage are unmeasured. |
+
+Prices were checked on 2 December 2026. Rates vary by time of day and cache status. The application uses a fixed HTTPS endpoint. The model receives request-local evidence IDs, and the host resolves citations to saved locations. [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/) · [DeepSeek image inputs](https://api-docs.deepseek.com/guides/vision/)
+
+For the pending live run, use the public paper fixture and select “based solely on attention mechanisms” in its abstract. Check the answer against the selected passage, activate each citation, and record elapsed time and token usage. For the scan, use the chart and equation on page two of the mixed-scan fixture. Record whether the answer retains the chart values and division by two. The offline runs establish transport and navigation behavior. An authorized key is required to measure the actual service. [Windows fixture expectations](../../desktop/fixtures/windows/README.md)

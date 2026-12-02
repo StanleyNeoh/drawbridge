@@ -7,7 +7,7 @@ import {
 } from "dockview";
 import "dockview/dist/styles/dockview.css";
 import "./workbench.css";
-import { button, element } from "./elements";
+import { button, element, iconButton } from "./elements";
 import { forestNodes, nodeById, openingChatId, paperId, type ForestNode } from "./forest";
 import { createGraphPanel } from "./graph";
 import { createChatPanel, createMarkdownPanel, createPaperPanel } from "./panels";
@@ -25,7 +25,6 @@ type WorkbenchOptions = {
   savedLayout?: unknown;
   restoreFailed?: boolean;
   saveLayout?: (layout: WorkbenchLayout) => void | Promise<void>;
-  openMarkdown?: () => void;
 };
 
 function readLayout(value: unknown): WorkbenchLayout | undefined {
@@ -45,7 +44,7 @@ function basename(node: ForestNode) {
 }
 
 export function mountWorkbench(root: HTMLElement, {
-  savedLayout, restoreFailed, saveLayout, openMarkdown,
+  savedLayout, restoreFailed, saveLayout,
 }: WorkbenchOptions = {}) {
   const restored = readLayout(savedLayout);
   let api: DockviewApi;
@@ -55,13 +54,13 @@ export function mountWorkbench(root: HTMLElement, {
   const workspace = element("section", "db-workbench");
   workspace.setAttribute("aria-label", "Forest workbench");
   const toolbar = element("header", "wb-toolbar");
-  const explorerToggle = button("Explorer", () => {
+  const explorerToggle = iconButton("Explorer", "explorer", () => {
     setExplorerOpen(Boolean(explorer.hidden));
     persistLayout();
   });
   explorerToggle.setAttribute("aria-controls", "workbench-explorer");
-  const dockRight = button("Dock right", () => dockActiveTab("right"));
-  const dockBelow = button("Dock below", () => dockActiveTab("bottom"));
+  const dockRight = iconButton("Dock right", "right", () => dockActiveTab("right"));
+  const dockBelow = iconButton("Dock below", "below", () => dockActiveTab("bottom"));
   const toolbarActions = element("div", "wb-actions");
   toolbarActions.append(dockRight, dockBelow);
   toolbarActions.setAttribute("aria-label", "Move active tab");
@@ -115,7 +114,7 @@ export function mountWorkbench(root: HTMLElement, {
     createComponent,
     disableFloatingGroups: true,
     proportionalLayout: true,
-    theme: { name: "drawbridge", className: "wb-dock-theme", colorScheme: "light" },
+    theme: { name: "drawbridge", className: "wb-dock-theme" },
     createWatermarkComponent() {
       const empty = element("div", "wb-empty");
       empty.append(element("h2", undefined, "No open tabs"), button("Open sample PDF", () => openNode(paperId)));
@@ -197,7 +196,7 @@ export function mountWorkbench(root: HTMLElement, {
     const content = id === mapId ? createGraphPanel(openNode)
       : node?.kind === "pdf" ? createPaperPanel(node)
       : node?.kind === "chat" ? createChatPanel(node, openNode)
-      : node?.kind === "markdown" ? createMarkdownPanel(node, openNode, openMarkdown)
+      : node?.kind === "markdown" ? createMarkdownPanel(node, openNode)
       : { element: element("p", "wb-missing", "This fixture is unavailable.") };
     const panel = content.element;
     panel.tabIndex = -1;

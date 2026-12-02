@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
@@ -159,6 +159,10 @@ async function verifyWorkbench(page) {
 
 try {
   const page = await launch();
+  await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByLabel("Color theme").selectOption("dark");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  await page.keyboard.press("Escape");
   const runtime = await app.evaluate(({ screen }) => ({
     electron: process.versions.electron,
     chromium: process.versions.chrome,
@@ -172,6 +176,10 @@ try {
   await app.close();
   app = undefined;
   const reopened = await launch("--force-device-scale-factor=1.5");
+  await reopened.getByRole("button", { name: "Appearance settings" }).click();
+  assert.equal(await reopened.getByLabel("Color theme").inputValue(), "dark");
+  await reopened.getByLabel("Color theme").selectOption("light");
+  await reopened.keyboard.press("Escape");
   const window = await app.browserWindow(reopened);
   await window.evaluate((browserWindow) => browserWindow.setContentSize(820, 680));
   await reopened.getByRole("tab", { name: "Workbench" }).click();
@@ -214,6 +222,67 @@ try {
   assert.equal(await fallback.getByRole("button", { name: "Explorer", exact: true }).getAttribute("aria-expanded"), "true");
   assert.equal(await fallback.locator(".dv-groupview").count(), 2);
   console.log("Workbench: invalid dock grid restores both default groups and opens Explorer");
+  async function choose(page, folder) {
+    await app.evaluate(({ dialog }, root) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] });
+    }, folder);
+    await page.getByRole("button", { name: "Open forest", exact: true }).click();
+    await page.getByRole("heading", { name: path.basename(folder), exact: true }).waitFor();
+  }
+  const firstForest = path.join(profile, "Research A");
+  const secondForest = path.join(profile, "Research B");
+  for (const folder of [firstForest, secondForest]) {
+    cpSync(path.join(desktop, "fixtures/portable-forest"), folder, { recursive: true });
+  }
+  await choose(fallback, firstForest);
+  await fallback.getByRole("button", { name: "growth-strategy.md", exact: true }).click();
+  await fallback.getByRole("button", { name: "Ask about source" }).click();
+  const question = "What survives a folder move?";
+  await fallback.getByRole("textbox", { name: "Question" }).fill(question);
+  await fallback.getByRole("button", { name: "Send question" }).click();
+  await fallback.locator(".wb-history p[data-message-id]").filter({ hasText: /Mock response to/ }).first().waitFor();
+  await fallback.getByRole("button", { name: "Appearance settings" }).click();
+  await fallback.getByLabel("Color theme").selectOption("dark");
+  await fallback.keyboard.press("Escape");
+  await choose(fallback, secondForest);
+  assert.equal(await fallback.locator("html").getAttribute("data-theme"), "dark");
+  assert.equal(await fallback.getByRole("button", { name: question }).count(), 0);
+  await choose(fallback, firstForest);
+  await app.close();
+  app = undefined;
+  const restoredForest = await launch();
+  await restoredForest.getByRole("heading", { name: "Research A", exact: true }).waitFor();
+  await restoredForest.getByRole("button", { name: question, exact: true }).click();
+  await restoredForest.locator(".wb-history p[data-message-id]").filter({ hasText: /Mock response to/ }).first().waitFor();
+  await restoredForest.locator(".wb-chat-panel:visible").getByRole("button", { name: "readings/growth-strategy.md" }).click();
+  await restoredForest.getByRole("heading", { name: "readings/growth-strategy.md" }).waitFor();
+  const markdown = restoredForest.locator(".wb-markdown-panel:visible");
+  const editor = markdown.getByRole("textbox", { name: "Markdown editor", exact: true });
+  await editor.press("Control+Home");
+  await editor.press("Shift+End");
+  await markdown.getByRole("button", { name: "Add task" }).click();
+  const request = markdown.getByRole("textbox", { name: "Edit request" });
+  await request.fill('Replace "Growth strategy" with "Growth notes" and replace "full stake" with "entire stake".');
+  await request.press("Control+Enter");
+  await markdown.getByRole("button", { name: "Accept edit to Passage 1" }).click();
+  await markdown.getByRole("status").getByText(/Accepted the edit/).waitFor();
+  await editor.press("Control+z");
+  await markdown.getByRole("button", { name: "Accept edit to Passage 2" }).waitFor();
+  await markdown.getByRole("button", { name: "Discard edit to Passage 2" }).click();
+  await editor.press("Control+End");
+  await editor.press("Alt+/");
+  await markdown.locator(".md-completion").waitFor();
+  await editor.press("Escape");
+  await editor.press("Alt+/");
+  await markdown.locator(".md-completion").waitFor();
+  await editor.press("Tab");
+  const edited = path.join(firstForest, "readings", "growth-strategy.md");
+  for (let tries = 0; tries < 40 && !readFileSync(edited, "utf8").includes("source evidence."); tries++)
+    await new Promise(resolve => setTimeout(resolve, 100));
+  assert.match(readFileSync(edited, "utf8"), /# Growth strategy[\s\S]*full stake[\s\S]*source evidence\./);
+  console.log("Markdown file: disjoint edits, partial acceptance, undo, inline dismissal/acceptance and disk save passed");
+  assert.equal(await restoredForest.locator("html").getAttribute("data-theme"), "dark");
+  console.log("Forest: native chooser, persisted chat, cross-forest isolation, theme and restart passed");
   assert.deepEqual(rendererErrors, []);
 } finally {
   await app?.close();

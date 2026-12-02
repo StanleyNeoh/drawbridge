@@ -9,10 +9,16 @@ const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 
 let target = desktop;
-if (args[0] === "--smoke") {
-  args.shift();
+const checks: Record<string, string> = {
+  "--smoke": "smoke.mjs",
+  "--release-smoke": "release-smoke.mjs",
+  "--reader-smoke": "research-loop-smoke.mjs",
+  "--discovery-smoke": "../src/discovery/smoke.mjs",
+};
+if (Object.hasOwn(checks, args[0])) {
+  const script = checks[args.shift()!];
   env.ELECTRON_RUN_AS_NODE = "1";
-  target = path.join(import.meta.dir, "smoke.mjs");
+  target = path.join(import.meta.dir, script);
 }
 
 const app = Bun.spawn([executable, target, ...args], {

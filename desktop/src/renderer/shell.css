@@ -13,6 +13,16 @@
 }
 
 * { box-sizing: border-box; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e2e5eb;
+  --muted: #b0b8c4;
+  --accent: #93bdff;
+  --line: #414752;
+  --surface: #22252b;
+  --canvas: #191c21;
+  --focus: #91baff;
+}
 [hidden] { display: none !important; }
 
 body {
@@ -34,16 +44,16 @@ button { color: inherit; }
 .app-header {
   display: flex;
   align-items: stretch;
-  gap: clamp(12px, 3vw, 36px);
-  padding: 0 20px;
+  gap: 12px;
+  padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 
 .app-name {
   align-self: center;
-  padding-block: 12px;
-  font-size: 17px;
+  padding-block: 5px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: -.025em;
 }
@@ -56,7 +66,7 @@ button { color: inherit; }
 
 .app-tabs button {
   padding: 0 10px;
-  min-height: 46px;
+  min-height: 34px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -66,7 +76,40 @@ button { color: inherit; }
   cursor: pointer;
 }
 
-.app-tabs button:hover { color: var(--ink); background: #f4f7fb; }
+.app-tabs button:hover, .app-settings:hover { color: var(--ink); background: var(--canvas); }
+.app-settings {
+  margin-inline-start: auto;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 19px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+#appearance {
+  position: fixed;
+  inset: 37px 8px auto auto;
+  margin: 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: 0 3px 12px #0003;
+}
+#open-forest + .app-settings { margin-inline-start: 0; }
+#forest-status:not(:empty) {
+  position: fixed; right: 12px; bottom: 12px; z-index: 10;
+  max-width: min(400px, 90vw); padding: 8px 12px;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+}
+#appearance select { margin-inline-start: 12px; }
+#model-settings { display: grid; gap: 6px; width: 230px; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+#model-settings select { margin: 0; }
+#model-settings small { color: var(--muted); }
+#theme-status:not(:empty) { display: block; max-width: 220px; margin-top: 8px; }
 .app-tabs button[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
 .app-tabs button:focus-visible { outline-offset: -4px; }
 .app-panels, .app-panel { min-width: 0; min-height: 0; height: 100%; }

@@ -1,0 +1,83 @@
+import { randomUUID } from "node:crypto";
+import { link, lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+export function missing(error: unknown) {
+  return (error as NodeJS.ErrnoException)?.code === "ENOENT";
+}
+
+// Callers supply either a validated resource path or an internally assembled metadata path.
+export class ForestFiles {
+  constructor(readonly root: string) {}
+
+  private async resolvePath(name: string, allowMissingLeaf = false) {
+    const path = resolve(this.root, name);
+    const suffix = relative(this.root, path);
+    const parts = suffix.split(sep);
+    if (parts.includes("..") || isAbsolute(suffix)) throw new Error("Path outside forest");
+    let current = this.root;
+    // Check the selected directory too, since it can be replaced after the picker closes.
+    for (const part of ["", ...parts.filter(Boolean)]) {
+      current = join(current, part);
+      let stat;
+      try { stat = await lstat(current); } catch (error) {
+        if (allowMissingLeaf && current === path && missing(error)) return path;
+        throw error;
+      }
+      if (stat.isSymbolicLink() || (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))
+        || relative(current, await realpath(current)) !== "") throw new Error("Linked forest path refused");
+    }
+    return path;
+  }
+
+  async directory(name: string) {
+    const path = await this.resolvePath(name, true);
+    try { await mkdir(path); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    if (!(await lstat(await this.resolvePath(name))).isDirectory()) throw new Error("Expected a forest directory");
+  }
+
+  async entries(name: string) {
+    return readdir(await this.resolvePath(name), { withFileTypes: true });
+  }
+
+  async read(name: string) {
+    const path = await this.resolvePath(name);
+    const file = await open(path, "r");
+    try {
+      const actual = await file.stat({ bigint: true });
+      const expected = await lstat(await this.resolvePath(name), { bigint: true });
+      if (!actual.isFile() || actual.nlink !== 1n || actual.dev !== expected.dev || actual.ino !== expected.ino) {
+        throw new Error("Forest file changed during open");
+      }
+      return await file.readFile();
+    } finally { await file.close(); }
+  }
+
+  async write(name: string, data: string | Uint8Array, options: { createOnly?: boolean; beforeCommit?: () => Promise<void> } = {}) {
+    const path = await this.resolvePath(name, true);
+    const temporaryName = join(dirname(name), `.drawbridge-${randomUUID()}.tmp`);
+    const temporary = await this.resolvePath(temporaryName, true);
+    const file = await open(temporary, "wx", 0o600);
+    try {
+      try {
+        await this.resolvePath(temporaryName);
+        await file.writeFile(data);
+        await file.sync();
+      } finally { await file.close(); }
+      await this.resolvePath(name, true);
+      const ready = await this.resolvePath(temporaryName);
+      await options.beforeCommit?.();
+      if (options.createOnly) {
+        // Publishing a hard link creates the name atomically and fails if any entry already occupies it.
+        await link(ready, path);
+        await unlink(ready);
+      } else await rename(ready, path);
+    } finally {
+      try { await this.remove(temporaryName); } catch (error) { if (!missing(error)) throw error; }
+    }
+  }
+
+  async remove(name: string) { await unlink(await this.resolvePath(name)); }
+}

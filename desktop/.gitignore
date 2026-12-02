@@ -1,2 +1,4 @@
 dist/
+host-dist/
+release/
 node_modules/

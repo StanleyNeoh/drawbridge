@@ -1,0 +1,38 @@
+import { test, expect } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+const { modelSettings } = require("../src/host/model.cjs");
+import { MockProvider } from "../src/jobs/mock-provider";
+
+test("live transport restricts destinations, separates credentials, and validates cited claims", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-"));
+  let code = 200;
+  const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"),
+    decryptString: () => "synthetic-test-key" };
+  const transport = async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.deepseek.com/chat/completions");
+    expect(init.redirect).toBe("error");
+    expect((init.headers as Record<string,string>).Authorization).toBe("Bearer synthetic-test-key");
+    expect(String(init.body)).not.toContain("synthetic-test-key");
+    const output = { text: "The disk is round.", claims: [
+      { quote: "round", evidenceIds: ["public-1", "unknown"] }, { quote: "absent", evidenceIds: ["public-1"] },
+    ] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(output) } }] }, { status: code });
+  };
+  try {
+    const settings = modelSettings(dir, new MockProvider(), storage, transport);
+    expect(() => settings.configure("deepseek-flash", "")).toThrow();
+    settings.configure("deepseek-flash", "synthetic-test-key");
+    expect(readFileSync(path.join(dir, "provider.json"), "utf8")).not.toContain("synthetic-test-key");
+    const request = { messages: [{ role: "user", text: "What shape?" }],
+      evidence: [{ kind: "text", id: "public-1", text: "A circular disk." }] };
+    const signal = new AbortController().signal;
+    const reply = await settings.provider.answer(request, signal);
+    expect(reply.answer.citations).toEqual([{ claim: { from: 12, to: 17 }, evidenceIds: ["public-1"] }]);
+    for (const [status, failure] of [[401, "invalid-key"], [429, "rate-limit"], [503, "unavailable"]] as const) {
+      code = status;
+      expect((await settings.provider.answer(request, signal)).code).toBe(failure);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

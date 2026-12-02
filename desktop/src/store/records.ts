@@ -1,0 +1,159 @@
+import {
+  parseDocumentRevision, parseForestRelativePath, parseResourceRef, parseUuid,
+  type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
+  type PassageAnchorV1, type TreeRecordV1,
+} from "../shared/forest-contracts";
+
+function check(condition: unknown): asserts condition {
+  if (!condition) throw new Error("Invalid portable forest record");
+}
+
+function object(value: unknown): asserts value is Record<string, unknown> {
+  check(value !== null && typeof value === "object" && !Array.isArray(value));
+}
+
+function versioned(value: unknown): asserts value is Record<string, unknown> {
+  object(value);
+  check(value.version === 1);
+  parseUuid(value.id);
+}
+
+function settings(value: unknown, partial = false) {
+  object(value);
+  if (!partial || "webSearch" in value) check(value.webSearch === "ask" || value.webSearch === "automatic");
+  if (!partial || "otherResources" in value) check(value.otherResources === "ask" || value.otherResources === "allow" || value.otherResources === "deny");
+  if (!partial || "model" in value) {
+    object(value.model);
+    check((value.model.provider === "mock" || value.model.provider === "deepseek") && typeof value.model.modelId === "string");
+  }
+  if (!partial || "exclusions" in value) {
+    object(value.exclusions);
+    check(Array.isArray(value.exclusions.resourceIds) && Array.isArray(value.exclusions.directories));
+    value.exclusions.resourceIds.forEach(parseUuid);
+    value.exclusions.directories.forEach(parseForestRelativePath);
+  }
+}
+
+export function tree(value: unknown): TreeRecordV1 {
+  versioned(value);
+  check(typeof value.title === "string");
+  if (value.libraryFolder !== undefined) parseForestRelativePath(value.libraryFolder);
+  check(value.titleOrigin === undefined || value.titleOrigin === "generated" || value.titleOrigin === "manual");
+  object(value.root);
+  if (value.root.kind === "chat") parseUuid(value.root.chatId);
+  else parseResourceRef(value.root);
+  settings(value.overrides, true);
+  if (value.carriedApproval !== undefined) {
+    object(value.carriedApproval);
+    check(value.carriedApproval.kind === "tree" && value.carriedApproval.treeId === value.id);
+    check(Array.isArray(value.carriedApproval.resourceIds));
+    value.carriedApproval.resourceIds.forEach(parseUuid);
+  }
+  return value as unknown as TreeRecordV1;
+}
+
+export function defaultSettings(): ForestSettings {
+  return { webSearch: "ask", otherResources: "ask", exclusions: { resourceIds: [], directories: [] },
+    model: { provider: "mock", modelId: "deterministic" } };
+}
+
+export function manifest(input: unknown): { record: ForestManifestV1; migrated: boolean } {
+  object(input);
+  // The pre-v1 manifest carried resource and tree lists without forest-wide preferences.
+  const migrated = input.version === 0;
+  const value = migrated ? { ...input, version: 1, settings: input.settings ?? defaultSettings() } : input;
+  versioned(value);
+  settings(value.settings);
+  check(Array.isArray(value.resources) && Array.isArray(value.trees));
+  const ids = new Set<string>();
+  const paths = new Set<string>();
+  for (const resource of value.resources) {
+    const ref = parseResourceRef(resource);
+    parseDocumentRevision(resource.revision);
+    const path = process.platform === "win32" ? ref.relativePath.toLowerCase() : ref.relativePath;
+    const identity = ref.kind === "pdf" ? path + "\0" + resource.revision : path;
+    check(!ids.has(ref.resourceId) && !paths.has(identity));
+    ids.add(ref.resourceId);
+    paths.add(identity);
+  }
+  ids.clear();
+  for (const item of value.trees) {
+    const record = tree(item);
+    check(!ids.has(record.id));
+    ids.add(record.id);
+  }
+  return { record: value as unknown as ForestManifestV1, migrated };
+}
+
+export function anchor(value: unknown): PassageAnchorV1 {
+  object(value);
+  check(value.version === 1);
+  parseDocumentRevision(value.revision);
+  if (value.kind === "chat-text" || value.kind === "whole-answer") {
+    parseUuid(value.chatId);
+    parseUuid(value.messageId);
+  } else {
+    const ref = parseResourceRef(value.source);
+    check(value.kind === "markdown-text" ? ref.kind === "markdown"
+      : (value.kind === "pdf-text" || value.kind === "pdf-region") && ref.kind === "pdf");
+  }
+  if (value.kind === "pdf-text" || value.kind === "pdf-region") {
+    check(typeof value.pageIndex === "number" && Number.isSafeInteger(value.pageIndex) && value.pageIndex >= 0);
+    if (value.kind === "pdf-text") check(typeof value.extractionVersion === "string");
+  }
+  if (value.kind === "pdf-region") {
+    parseUuid(value.screenshotId);
+    object(value.region);
+    const { x, y, width, height } = value.region;
+    check(typeof x === "number" && typeof y === "number" && typeof width === "number" && typeof height === "number"
+      && x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1);
+  } else if (value.kind !== "whole-answer") {
+    object(value.text);
+    const { from, to, quote, prefix, suffix } = value.text;
+    check(typeof from === "number" && typeof to === "number" && Number.isSafeInteger(from) && Number.isSafeInteger(to)
+      && from >= 0 && to > from && typeof quote === "string" && typeof prefix === "string" && typeof suffix === "string");
+  }
+  return value as unknown as PassageAnchorV1;
+}
+
+function message(value: unknown) {
+  object(value);
+  parseUuid(value.id);
+  parseDocumentRevision(value.revision);
+  check(typeof value.text === "string" && typeof value.createdAt === "string");
+}
+
+export function chat(value: unknown): ChatRecordV1 {
+  versioned(value);
+  parseUuid(value.treeId);
+  check(value.label === undefined || typeof value.label === "string");
+  check(value.bookmarked === undefined || typeof value.bookmarked === "boolean");
+  if (value.parent !== null) {
+    object(value.parent);
+    const location = anchor(value.parent.anchor);
+    check(value.parent.kind === "branch" ? location.kind === "chat-text"
+      : value.parent.kind === "source" && ["pdf-region", "pdf-text", "markdown-text"].includes(location.kind));
+  }
+  check(Array.isArray(value.turns));
+  for (const turn of value.turns) {
+    object(turn);
+    message(turn.question);
+    object(turn.attempt);
+    const attempt = turn.attempt;
+    parseUuid(attempt.id);
+    check(typeof attempt.startedAt === "string");
+    if (attempt.status === "queued" || attempt.status === "running") continue;
+    check(typeof attempt.finishedAt === "string");
+    if (attempt.status === "completed") message(attempt.answer);
+    else if (attempt.status === "failed") check(typeof attempt.code === "string" && ["invalid-key", "timeout", "rate-limit", "unavailable"].includes(attempt.code));
+    else check(attempt.status === "interrupted" || attempt.status === "canceled");
+  }
+  return value as unknown as ChatRecordV1;
+}
+
+export function note(value: unknown): NoteRecordV1 {
+  versioned(value);
+  anchor(value.anchor);
+  check(typeof value.body === "string" && (value.title === undefined || typeof value.title === "string"));
+  return value as unknown as NoteRecordV1;
+}

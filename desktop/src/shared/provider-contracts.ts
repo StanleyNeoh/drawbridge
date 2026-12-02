@@ -18,6 +18,7 @@ export interface ChatProviderRequest {
 
 export interface ChatProviderAnswer {
   text: string;
+  suggestedSearch?: string;
   citations: Array<{ claim: TextRange; evidenceIds: string[] }>;
 }
 

@@ -6,6 +6,10 @@
   "type": "module",
   "main": "src/host/main.cjs",
   "scripts": {
+    "package:windows": "bun run build && bun scripts/package.ts",
+    "smoke:release": "bun scripts/launch.ts --release-smoke",
+    "smoke:reader": "bun run build && bun scripts/launch.ts --reader-smoke",
+    "smoke:discovery": "bun run build && bun scripts/launch.ts --discovery-smoke",
     "build": "bun scripts/build.ts",
     "start": "bun run build && bun scripts/launch.ts",
     "check": "tsc --noEmit",
@@ -18,8 +22,10 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
     "cytoscape": "3.35.0",
     "dockview": "8.11.0",
+    "katex": "0.19.1",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
