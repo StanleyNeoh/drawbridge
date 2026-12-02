@@ -71,6 +71,9 @@ Build an AI research workspace where reading, questioning, and writing can feed 
 
 ## Workspace layout
 
+- Let readers choose **Light** or **Dark** in application settings. Apply the choice immediately to open panels and remember it in the local desktop profile across forests and restarts.
+- Use VS Code as the primary design reference for compact tabs, Explorer rows, panel headers, and contextual toolbars. Give the paper, editor, and conversation most of the window. Keep reading text and keyboard focus indicators legible at narrow widths.
+- Use one icon button for familiar actions such as closing a tab, splitting an editor, or collapsing a pane. Give each icon a tooltip and an accessible name. Keep visible labels for research actions whose meaning needs words, such as **Ask about selection** and **Add task**.
 - Use a VS Code-style workspace layout with a file Explorer, editor tabs for PDFs and Markdown, and passage-linked chats alongside the files. Use collapsible trees for search results and chat branches, and carry the forest-to-tree settings hierarchy into the interface.
 - Open passage-linked chats in a side panel by default so the document and conversation can stay visible together.
 - Make chat tabs draggable so readers can place the panel where it works for them, as in VS Code or Obsidian.
