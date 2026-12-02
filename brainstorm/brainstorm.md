@@ -21,6 +21,7 @@ Build an AI research workspace where reading, questioning, and writing can feed 
 - Target Windows desktop for the first MVP. The VS Code extension is the initial prototype. Evaluate the production host using the Markdown task workflow, movable panels, and the forest mind map. [Desktop implementation research](../research/consultant/desktop-implementation/README.md)
 - Build the initial MVP in small increments and test the complete research workflow early.
 - Readers choose the answer model in Drawbridge settings from the models supported by the first version's inference setup.
+- Support user-provided DeepSeek API tokens in Drawbridge settings so readers can use DeepSeek models. Store the token outside the portable forest folder.
 - Exercise the full workflow with a real paper. Open it in a forest, add a note, ask from a selection, keep reading while the answer runs, and branch from a claim in the answer. Rasterise a chat into Markdown, ask a question from the cheatsheet, then use **Add task** from a selection. Request an edit elsewhere in the file, refine the suggestions in the task chat, and accept an individual edit. Reopen the forest and verify that notes, conversations, and passage links still work. Include a scanned page in the acceptance run.
 
 ## Reading and asking questions
