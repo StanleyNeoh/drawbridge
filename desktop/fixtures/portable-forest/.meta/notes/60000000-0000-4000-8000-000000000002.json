@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "id": "60000000-0000-4000-8000-000000000002",
+  "anchor": {
+    "version": 1,
+    "kind": "pdf-text",
+    "source": {
+      "kind": "pdf",
+      "resourceId": "10000000-0000-4000-8000-000000000003",
+      "relativePath": "readings/withdrawn-draft.pdf"
+    },
+    "revision": "sha256:31814f76af5274ed14f969761a8ec4d9d331735a82b285ee78f28f08e5c0375e",
+    "pageIndex": 0,
+    "extractionVersion": "fixture-1",
+    "text": {
+      "from": 23,
+      "to": 40,
+      "quote": "compounded growth",
+      "prefix": "The objective measures ",
+      "suffix": "."
+    }
+  },
+  "body": "Revisit the original wording when the draft is available."
+}

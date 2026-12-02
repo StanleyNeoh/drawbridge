@@ -1,5 +1,7 @@
 # Drawbridge desktop implementation
 
+The Windows feasibility build selected Electron for the MVP. [Host decision and native verification](host-decision.md)
+
 Review date · 2 December 2026
 
 **Recommendation.** Prototype a standalone Windows desktop app with a small Electron shell, TypeScript, Dockview for docking, CodeMirror 6 for Markdown, PDF.js for reading, and Cytoscape.js for the forest mind map. Keep the VS Code extension as the PDF and chat reference implementation. Revisit the host decision after a Windows prototype exercises the Markdown task workflow and restores a copied forest. The component choices are candidates for that prototype.

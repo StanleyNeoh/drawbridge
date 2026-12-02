@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "id": "30000000-0000-4000-8000-000000000001",
+  "treeId": "20000000-0000-4000-8000-000000000001",
+  "parent": {
+    "kind": "source",
+    "anchor": {
+      "version": 1,
+      "kind": "markdown-text",
+      "source": {
+        "kind": "markdown",
+        "resourceId": "10000000-0000-4000-8000-000000000001",
+        "relativePath": "readings/growth-strategy.md"
+      },
+      "revision": "sha256:589ad3bc9f866f239a4813407b6311ec1a19279c8a13d488835149e4fd640cc1",
+      "text": {
+        "from": 19,
+        "to": 65,
+        "quote": "Expected log growth compares compounded wealth",
+        "prefix": "# Growth strategy\n\n",
+        "suffix": " across outcomes.\n\n## Li"
+      }
+    }
+  },
+  "turns": [
+    {
+      "question": {
+        "id": "40000000-0000-4000-8000-000000000001",
+        "text": "How do you compare strategies?",
+        "revision": "sha256:3b52bb8dd1636bcac0cba139c90c1eedda6f847856a6643c05147d7b3c8d6d9e",
+        "createdAt": "2026-12-02T00:00:00.000Z"
+      },
+      "attempt": {
+        "id": "50000000-0000-4000-8000-000000000001",
+        "startedAt": "2026-12-02T00:00:00.000Z",
+        "finishedAt": "2026-12-02T00:00:00.000Z",
+        "status": "completed",
+        "answer": {
+          "id": "40000000-0000-4000-8000-000000000002",
+          "text": "Expected log growth accounts for compounding. A total loss removes the chance to compound.",
+          "revision": "sha256:30b5f1cd37f577ba8220ffd575f9866f2571e8857677510012db36ddc65b8687",
+          "createdAt": "2026-12-02T00:00:00.000Z"
+        }
+      }
+    },
+    {
+      "question": {
+        "id": "40000000-0000-4000-8000-000000000003",
+        "text": "Does this cover drawdown?",
+        "revision": "sha256:e738e8ab574456a1cfc0abd53e3a09be816b8dff63e66bd0a426dba145d36d8d",
+        "createdAt": "2026-12-02T00:00:00.000Z"
+      },
+      "attempt": {
+        "id": "50000000-0000-4000-8000-000000000002",
+        "startedAt": "2026-12-02T00:00:00.000Z",
+        "finishedAt": "2026-12-02T00:00:00.000Z",
+        "status": "completed",
+        "answer": {
+          "id": "40000000-0000-4000-8000-000000000004",
+          "text": "The objective is separate from any drawdown constraint.",
+          "revision": "sha256:2d374cae0b5a5ec61b5ff8b5cc8da3505654cc911d83c61874c29cb4e9ece288",
+          "createdAt": "2026-12-02T00:00:00.000Z"
+        }
+      }
+    }
+  ]
+}

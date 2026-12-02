@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Drawbridge</title>
+    <link rel="stylesheet" href="./main.css">
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="app-name">Drawbridge</div>
+      <div class="app-tabs" role="tablist" aria-label="Workspace prototypes">
+        <button type="button" role="tab" id="markdown-tab" aria-controls="markdown-panel" aria-selected="true">Markdown tasks</button>
+        <button type="button" role="tab" id="workbench-tab" aria-controls="workbench-panel" aria-selected="false" tabindex="-1">Workbench</button>
+      </div>
+    </header>
+    <main class="app-panels">
+      <section class="app-panel" id="markdown-panel" role="tabpanel" aria-labelledby="markdown-tab"></section>
+      <section class="app-panel" id="workbench-panel" role="tabpanel" aria-labelledby="workbench-tab" hidden>
+        <p class="app-loading" role="status">Loading workbench…</p>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,25 @@
+import { createRequire } from "node:module";
+import path from "node:path";
+
+const desktop = path.resolve(import.meta.dir, "..");
+const require = createRequire(import.meta.url);
+const executable: string = require("electron");
+const args = process.argv.slice(2);
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+
+let target = desktop;
+if (args[0] === "--smoke") {
+  args.shift();
+  env.ELECTRON_RUN_AS_NODE = "1";
+  target = path.join(import.meta.dir, "smoke.mjs");
+}
+
+const app = Bun.spawn([executable, target, ...args], {
+  cwd: desktop,
+  env,
+  stdin: "inherit",
+  stdout: "inherit",
+  stderr: "inherit",
+});
+process.exit(await app.exited);

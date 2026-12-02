@@ -1,0 +1,362 @@
+.db-workbench {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--canvas, #f3f6fa);
+  color: var(--ink, #202b39);
+  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+.db-workbench [hidden] { display: none !important; }
+
+.db-workbench button { font: inherit; }
+
+.db-workbench :is(button, summary):focus-visible {
+  outline: 2px solid var(--accent, #335ea8);
+  outline-offset: -2px;
+}
+
+.wb-toolbar,
+.wb-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line, #dbe2eb);
+  background: var(--surface, #fff);
+}
+
+.wb-toolbar { flex: 0 0 auto; }
+
+.wb-toolbar .wb-button[aria-expanded="true"] {
+  background: #e8eef9;
+  border-color: #b8c8e3;
+  color: #294f8e;
+}
+
+.wb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.db-workbench .wb-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 29px;
+  padding: 4px 9px;
+  border: 1px solid var(--line, #dbe2eb);
+  border-radius: 5px;
+  background: var(--surface, #fff);
+  color: var(--ink, #202b39);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.db-workbench .wb-button:hover:not(:disabled) { background: #eef3fa; }
+.db-workbench .wb-button:disabled { opacity: 0.51; cursor: default; }
+
+.wb-layout-status {
+  padding: 6px 12px;
+  border-bottom: 1px solid #e6d6af;
+  background: #fbf3de;
+  color: #644d13;
+  font-size: 13px;
+}
+
+.wb-body {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wb-explorer {
+  flex: 0 0 clamp(160px, 22vw, 223px);
+  min-width: 0;
+  overflow: auto;
+  padding: 14px 9px;
+  border-right: 1px solid var(--line, #dbe2eb);
+  background: #f7f9fc;
+}
+
+.wb-tree { display: grid; gap: 8px; }
+
+.wb-tree-title {
+  margin: 0 7px 5px;
+  color: var(--ink, #202b39);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.wb-folder > summary {
+  padding: 4px 7px;
+  border-radius: 4px;
+  color: var(--muted, #566579);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wb-folder > summary:hover { background: #eef2f7; }
+.wb-folder > summary::marker { color: #71829b; }
+
+.db-workbench .wb-tree-item,
+.db-workbench .wb-graph-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 31px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink, #202b39);
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.db-workbench .wb-tree-item:hover,
+.db-workbench .wb-graph-link:hover { background: #eaf0f8; }
+
+.db-workbench .wb-tree-item[aria-current="page"] {
+  border-color: #b8c9e5;
+  background: #e5edf9;
+  color: #203f6c;
+}
+
+.db-workbench .wb-map-button {
+  margin-top: 13px;
+  font-weight: 600;
+}
+
+.wb-map-mark {
+  display: inline-grid;
+  width: 29px;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--accent, #335ea8);
+  font-size: 16px;
+}
+
+.wb-kind {
+  flex: 0 0 auto;
+  min-width: 29px;
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: #e7edf9;
+  color: #294f83;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.wb-pdf .wb-kind { background: #faeae7; color: #843f35; }
+.wb-markdown .wb-kind { background: #e8f2ec; color: #325e49; }
+
+.wb-dock {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-dock-theme {
+  --dv-background-color: var(--canvas, #f3f6fa);
+  --dv-group-view-background-color: var(--surface, #fff);
+  --dv-tabs-and-actions-container-background-color: #edf1f7;
+  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-tabs-and-actions-container-height: 37px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--surface, #fff);
+  --dv-activegroup-hiddenpanel-tab-background-color: #edf1f7;
+  --dv-inactivegroup-visiblepanel-tab-background-color: #f8fafc;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: #edf1f7;
+  --dv-activegroup-visiblepanel-tab-color: var(--accent, #335ea8);
+  --dv-activegroup-hiddenpanel-tab-color: var(--muted, #566579);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--ink, #202b39);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--muted, #566579);
+  --dv-separator-border: #cdd7e5;
+  --dv-tab-divider-color: #d8e1ed;
+  --dv-icon-hover-background-color: #dfe8f6;
+  --dv-active-sash-color: var(--accent, #335ea8);
+  --dv-drag-over-background-color: #335ea830;
+  --dv-drag-over-border: 2px solid var(--accent, #335ea8);
+}
+
+.wb-dock-theme .dv-default-tab-content {
+  overflow: hidden;
+  max-width: 226px;
+  text-overflow: ellipsis;
+}
+
+.wb-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--surface, #fff);
+}
+
+.wb-panel:focus { outline: none; }
+
+.wb-panel:focus-visible {
+  outline: 2px solid var(--accent, #335ea8);
+  outline-offset: -2px;
+}
+
+.wb-panel-bar { flex: 0 0 auto; }
+
+.wb-bar-title {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.wb-page-number {
+  color: var(--muted, #566579);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-paper-reader {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(8px, 2.4vw, 26px);
+  background: #e8edf4;
+}
+
+.wb-paper-canvas {
+  display: block;
+  width: min(100%, 694px);
+  height: auto;
+  margin: 0 auto;
+  border: 1px solid #d2dae6;
+  background: white;
+  box-shadow: 0 5px 20px #263f5a17;
+}
+
+.wb-paper-message,
+.wb-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 28px 12px;
+  color: var(--muted, #566579);
+  text-align: center;
+}
+
+.wb-paper-message p { margin: 0; }
+.wb-empty h2 { margin: 0; font-size: 15px; }
+
+.wb-markdown-source {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  padding: clamp(11px, 2.1vw, 24px);
+  overflow: auto;
+  color: #2b3c57;
+  font: 13px/1.65 "Cascadia Mono", Consolas, monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.wb-chat-content {
+  display: grid;
+  gap: 15px;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: clamp(12px, 2.2vw, 23px);
+}
+
+.wb-chat-title { margin: 0; font-size: 19px; font-weight: 650; line-height: 1.25; }
+
+.wb-chat-source {
+  padding: 9px 11px;
+  border-left: 3px solid #809aca;
+  border-radius: 0 5px 5px 0;
+  background: #f0f4fa;
+}
+
+.db-workbench .wb-source-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #264f92;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.wb-chat-excerpt { margin: 4px 0 0; color: #344860; font-size: 13px; }
+
+.wb-chat-message { padding: 0 2px; }
+
+.wb-chat-question {
+  border: 1px solid #dfe7f1;
+  border-radius: 7px;
+  padding: 10px 11px;
+  background: #f6f8fc;
+}
+
+.wb-chat-message h3 {
+  margin: 0 0 4px;
+  color: var(--muted, #566579);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.wb-chat-message p { margin: 0; font-size: 13px; }
+.wb-branch-links { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.wb-map-panel .wb-panel-bar { position: sticky; z-index: 1; top: 0; }
+
+.wb-graph-stage {
+  position: relative;
+  flex: 1 0 203px;
+  background: radial-gradient(#d5dfec 1px, transparent 1px) 0 0 / 16px 16px, #f6f8fc;
+}
+
+.wb-graph-canvas { position: absolute; inset: 0; }
+
+.wb-graph-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+  gap: 5px;
+  padding: 9px;
+  border-top: 1px solid var(--line, #dbe2eb);
+}
+
+.db-workbench .wb-graph-link { border-color: var(--line, #dbe2eb); }
+
+@media (max-width: 600px) {
+  .wb-explorer { flex-basis: 144px; padding-inline: 6px; }
+  .wb-toolbar, .wb-panel-bar { padding-inline: 8px; }
+}
+
+@media (forced-colors: active) {
+  .db-workbench .wb-tree-item[aria-current="page"],
+  .db-workbench .wb-toolbar .wb-button[aria-expanded="true"] { border-color: Highlight; }
+}

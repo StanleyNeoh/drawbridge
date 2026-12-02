@@ -1,0 +1,225 @@
+.md-workspace {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.md-filebar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px clamp(12px, 2.5vw, 28px);
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.md-filebar h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.md-file-actions, .md-composer-actions, .md-proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.md-workspace button {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.md-workspace button:hover:enabled { border-color: #9eb4d4; background: #edf3fc; }
+.md-workspace button:disabled { color: var(--muted); cursor: default; }
+.md-workspace #md-task-action:enabled,
+.md-workspace .md-send:enabled {
+  color: white;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.md-workspace #md-task-action:hover:enabled,
+.md-workspace .md-send:hover:enabled { background: #264b8c; }
+
+.md-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.md-panes { display: flex; min-width: 0; min-height: 0; background: var(--surface); }
+.md-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.md-pane + .md-pane { border-left: 1px solid var(--line); }
+.md-pane-title { display: none; }
+.md-panes:has(#md-secondary-pane:not([hidden])) .md-pane-title {
+  display: block;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #f8fafd;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.md-editor { flex: 1; min-height: 0; }
+.md-editor .cm-editor { height: 100%; background: var(--surface); }
+.md-editor .cm-scroller {
+  font: 14px/1.7 "Cascadia Code", Consolas, monospace;
+  overscroll-behavior: contain;
+}
+.md-editor .cm-content { padding: 18px 16px 28px 0; caret-color: var(--ink); }
+.md-editor .cm-line { padding-left: 12px; }
+.md-editor .cm-gutters {
+  background: #f8fafd;
+  color: #52647c;
+  border-right: 1px solid #edf1f7;
+}
+.md-editor .cm-gutterElement { padding-inline: 9px; }
+.md-editor .cm-activeLineGutter { background: #e8eef7; }
+.md-editor .cm-focused { outline: 2px solid #7b9cd2; outline-offset: -2px; }
+.md-editor .cm-content[aria-readonly="true"] { cursor: text; }
+
+.md-task {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  width: clamp(254px, 29vw, 366px);
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+}
+
+.md-task-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #f8fafd;
+}
+.md-task-header h2 { margin: 0; font-size: 15px; }
+.md-task-thread { min-height: 0; padding: 14px; overflow: auto; overscroll-behavior: contain; }
+.md-context {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: #f0f5fd;
+  border-left: 3px solid #7193cb;
+  border-radius: 0 5px 5px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.md-context figcaption { color: #375c95; font-size: 12px; font-weight: 700; }
+.md-context blockquote {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.md-turns { padding: 0; margin: 0; list-style: none; }
+.md-turns li { padding: 9px 0; border-top: 1px solid #edf1f7; font-size: 13px; }
+.md-turns strong { font-size: 12px; }
+.md-turns p { margin: 4px 0 0; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.md-composer {
+  display: grid;
+  gap: 7px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--line);
+}
+.md-composer label { font-size: 13px; font-weight: 650; }
+.md-composer textarea {
+  width: 100%;
+  min-height: 56px;
+  max-height: 128px;
+  resize: vertical;
+  padding: 7px 8px;
+  color: var(--ink);
+  border: 1px solid #b8c6d9;
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.md-hint { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.md-status {
+  padding: 6px clamp(12px, 2.5vw, 28px);
+  min-height: 28px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--canvas);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.md-editor .md-proposal-removal {
+  color: #84382f;
+  background: #fae9e6;
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.md-proposal-block { padding: 6px 16px 10px 12px; }
+.md-proposal {
+  display: grid;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid #c6dfd1;
+  border-left: 3px solid #508268;
+  border-radius: 5px;
+  background: #f5faf7;
+  white-space: normal;
+}
+.md-proposal-title {
+  color: #375b48;
+  font: 650 12px/1.4 "Segoe UI", system-ui, sans-serif;
+}
+.md-proposal-addition {
+  color: #254f38;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.md-proposal-addition::before { content: "+ "; font-weight: 650; }
+.md-proposal-actions { font-family: "Segoe UI", system-ui, sans-serif; }
+
+@media (max-width: 915px) {
+  .md-body:has(.md-task:not([hidden])) .md-panes { flex-direction: column; }
+  .md-body:has(.md-task:not([hidden])) .md-pane + .md-pane {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 640px) {
+  .md-task { width: clamp(184px, 45vw, 270px); }
+  .md-task-header, .md-task-thread, .md-composer { padding-inline: 8px; }
+  .md-editor .cm-content { padding-right: 6px; }
+  .md-editor .cm-gutterElement { padding-inline: 4px; }
+  .md-editor .cm-line { padding-left: 6px; }
+  .md-proposal-block { padding-inline: 5px; }
+}
+
+@media (forced-colors: active) {
+  .md-editor .md-proposal-removal { color: CanvasText; }
+  .md-proposal, .md-context { border: 1px solid CanvasText; }
+  .md-editor .cm-focused { outline-color: Highlight; }
+}

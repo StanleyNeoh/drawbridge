@@ -21,11 +21,11 @@ The waves describe integration order. When a workstream becomes free, pull the n
 
 ## Wave 0 · Prove the interaction and decide the host
 
-- [ ] **DB-001 · Markdown task spike.** On Windows, prototype a selection action that opens a collapsible right-margin chat in a Markdown editor. Use a deterministic delayed response with edits in two sections. Lock the document across views during generation and refinement, then accept and undo one edit while another stays pending. Include keyboard focus and failure recovery. Start with Electron and CodeMirror 6 as proposed in the desktop research.
-- [ ] **DB-002 · Workbench and graph spike.** Prototype an Explorer beside dockable PDF, Markdown, and chat tabs. Drag and resize panels and recover the layout on restart. Open linked file and chat nodes from a small graph fixture. Validate the proposed Dockview and Cytoscape.js integrations at narrow and high-DPI Windows sizes.
-- [ ] **DB-003 · Shared contracts.** Define UUID chat records, parent links, relative resource IDs, versioned passage anchors, document revisions, settings and permission scopes, app-to-host commands, and deterministic provider fixtures. Use hand-authored example forests to validate what must survive moving the folder.
-- [ ] **DB-004 · Windows fixtures and verification matrix.** Prepare a public selectable paper, dense two-column PDF, mixed scanned PDF, repeated quotes, a Markdown cheatsheet with math, and fault cases for path moves, source replacement, stale diffs, and interrupted runs. Record expected anchors and the Windows, display scaling, viewport, and input configurations to test.
-- [ ] **DB-005 · Host decision.** Depends on `DB-001` and `DB-002`. Record observed usability, remaining API or layout constraints, dependency and distribution checks, and the chosen host. Compare a fallback using the same critical interaction if the standalone spike fails. Use the existing VS Code prototype as reference evidence.
+- [x] **DB-001 · Markdown task spike.** On Windows, prototype a selection action that opens a collapsible right-margin chat in a Markdown editor. Use a deterministic delayed response with edits in two sections. Lock the document across views during generation and refinement, then accept and undo one edit while another stays pending. Include keyboard focus and failure recovery. Start with Electron and CodeMirror 6 as proposed in the desktop research. [Native verification](research/review/iterations/01-windows-host-spikes.md#verified-workflows)
+- [x] **DB-002 · Workbench and graph spike.** Prototype an Explorer beside dockable PDF, Markdown, and chat tabs. Drag and resize panels and recover the layout on restart. Open linked file and chat nodes from a small graph fixture. Validate the proposed Dockview and Cytoscape.js integrations at narrow and high-DPI Windows sizes. [Native verification at 100% and forced 1.5 DPR](research/review/iterations/01-windows-host-spikes.md#verified-workflows)
+- [x] **DB-003 · Shared contracts.** Define UUID chat records, parent links, relative resource IDs, versioned passage anchors, document revisions, settings and permission scopes, app-to-host commands, and deterministic provider fixtures. Use hand-authored example forests to validate what must survive moving the folder. [Contracts and round-trip tests](desktop/src/shared/README.md)
+- [x] **DB-004 · Windows fixtures and verification matrix.** Prepare a public selectable paper, dense two-column PDF, mixed scanned PDF, repeated quotes, a Markdown cheatsheet with math, and fault cases for path moves, source replacement, stale diffs, and interrupted runs. Record expected anchors and the Windows, display scaling, viewport, and input configurations to test. [Fixture audit](desktop/fixtures/windows/README.md#fixture-audit)
+- [x] **DB-005 · Host decision.** Depends on `DB-001` and `DB-002`. Record observed usability, remaining API or layout constraints, dependency and distribution checks, and the chosen host. Compare a fallback using the same critical interaction if the standalone spike fails. Use the existing VS Code prototype as reference evidence. [Electron decision](research/consultant/desktop-implementation/host-decision.md)
 
 ## Wave 1 · Build the foundation
 
@@ -79,9 +79,55 @@ The waves describe integration order. When a workstream becomes free, pull the n
 
 Add every actionable in-scope finding from each independent report as an unchecked task here or in the relevant wave. Use a stable `QA-<iteration>-<number>` task ID with a report link, severity, dependencies, and acceptance evidence. Keep deferred product ideas in the brainstorm's future scope, with the disposition recorded in the review.
 
+- [x] **QA-01-01 · Medium · Layout recovery notice.** Depends on `DB-002`. Open defaults quietly for a missing layout, show a notice for malformed or unsupported saved data, and verify a subsequent valid layout restores on restart. [Finding](research/review/iterations/01-windows-host-spikes.md#qa-01-01--medium--missing-layout-recovery-notice) · [Verification](research/review/iterations/02-recovery-and-accessibility.md)
+- [ ] **QA-01-02 · Medium · Keyboard split resizing.** Depends on `DB-002`. Include in `DB-010`. Provide accessible keyboard resizing for both split orientations and verify the new dimensions survive restart at a narrow viewport. [Finding](research/review/iterations/01-windows-host-spikes.md#qa-01-02--medium--keyboard-split-resizing)
+- [ ] **QA-01-03 · Medium · Dense PDF readability.** Depends on the reader in `DB-020`. At a 496-pixel dock width, verify zoom and scrolling expose both columns with chat open and preserve the passage anchor across zoom and reopen. [Finding](research/review/iterations/01-windows-host-spikes.md#qa-01-03--medium--dense-pdf-readability-in-narrow-splits)
+- [x] **QA-01-04 · Low · Stale proposal feedback.** Depends on `DB-001`. Announce an overlapping change and how to refine, leave the other proposal available, and preserve editor focus. [Finding](research/review/iterations/01-windows-host-spikes.md#qa-01-04--low--stale-proposal-feedback) · [Verification](research/review/iterations/03-markdown-edit-integrity.md)
+- [x] **QA-01-05 · Low · Accessible graph relationships.** Depends on `DB-002`. Expose source, branch, and cheatsheet relationships in the accessible node list and verify keyboard activation opens the named panel. [Finding](research/review/iterations/01-windows-host-spikes.md#qa-01-05--low--graph-relationships-in-the-accessible-node-list) · [Verification](research/review/iterations/02-recovery-and-accessibility.md)
+- [x] **QA-02-01 · High · Typing beside a proposal removes Markdown line breaks.** Depends on `DB-001`. Verify the entire document in both views after typing in and beside a proposal, discarding it, refining, and undoing acceptance of a disjoint proposal. [Finding](research/review/iterations/02-recovery-and-accessibility.md#qa-02-01--high--typing-beside-a-proposal-removes-markdown-line-breaks) · [Verification](research/review/iterations/03-markdown-edit-integrity.md)
+- [x] **QA-02-02 · Low · Broken dock layout hides Explorer on fallback.** Depends on `DB-002` and `QA-01-01`. Load a broken dock grid with Explorer saved as closed, then verify the recovery notice, both default groups, and the default open Explorer. [Finding](research/review/iterations/02-recovery-and-accessibility.md#qa-02-02--low--fallback-leaves-explorer-hidden-after-a-broken-dock-snapshot) · [Verification](research/review/iterations/03-markdown-edit-integrity.md)
+
 ## Iteration log
+
+### Iteration 01 · Windows host feasibility
+
+The integration lead owns `DB-001`, the Electron launcher and dependencies, and the host comparison for `DB-005`. The workbench workstream owns `DB-002`. The contracts and fixtures workstreams own `DB-003` and `DB-004`, respectively. Each workstream has its own files. The review starts after integration.
+
+| Task | Expected workflow and acceptance evidence |
+| --- | --- |
+| `DB-001` | On Windows, select Markdown, open and collapse the task chat, and request and refine two edits. Verify read-only behavior in both views during requests, individual acceptance, undo, keyboard focus, and editing after a failed or canceled request. |
+| `DB-002` | Open fixture files and chats from Explorer and Mind map. Move a tab, resize a split, restart, and check restored layout at narrow and scaled Windows sizes. |
+| `DB-003` | Read the same portable forest records after copying the fixture to another path. Validate chat lineage, anchors, revisions, settings, permissions, and deterministic request and response fixtures. |
+| `DB-004` | Provide selectable, two-column, and mixed scanned PDFs, repeated quotes, a math cheatsheet, fault scenarios with expected outcomes, and the Windows verification matrix. |
+| `DB-005` | Compare both integrated spikes with the VS Code research. Record the host decision after the interaction, distribution, and independent review evidence is available. |
+
+### Iteration 02 · Recovery and accessibility
+
+The integration lead owns the changes to the first desktop build. An independent reviewer verifies the fixes and retests the Wave 0 workflows.
+
+| Task | Expected workflow and acceptance evidence |
+| --- | --- |
+| `QA-01-01` | Launch with truncated layout JSON and observe the default layout with a recovery message. Change the layout and verify it restores on restart. |
+| `QA-01-04` | Change text covered by a pending proposal and read the recovery instruction. Verify the overlapping proposal stays blocked, a separate proposal is still available, and refining uses the current text. |
+| `QA-01-05` | Navigate to Mind map nodes with the keyboard and inspect the accessible relationship type and linked node names. Verify the same node activation still works. |
+
+### Iteration 03 · Markdown edit integrity
+
+The integration lead owns the text editing and layout fallback fixes. The independent review compares the full document before and after native typing and checks that the layout fallback opens Explorer.
+
+| Task | Expected workflow and acceptance evidence |
+| --- | --- |
+| `QA-02-01`, `QA-01-04` | Type inside and beside a pending proposal in each view. Compare both full documents with the expected text after typing, discard, and unrelated acceptance and undo. Verify the affected edit stays blocked and a refinement uses the changed document. |
+| `QA-02-02` | Open a version 1 layout whose saved Explorer is closed and dock grid is invalid. Verify both default groups, an open Explorer, and a visible recovery message. |
 
 Add a row after every review. Record blocked checks and open follow-up IDs with the report. Keep full evidence in the linked report.
 
 | Iteration | Build and task IDs | Independent report | UI/UX | Functionality | Code quality | Overall | Follow-ups and blockers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 01 | Electron 45.6.0 over `16fa0a0`, `DB-001` through `DB-005` | [Windows host review](research/review/iterations/01-windows-host-spikes.md) | 6.0 | 4.0 | 6.5 | 5.5 | `QA-01-01` through `QA-01-05`. Actual elevated Windows scale, Narrator, and other input configurations tracked in `DB-050`. |
+| 02 | Electron 45.6.0 over `16fa0a0`, `QA-01-01`, `QA-01-04`, `QA-01-05` | [Recovery and accessibility review](research/review/iterations/02-recovery-and-accessibility.md) | 6.5 | 3.5 | 6.5 | 5.5 | Closed `QA-01-01` and `QA-01-05`. Open `QA-02-01` and `QA-02-02`. `QA-01-04` needs the text integrity fix. `QA-01-02` and `QA-01-03` carry forward. |
+| 03 | Electron 45.6.0 over `16fa0a0`, `QA-02-01`, `QA-02-02`, `QA-01-04` | [Markdown edit integrity review](research/review/iterations/03-markdown-edit-integrity.md) | 6.5 | 4.5 | 7.0 | 6.0 | Closed all three assigned findings. `QA-01-02` and `QA-01-03` carry forward. Actual elevated Windows scaling remains in `DB-050`. |
+
+### Next increment · Forest foundation
+
+Start `DB-010`, `DB-011`, and `DB-012` from the Wave 0 contracts and Electron decision. Include keyboard split resizing (`QA-01-02`) in `DB-010` and integrate the disposable forest build at `DB-013`. Keep the narrow PDF zoom check (`QA-01-03`) with `DB-020`.

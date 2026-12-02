@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "30000000-0000-4000-8000-000000000002",
+  "treeId": "20000000-0000-4000-8000-000000000001",
+  "parent": {
+    "kind": "branch",
+    "anchor": {
+      "version": 1,
+      "kind": "chat-text",
+      "chatId": "30000000-0000-4000-8000-000000000001",
+      "messageId": "40000000-0000-4000-8000-000000000002",
+      "revision": "sha256:30b5f1cd37f577ba8220ffd575f9866f2571e8857677510012db36ddc65b8687",
+      "text": {
+        "from": 46,
+        "to": 90,
+        "quote": "A total loss removes the chance to compound.",
+        "prefix": "counts for compounding. ",
+        "suffix": ""
+      }
+    }
+  },
+  "turns": [
+    {
+      "question": {
+        "id": "40000000-0000-4000-8000-000000000005",
+        "text": "Why does total loss matter?",
+        "revision": "sha256:441fe3902da26a0dcc5ff40e5f4d39ec8c30a0841b080879074b04ea7b59bdfb",
+        "createdAt": "2026-12-02T00:00:00.000Z"
+      },
+      "attempt": {
+        "id": "50000000-0000-4000-8000-000000000003",
+        "startedAt": "2026-12-02T00:00:00.000Z",
+        "finishedAt": "2026-12-02T00:00:00.000Z",
+        "status": "completed",
+        "answer": {
+          "id": "40000000-0000-4000-8000-000000000006",
+          "text": "After losing the full stake, wealth is zero.",
+          "revision": "sha256:7fe4d2a2e1af13b3f2f7279ce37ad2bb3435b1b45933a35f5963eb4963e91b8c",
+          "createdAt": "2026-12-02T00:00:00.000Z"
+        }
+      }
+    },
+    {
+      "question": {
+        "id": "40000000-0000-4000-8000-000000000007",
+        "text": "How can I draw this?",
+        "revision": "sha256:4e638e5af0b73846da861b0b45c749c89b12c637930cd83a9cf438eca6d87f6b",
+        "createdAt": "2026-12-02T00:00:00.000Z"
+      },
+      "attempt": {
+        "id": "50000000-0000-4000-8000-000000000004",
+        "startedAt": "2026-12-02T00:00:00.000Z",
+        "finishedAt": "2026-12-02T00:00:00.000Z",
+        "status": "completed",
+        "answer": {
+          "id": "40000000-0000-4000-8000-000000000008",
+          "text": "Plot wealth against the outcome for each allocation.",
+          "revision": "sha256:63a9b09ab39d14addaa887b3e70c0bcfc172a50f6fa1f1b2aa2dda04d110869d",
+          "createdAt": "2026-12-02T00:00:00.000Z"
+        }
+      }
+    }
+  ]
+}
