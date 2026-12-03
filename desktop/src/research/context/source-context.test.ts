@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdir, mkdtemp, writeFile, rm, copyFile } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,6 @@ import { emptyResearch, retrieve } from "./source-context";
 import { validatedCitations } from "./citations";
 import type { ChatProviderRequest, ModelProvider } from "../../shared/provider-contracts";
 import { hostedAnswer } from "../../providers/deepseek-web";
-import { parseForestRelativePath } from "../../shared/forest-contracts";
 
 async function withStore(fn: (store: ForestStore, root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "drawbridge-evidence-"));
@@ -40,7 +39,6 @@ test("only the source file is read even when a legacy request names another file
     });
     await wait(() => jobs.activeCount === 0);
     expect(reads).toEqual([source.resourceId]);
-    expect(jobs.pendingPrompts).toEqual([]);
     await store.updateResearchSettings(null, { exclusions: { resourceIds: [source.resourceId], directories: [] } });
     await jobs.ask(null, "Continue.", receipt.chatId);
     await wait(() => jobs.activeCount === 0);
@@ -63,7 +61,6 @@ test("hosted web searches, opened pages and cited sources persist without an app
     });
     const receipt = await jobs.ask(null, "Find public research.");
     await wait(() => jobs.activeCount === 0);
-    expect(jobs.pendingPrompts).toEqual([]);
     const chat = await store.readChat(receipt.chatId);
     expect(chat.turns[0].attempt.evidence?.searches).toEqual([{ query: "public research", status: "completed" }]);
     expect(chat.turns[0].attempt.evidence?.citations[0].evidenceIds).toEqual(["web-1"]);
@@ -208,41 +205,6 @@ test("the hosted answer preserves Unicode and math with its web citation and the
     expect(attempt.evidence?.citations.map(citation => answerText.slice(citation.claim.from, citation.claim.to))).toEqual([
       "Research continues.", "The trial yielded $24$ mm.",
     ]);
-  });
-});
-
-test("forest search asks before reading other files and keeps excluded documents out of the evidence", async () => {
-  await withStore(async (store, root) => {
-    await mkdir(join(root, "private"));
-    await store.createMarkdown("private/excluded.md", "Rainfall recorded in a restricted file.");
-    const publicFile = await store.createMarkdown("results.md", "The recorded rainfall was 24 mm.");
-    await store.updateResearchSettings(null, { exclusions: { directories: [parseForestRelativePath("private")], resourceIds: [] } });
-    const reads: string[] = [];
-    const readResource = store.readResource.bind(store);
-    store.readResource = id => { reads.push(id); return readResource(id); };
-    const jobs = new ForestJobs(store, { propose: new MockProvider(0).propose, async answer(request) {
-      if (request.evidence.length === 0 && !request.contextStatus?.length) return { status: "completed", answer: {
-        text: "", citations: [], research: { answerMarkdown: "", localCitations: [], toolCalls: [{ name: "search_forest", query: "recorded rainfall" }] },
-      } };
-      const text = request.evidence.length ? "The rainfall was 24 mm." : "The search was unavailable.";
-      return { status: "completed", answer: { text, citations: [], research: { answerMarkdown: text, toolCalls: [], localCitations: request.evidence.length ? [
-        { answerQuote: text, evidence: [{ sourceId: "source-1", quote: "recorded rainfall was 24 mm" }] },
-      ] : [] } } };
-    } });
-    const { chatId } = await jobs.ask(null, "Search the forest for rainfall.");
-    await wait(() => jobs.pendingPrompts.length === 1);
-    expect(reads).toEqual([]);
-    expect(jobs.pendingPrompts[0].request).toMatchObject({ kind: "resources", paths: ["results.md"] });
-    jobs.decide(jobs.pendingPrompts[0].id, { kind: "once" });
-    await wait(() => jobs.activeCount === 0);
-    expect([...new Set(reads)]).toEqual([publicFile.resourceId]);
-    expect((await store.readChat(chatId)).turns[0].attempt.evidence?.sources[0]).toMatchObject({ kind: "local", anchor: { source: { resourceId: publicFile.resourceId } } });
-    await store.updateResearchSettings(null, { otherResources: "deny" });
-    reads.length = 0;
-    await jobs.ask(null, "Search again.");
-    await wait(() => jobs.activeCount === 0);
-    expect(reads).toEqual([]);
-    expect(jobs.pendingPrompts).toEqual([]);
   });
 });
 

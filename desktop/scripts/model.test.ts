@@ -38,6 +38,12 @@ test("live transport restricts destinations, separates credentials, and validate
     const inspect = async (snapshot: ChatRequestSnapshot) => { snapshots.push(snapshot); };
     const reply = await settings.provider.answer(request, signal, inspect);
     expect(wireBody.response_format).toEqual({ type: "json_object" });
+    expect(wireBody.messages).toMatchObject([
+      { role: "system", content: expect.stringContaining('"expand_source_context"') },
+      { role: "user" },
+      { role: "user" },
+    ]);
+    expect(JSON.stringify(wireBody)).not.toMatch(/search_forest|forestSearchAvailable/);
     expect(snapshots[0]).toEqual({provider:"deepseek",prompt:"What shape?",body:wireBody});
     await settings.provider.answer({ ...request, evidence:[{ id:"crop",kind:"image",mimeType:"image/png",bytes:new Uint8Array([1,2,3]) }] }, signal, inspect);
     expect(JSON.stringify(wireBody)).toContain("data:image/png;base64,AQID");
@@ -49,6 +55,7 @@ test("live transport restricts destinations, separates credentials, and validate
     const failure = { status: "failed", code: "unavailable" } as const;
     for (const bad of [" ", "{", JSON.stringify({ ...output, extra: 1 }),
       JSON.stringify({ ...output, toolCalls: [{ name: "open_file" }] }),
+      JSON.stringify({ answerMarkdown: "", localCitations: [], toolCalls: [{ name: "search_forest", query: "rainfall" }] }),
       JSON.stringify({ ...output, localCitations: [{ answerQuote: "round", evidence: [{ sourceId: "public-1", quote: null }] }] }),
       JSON.stringify({ ...output, toolCalls: [{ name: "expand_source_context", sourceId: "public-1", range: { unit: "line", from: 1, to: 2 } }] }),
     ]) {

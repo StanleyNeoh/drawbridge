@@ -27,7 +27,7 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim());
-  const opener = "Find rainfall in the forest and on the web.";
+  const opener = "Compare this rainfall result with web sources.";
   const branchQuestion = "Which question opened the parent?";
   const branchAnswer = "You asked about rainfall.";
   const reports = ["An independent report documents the experiment.", "Another report gives the date.",
@@ -58,9 +58,8 @@ try {
         response = { content: JSON.stringify({ localCitations: [{ answerQuote: "The control recorded $24$ mm.",
           evidence: [{ sourceId: sources[0].sourceId, quote: "control recorded 24 mm" }] }] }) };
       } else {
-        response = { content: JSON.stringify({ answerMarkdown: sources.length ? "Draft answer." : "", localCitations: [], toolCalls: sources.length ? [] : [
-          { name: "search_forest", query: "recorded rainfall" },
-        ] }) };
+        if (!sources.some(item => item.text.includes("24 mm"))) throw Error("Missing selected local source");
+        response = { content: JSON.stringify({ answerMarkdown: "Draft answer.", localCitations: [], toolCalls: [] }) };
       }
       return Response.json({ choices: [{ finish_reason: "stop", message: response }] });
     };
@@ -72,16 +71,25 @@ try {
   await page.getByRole("button", { name: "Save model" }).click();
   await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim() === "DeepSeek Flash");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
-  await page.getByRole("textbox", { name: "Question" }).fill(opener);
-  await page.getByRole("button", { name: "Send question" }).click();
-  const permission = page.getByRole("region", { name: "Forest search permission" });
-  await permission.getByText("Search other forest files for “recorded rainfall”?").waitFor();
-  await permission.getByRole("button", { name: "Allow once", exact: true }).click();
+  await page.getByRole("button", { name: "results.md", exact: true }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const passage = page.locator(".wb-markdown-panel:visible .md-preview p").filter({ hasText: "The control recorded 24 mm of rainfall." });
+  await passage.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection.removeAllRanges(); selection.addRange(range);
+  });
+  await annotate(page, "Explain this", opener);
   const parent = page.getByRole("tabpanel", { name: opener, exact: true });
   const article = parent.locator(".wb-history article.md-preview");
   await article.locator(".katex").waitFor();
   assert.match(await article.textContent(), /🌧️ The control recorded/);
+  const markdownTab = page.getByRole("tab", { name: "results.md", exact: true });
+  await markdownTab.hover();
+  await markdownTab.locator(".dv-default-tab-action").click();
+  await markdownTab.waitFor({ state: "hidden" });
+  await page.getByRole("tab", { name: opener, exact: true }).click();
   await article.getByRole("button", { name: "Citation 2", exact: true }).focus();
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Open website", exact: true }).waitFor();
@@ -92,8 +100,6 @@ try {
   await sources.getByRole("button", { name: "Show all", exact: true }).click();
   await sources.getByRole("searchbox", { name: "Filter sources" }).fill("report6.example.org");
   assert.equal(await sources.locator(".wb-source-groups li").count(), 1);
-  await page.getByText("Activity", { exact: true }).click();
-  await page.getByText(/Forest search · recorded rainfall · 1 passages/).waitFor();
   const pin = page.getByRole("button", { name: "Pin sources", exact: true });
   await pin.click();
   await page.getByRole("button", { name: "Unpin sources", exact: true }).click();
@@ -111,7 +117,6 @@ try {
     await page.waitForFunction(() => !CSS.highlights.has("wb-evidence-pulse"));
   }
   await verifyMarkdownJump();
-  const markdownTab = page.getByRole("tab", { name: "results.md", exact: true });
   await markdownTab.hover();
   await markdownTab.locator(".dv-default-tab-action").click();
   await markdownTab.waitFor({ state: "hidden" });
@@ -122,7 +127,7 @@ try {
   await article.getByRole("button", { name: "Citation 1", exact: true }).click();
   await parent.getByRole("button", { name: "Jump to highlight", exact: true }).click();
   await parent.getByText("Exact location unavailable", { exact: true }).waitFor();
-  await parent.locator("blockquote").filter({ hasText: "control recorded 24 mm" }).waitFor();
+  await parent.getByRole("region", { name: "Citation details" }).getByText("control recorded 24 mm", { exact: true }).waitFor();
 
   const textRun = article.locator("[data-source-range]").filter({ hasText: reports[0] }).first();
   await textRun.evaluate(node => {
@@ -144,7 +149,7 @@ try {
   await page.getByRole("tab", { name: branchQuestion, exact: true }).click();
   await branch.getByRole("button", { name: "Jump to highlight", exact: true }).click();
   await page.waitForFunction(expected => [...(CSS.highlights.get("wb-evidence-pulse") ?? [])].some(range => range.toString() === expected), opener);
-  console.log("Forest search consent, hosted answer, rendered math and Unicode, and exact local and web citations passed.");
+  console.log("Selected Markdown context, hosted answer, rendered math and Unicode, and exact local and web citations passed.");
 } finally {
   await app?.close();
   const target = await realpath(profile);

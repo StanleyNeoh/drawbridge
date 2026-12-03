@@ -134,18 +134,6 @@ export class ForestStore {
     });
   }
 
-  grantResources(treeId: string, ids: string[]) {
-    return this.serial(async () => {
-      const forest = await this.manifest();
-      const tree = forest.trees.find(item => item.id === parseUuid(treeId));
-      if (!tree) throw new Error("Unknown research tree");
-      tree.carriedApproval = { kind: "tree", treeId: tree.id, resourceIds: [...new Set([
-        ...tree.carriedApproval?.resourceIds ?? [], ...ids.map(parseUuid),
-      ])] };
-      await this.writeManifest(records.manifest(forest).record);
-    });
-  }
-
   private async writeManifest(forest: ForestManifestV1) {
     const data = json(forest);
     await this.files.write(manifestPath, data);

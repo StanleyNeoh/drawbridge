@@ -1,12 +1,10 @@
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import type { EvidenceHistory, EvidenceSource, ResearchDecision, ResearchPrompt } from "../../shared/forest-contracts";
+import type { EvidenceHistory, EvidenceSource } from "../../shared/forest-contracts";
 import type { InlineCitations } from "./inline-citations";
 import "./controls.css";
 
 export interface ResearchControls {
   openSource(source: EvidenceSource, chat: string, attempt: string): Promise<void>;
-  prompts?(): ResearchPrompt[];
-  decide?(prompt: string, decision: ResearchDecision): Promise<void>;
 }
 
 function sourceTitle(source: EvidenceSource) {

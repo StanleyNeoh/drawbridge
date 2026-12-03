@@ -633,8 +633,6 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           }) : undefined,
           retry: conversation && host.retry ? async (questionId,attemptId) => { await host.retry!(conversation.id,questionId,attemptId); await update(); } : undefined,
           research: {
-            prompts: () => session.prompts?.filter(prompt => prompt.chatId === id) ?? [],
-            async decide(prompt, decision) { await host.decide(prompt, decision); await update(); },
             async openSource(source, chatId, attemptId) {
               if (source.kind === "web") return host.openWebEvidence(chatId, attemptId, source.id);
               if (source.kind === "unavailable") throw new Error("Exact location unavailable");

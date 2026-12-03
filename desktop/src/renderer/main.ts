@@ -25,7 +25,6 @@ declare global {
       createEntry: Scoped<ForestApi["createEntry"]>;
       ask: Scoped<ForestApi["ask"]>;
       askTarget: Scoped<NonNullable<ForestApi["askTarget"]>>;
-      decide: Scoped<ForestApi["decide"]>;
       researchSettings: Scoped<ForestApi["researchSettings"]>;
       openWebEvidence: Scoped<ForestApi["openWebEvidence"]>;
       retry: Scoped<NonNullable<ForestApi["retry"]>>;
@@ -90,7 +89,6 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       search: (...args) => host.search(id, ...args),
       ask: (...args) => host.ask(id, ...args),
       askTarget: (...args) => host.askTarget(id, ...args),
-      decide: (...args) => host.decide(id, ...args),
       researchSettings: (...args) => host.researchSettings(id, ...args),
       openWebEvidence: (...args) => host.openWebEvidence(id, ...args),
       retry: (...args) => host.retry(id, ...args),

@@ -2,12 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   parseDocumentRevision, parseUuid, type ChatAttemptV1, type ChatMessage, type ChatParentV1, type ChatRequestSnapshot,
   type ChatRecordV1, type ChatTextAnchorV1, type ResourceRecord,
-  type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope, type ResearchPrompt, type ResearchDecision,
+  type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope,
 } from "../../shared/forest-contracts";
 import type { ChatSummary } from "../../shared/chat-summary";
 import type { HostOperations } from "../../shared/host-contracts";
 import type { ChatProviderRequest, ModelProvider, ProviderMessage } from "../../shared/provider-contracts";
-import { eligible, emptyResearch, focused, maximumContextItems, policy, retrieve, searchSources, type ResearchResult, type ResearchStore } from "../context/source-context";
+import { eligible, emptyResearch, focused, maximumContextItems, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
 import type { ResearchToolCall } from "../prompts/research-reply";
 import { resolveLocalCitations, validatedCitations, type MessageEvidence } from "../context/citations";
 import { MockProvider } from "../../providers/mock-provider";
@@ -25,7 +25,7 @@ interface JobStore extends ResearchStore {
 }
 
 type Target = HostOperations["chat.ask"]["input"]["target"];
-type Job = { chatId: UUID; questionId: UUID; attemptId: UUID; controller: AbortController; committing?: boolean; approvedFiles?: Set<string> };
+type Job = { chatId: UUID; questionId: UUID; attemptId: UUID; controller: AbortController; committing?: boolean };
 type Turn = ChatRecordV1["turns"][number];
 const uuid = () => parseUuid(randomUUID());
 const now = () => new Date().toISOString();
@@ -67,44 +67,16 @@ function validRange(content: string, text: { from: number; to: number; quote: st
     && text.to <= content.length && content.slice(text.from, text.to) === text.quote;
 }
 
-function mayUseFile(file: ResourceRecord, forest: Awaited<ReturnType<ResearchStore["readManifest"]>>, tree: TreeRecordV1, approved?: Set<string>) {
+function mayUseFile(file: ResourceRecord, forest: Awaited<ReturnType<ResearchStore["readManifest"]>>, tree: TreeRecordV1) {
   const settings = policy(forest.settings, tree);
   return eligible(file, settings) && (tree.root.kind !== "chat" && tree.root.resourceId === file.resourceId ||
     settings.otherResources === "allow" || settings.otherResources === "ask" &&
-    (approved?.has(file.resourceId) || tree.carriedApproval?.resourceIds.includes(file.resourceId)) === true);
+    tree.carriedApproval?.resourceIds.includes(file.resourceId) === true);
 }
 
 export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
-  private readonly prompts = new Map<UUID, { prompt: ResearchPrompt; resolve(reply: ResearchDecision): void }>();
   constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider()) {}
-
-  get pendingPrompts() { return [...this.prompts.values()].map(item => item.prompt); }
-
-  decide(id: string, decision: ResearchDecision) {
-    const pending = this.prompts.get(parseUuid(id));
-    if (!pending) throw new Error("This permission request has expired");
-    if (decision?.kind !== "deny" && (pending.prompt.request.kind === "web"
-      ? decision?.kind !== "web" || typeof decision.query !== "string" || !decision.query.trim() || decision.query.length > 500
-      : decision?.kind !== "once" && decision?.kind !== "tree")) throw new Error("Invalid permission decision");
-    pending.resolve(decision);
-  }
-
-  private permission(job: Job, request: ResearchPrompt["request"]): Promise<ResearchDecision> {
-    const signal = job.controller.signal;
-    signal.throwIfAborted();
-    const id = uuid();
-    return new Promise(resolve => {
-      const finish = (decision: ResearchDecision) => {
-        this.prompts.delete(id);
-        signal.removeEventListener("abort", abort);
-        resolve(decision);
-      };
-      const abort = () => finish({ kind: "deny" });
-      signal.addEventListener("abort", abort, { once: true });
-      this.prompts.set(id, { prompt: { id, chatId: job.chatId, attemptId: job.attemptId, request }, resolve: finish });
-    });
-  }
 
   async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope) {
     if (typeof question !== "string" || !question.trim()) throw new Error("A question is required");
@@ -287,7 +259,7 @@ export class ForestJobs {
     const hosted = this.provider.answerHosted;
     if (cheatsheet || !hosted) return this.answerWithContext(request, research, job, treeId, inspect);
     const local = request.evidence.length > 0 || request.messages.some(message => message.messageRef);
-    const seed = local || request.forestSearch ? await this.answerWithContext(request, research, job, treeId, inspect) : undefined;
+    const seed = local ? await this.answerWithContext(request, research, job, treeId, inspect) : undefined;
     const signal = job.controller.signal;
     if (seed?.status === "canceled") return seed;
     signal.throwIfAborted();
@@ -311,14 +283,11 @@ export class ForestJobs {
       signal.throwIfAborted();
       const reply = await this.provider.answer(research.history.skipped.length ? { ...request, contextStatus: research.history.skipped } : request, signal, inspect);
       if (reply.status !== "completed") return reply;
-      const calls = reply.answer.research?.toolCalls.filter(call => call.name === "expand_source_context" || call.name === "search_forest") ?? [];
+      const calls = reply.answer.research?.toolCalls.filter(call => call.name === "expand_source_context") ?? [];
       if (!calls.length) return reply;
       if (round === 4) break;
       const seen = new Set(research.history.skipped);
-      for (const call of calls.slice(0, 8)) {
-        if (call.name === "expand_source_context") await this.expandContext(research, treeId, call, job);
-        else await this.searchForest(research, treeId, call.query, job);
-      }
+      for (const call of calls.slice(0, 8)) await this.expandContext(research, treeId, call, job);
       if (calls.length > 8) seen.add("Only eight source ranges can be requested per reply");
       research.history.skipped = [...new Set([...seen, ...research.history.skipped])];
       await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));
@@ -341,7 +310,7 @@ export class ForestJobs {
     const forest = await this.store.readManifest();
     const tree = forest.trees.find(item => item.id === treeId);
     const file = forest.resources.find(item => item.resourceId === source.anchor.source.resourceId && item.revision === source.anchor.revision);
-    if (!tree || !file || !mayUseFile(file, forest, tree, job.approvedFiles) || unit !== (file.kind === "pdf" ? "page" : "line")) {
+    if (!tree || !file || !mayUseFile(file, forest, tree) || unit !== (file.kind === "pdf" ? "page" : "line")) {
       research.history.skipped.push(label + " (source or revision unavailable)");
       return;
     }
@@ -354,31 +323,6 @@ export class ForestJobs {
       signal.throwIfAborted();
       research.history.skipped.push(label + " (range unavailable)");
     }
-  }
-
-  private async searchForest(research: ResearchResult, treeId: UUID, query: string, job: Job) {
-    const status = (detail: string) => research.history.skipped.push(`Forest search · ${query} · ${detail}`);
-    const forest = await this.store.readManifest();
-    const tree = forest.trees.find(item => item.id === treeId);
-    const settings = policy(forest.settings, tree);
-    if (!tree || settings.otherResources === "deny" || !query.trim() || query.length > 500) { status("unavailable"); return; }
-    const root = tree.root.kind !== "chat" ? tree.root.resourceId : undefined;
-    const candidates = forest.resources.filter(file => file.resourceId !== root && eligible(file, settings));
-    let files = candidates.filter(file => mayUseFile(file, forest, tree, job.approvedFiles));
-    if (settings.otherResources === "ask" && candidates.length && !files.length) {
-      const decision = await this.permission(job, { kind: "resources", paths: candidates.map(file => file.relativePath), query });
-      if (decision.kind !== "once" && decision.kind !== "tree") { status("declined"); return; }
-      const ids = candidates.map(file => file.resourceId);
-      job.approvedFiles = new Set([...job.approvedFiles ?? [], ...ids]);
-      if (decision.kind === "tree") await this.store.grantResources(treeId, ids);
-      const current = await this.store.readManifest();
-      const effectiveTree = current.trees.find(item => item.id === treeId);
-      files = effectiveTree ? current.resources.filter(file => ids.includes(file.resourceId) && mayUseFile(file, current, effectiveTree, job.approvedFiles)) : [];
-    }
-    if (!files.length) { status("no eligible files"); return; }
-    const found = await searchSources(this.store, research, files, query, job.controller.signal);
-    (research.history.toolActivity ??= []).push({ label: `Forest search · ${query} · ${found} passages`, status: "completed" });
-    if (!found) status("no matching passages");
   }
 
   private async requestFor(chat: ChatRecordV1, job: Job) {
@@ -441,9 +385,7 @@ export class ForestJobs {
       const ref = messages[i].messageRef;
       if (ref) refs.set(ref, item);
     }
-    const forestSearch = policy(manifest.settings, tree).otherResources !== "deny" &&
-      manifest.resources.some(resource => resource.resourceId !== rootId && eligible(resource, policy(manifest.settings, tree)));
-    return { request: { messages, evidence: research.payload, ...(forestSearch ? { forestSearch } : {}) }, messages: refs, research };
+    return { request: { messages, evidence: research.payload }, messages: refs, research };
   }
 }
 

@@ -20,7 +20,6 @@ contextBridge.exposeInMainWorld("drawbridge", {
   readResource: (session, id) => ipcRenderer.invoke("forest:resource", session, id),
   ask: (session, id, question, chat, scope) => ipcRenderer.invoke("forest:ask", session, id, question, chat, scope),
   askTarget: (session, target, question, scope) => ipcRenderer.invoke("forest:ask", session, target, question, undefined, scope),
-  decide: (session, prompt, decision) => ipcRenderer.invoke("forest:decide", session, prompt, decision),
   researchSettings: (session, tree, patch, revoke) => ipcRenderer.invoke("forest:research-settings", session, tree, patch, revoke),
   openWebEvidence: (session, chat, attempt, source) => ipcRenderer.invoke("forest:open-evidence", session, chat, attempt, source),
   writeMarkdown: (session, ...args) => ipcRenderer.invoke("forest:write-markdown", session, ...args),

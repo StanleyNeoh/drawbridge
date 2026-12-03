@@ -8,7 +8,6 @@ import { parser } from "@lezer/markdown";
 
 export interface ResearchStore {
   readManifest(): Promise<ForestManifestV1>;
-  grantResources(treeId: string, resourceIds: string[]): Promise<void>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   readScreenshot(id: string): Promise<Uint8Array>;
 }
@@ -89,8 +88,7 @@ function markdownSection(text: string, selection: QuotedRange | undefined, quest
 }
 
 export async function retrieve(store: ResearchStore, result: ResearchResult, file: ResourceRecord, original: SourceAnchorV1 | undefined,
-  limit: ContextLimit, question: string, signal: AbortSignal, pages?: PageWindow, sourcePage = 0, expansion?: Expansion,
-  searchMatch?: (text: string) => boolean) {
+  limit: ContextLimit, question: string, signal: AbortSignal, pages?: PageWindow, sourcePage = 0, expansion?: Expansion) {
   signal.throwIfAborted();
   const nextId = () => "source-" + (result.payload.length + 1);
   function add(anchor: SourceAnchorV1, lines?: [number, number], readable?: string, modelText?: string, heading?: string) {
@@ -120,7 +118,6 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
   }
   const source = { resourceId: file.resourceId, relativePath: file.relativePath };
   if (typeof content === "string") {
-    if (searchMatch && !searchMatch(content)) return;
     const selectedText = original?.kind === "markdown-text" ? original.text : undefined;
     const addMarkdown = (text: QuotedRange, selection?: QuotedRange, heading?: string) => {
       const line = content.slice(0,text.from).split("\n").length;
@@ -169,7 +166,7 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
     if (expansion && (expansion.unit !== "page" || expansion.to > pdf.numPages)) throw new Error("PDF range is unavailable");
     if (original && "pageIndex" in original && original.pageIndex >= pdf.numPages) throw new Error("PDF anchor is unavailable");
     const start = expansion ? expansion.from - 1 : pages ? Math.max(0, center - pages.before) : center;
-    const stop = searchMatch ? pdf.numPages : expansion?.to ?? Math.min(pdf.numPages, pages ? center + pages.after + 1 : start + (selected && limit !== "resource" ? 1 : 8));
+    const stop = expansion?.to ?? Math.min(pdf.numPages, pages ? center + pages.after + 1 : start + (selected && limit !== "resource" ? 1 : 8));
     for (let index = start; index < stop; index++) {
       signal.throwIfAborted();
       const page = await pdf.getPage(index + 1);
@@ -183,7 +180,6 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
         pageText += item.str;
         if (item.hasEOL) ends.add(pageText.length);
       }
-      if (searchMatch && !searchMatch(pageText)) continue;
       if (!pageText.trim()) { result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (no text layer)"); continue; }
       const selection = selected?.pageIndex === index ? selected.text : undefined;
       if (selection && pageText.slice(selection.from, selection.to) !== selection.quote) {
@@ -206,40 +202,4 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
       else result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (passage unavailable)");
     }
   } finally { await task.destroy(); }
-}
-
-export async function searchSources(store: ResearchStore, result: ResearchResult, files: ResourceRecord[], query: string, signal: AbortSignal) {
-  const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
-  if (!terms.length) return 0;
-  const score = (text: string) => {
-    const lower = text.toLowerCase();
-    return terms.filter(term => lower.includes(term)).length;
-  };
-  const matches: { source: Extract<EvidenceHistory["sources"][number], { kind: "local" }>; payload: ProviderEvidence; score: number }[] = [];
-  for (const file of files) {
-    signal.throwIfAborted();
-    const found = emptyResearch();
-    try { await retrieve(store, found, file, undefined, "paragraph", query, signal, undefined, 0, undefined, text => score(text) > 0); }
-    catch {
-      signal.throwIfAborted();
-      result.history.skipped.push(file.relativePath + " (unavailable for forest search)");
-    }
-    for (const source of found.history.sources) {
-      if (source.kind !== "local") continue;
-      const payload = found.payload.find(item => item.id === source.id);
-      if (payload?.kind !== "text") continue;
-      const relevance = score(payload.text);
-      if (relevance) matches.push({ source, payload, score: relevance });
-    }
-  }
-  let count = 0;
-  for (const { source, payload } of matches.sort((a, b) => b.score - a.score)) {
-    if (count === 6 || result.payload.length >= maximumContextItems) break;
-    if (result.history.sources.some(item => item.kind === "local" && JSON.stringify(item.anchor) === JSON.stringify(source.anchor))) continue;
-    const id = "source-" + (result.payload.length + 1);
-    result.history.sources.push({ ...source, id });
-    result.payload.push({ ...payload, id });
-    count++;
-  }
-  return count;
 }

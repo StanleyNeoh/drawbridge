@@ -18,7 +18,6 @@ export interface ChatProviderRequest {
   messages: ProviderMessage[];
   evidence: ProviderEvidence[];
   contextStatus?: string[];
-  forestSearch?: boolean;
 }
 
 export interface ChatProviderAnswer {

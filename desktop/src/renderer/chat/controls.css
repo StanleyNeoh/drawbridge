@@ -43,5 +43,3 @@
   .wb-evidence-layout[data-pinned] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 32%); gap: 10px; align-items: start; }
   .wb-evidence-layout[data-pinned] .wb-evidence-sources { position: sticky; top: 0; margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
 }
-.wb-research-consent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 8px; font-size: 13px; }
-.wb-research-consent > :is(p, details) { flex-basis: 100%; margin: 0; }

@@ -10,7 +10,6 @@ const rangeSchema = z.strictObject({ unit: z.enum(["page", "line"]), from: z.int
 const researchToolSchema = z.discriminatedUnion("name", [
   z.strictObject({ name: z.literal("expand_source_context"), sourceId: nonempty, range: rangeSchema }),
   z.strictObject({ name: z.literal("create_cheatsheet"), title: nonempty, markdown: nonempty }),
-  z.strictObject({ name: z.literal("search_forest"), query: nonempty.max(500) }),
 ]);
 
 const researchResponseSchema = z.strictObject({
@@ -22,10 +21,6 @@ const researchResponseSchema = z.strictObject({
   if (expands && (reply.answerMarkdown !== "" || reply.localCitations.length ||
     reply.toolCalls.some(call => call.name !== "expand_source_context"))) {
     context.addIssue({ code: "custom", message: "Context expansion must be a separate reply" });
-  }
-  if (reply.toolCalls.some(call => call.name === "search_forest") && (reply.answerMarkdown !== "" ||
-    reply.localCitations.length || reply.toolCalls.some(call => call.name !== "search_forest"))) {
-    context.addIssue({ code: "custom", message: "Forest search must be a separate reply" });
   }
   if (!reply.answerMarkdown.trim() && (!reply.toolCalls.length || reply.localCitations.length)) {
     context.addIssue({ code: "custom", message: "An answer or tool call is required" });
@@ -96,9 +91,7 @@ When you need more PDF pages or Markdown lines, use expand_source_context
 with the supplied sourceId and an inclusive one-based range. Set the unit
 to page for a PDF or line for Markdown. In that reply, include only expansion
 calls with an empty answerMarkdown and an empty localCitations array.
-When other documents in the forest could help, use search_forest with a concise
-query. Request only forest search calls in that reply, with an empty answerMarkdown
-and no localCitations. Drawbridge returns the permitted passages or the reason the search could not run.
+Drawbridge returns the requested source ranges or explains why they are unavailable.
 Use create_cheatsheet when the user requests one. Describe a tool action as
 complete after Drawbridge confirms success.
 

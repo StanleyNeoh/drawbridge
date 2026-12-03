@@ -38,7 +38,6 @@ export class MockProvider implements ModelProvider {
     const prompt = instructionOf(request.messages);
     const snapshot: ChatRequestSnapshot = { provider: "mock", prompt, body: {
       messages: request.messages.map(message => ({ ...message })),
-      ...(request.forestSearch ? { forestSearch: true } : {}),
       ...(request.contextStatus?.length ? { contextStatus: [...request.contextStatus] } : {}),
       evidence: request.evidence.map(item => item.kind === "text" ? { ...item } :
         { id: item.id, kind: item.kind, mimeType: item.mimeType, page: item.page, bytes: `[image omitted: ${item.bytes.byteLength} bytes]` }),

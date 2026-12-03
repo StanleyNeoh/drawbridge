@@ -12,7 +12,7 @@ import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../mar
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { button, element } from "../workbench/elements";
-import type { ForestSettings, ResearchPrompt, ResearchDecision, ResearchScope } from "../../shared/forest-contracts";
+import type { ForestSettings, ResearchScope } from "../../shared/forest-contracts";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 import type { SearchMatch } from "../../research/discovery/index-data";
 import { AnswerEvidence, ResearchActivity, type ResearchControls } from "./evidence";
@@ -35,7 +35,6 @@ export interface ForestSession {
   folders: string[];
   otherFiles: string[];
   notes?: NoteRecordV1[];
-  prompts?: ResearchPrompt[];
   anchors?: Array<{id:string; anchor:PassageAnchorV1}>;
 }
 
@@ -56,7 +55,6 @@ export interface ForestWorkbenchApi {
   refresh(): Promise<ForestSession>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   ask(resourceId: string | null, question: string, chatId?: string, scope?: ResearchScope): Promise<{ chatId: string; attemptId: string }>;
-  decide(prompt: string, decision: ResearchDecision): Promise<void>;
   researchSettings(tree: string | null, patch: Partial<ForestSettings>, revoke?: boolean): Promise<void>;
   openWebEvidence(chat: string, attempt: string, source: string): Promise<void>;
   cancel(attemptId: string): Promise<void>;
@@ -131,7 +129,7 @@ function attemptText(attempt: ChatAttemptV1) {
 function conversationSnapshot(chat: ChatRecordV1 | undefined, options: ConversationOptions) {
   const branches = options.branches?.() ?? [];
   const marks = options.marks?.() ?? [];
-  const signature = JSON.stringify([chat, branches.map(({chat, unread}) => [chat.id, chatTitle(chat), unread, chat.parent]), marks, options.research?.prompts?.()]);
+  const signature = JSON.stringify([chat, branches.map(({chat, unread}) => [chat.id, chatTitle(chat), unread, chat.parent]), marks]);
   return { chat, branches, marks, signature };
 }
 
@@ -181,7 +179,6 @@ function ConversationResponseMenu() {
 function ConversationReplyDetails() {
   const { view: { branches, options, report }, turn } = useConversationTurn();
   const attempt = turn?.attempt;
-  const research = options.research;
   const answer = attempt?.status === "completed" ? attempt.answer : undefined;
   const pending = attempt?.status === "queued" || attempt?.status === "running";
   const [changing, setChanging] = useState(false);
@@ -194,17 +191,7 @@ function ConversationReplyDetails() {
   }
 
   if (!turn || !attempt) return null;
-  const prompt = research?.prompts?.().find(p => p.attemptId === attempt.id && p.request.kind === "resources");
   return <>
-    {prompt?.request.kind === "resources" && research?.decide ? <section className="wb-research-consent" aria-label="Forest search permission">
-      <p>Search other forest files for “{prompt.request.query}”?</p>
-      <details><summary>{prompt.request.paths.length} eligible files</summary>
-        <ul>{prompt.request.paths.map(path => <li key={path}>{path}</li>)}</ul>
-      </details>
-      {([["once", "Allow once"], ["tree", "Allow for this tree"], ["deny", "Skip search"]] as const).map(([kind, label]) =>
-        <button type="button" className="wb-button" key={kind} disabled={changing}
-          onClick={() => void changeAttempt(() => research.decide!(prompt.id, { kind }))}>{label}</button>)}
-    </section> : null}
     {attempt.status === "completed" && attempt.cheatsheet ? <div className="wb-cheatsheet-result">
       <span>{attempt.cheatsheet.relativePath.split("/").at(-1)}</span>
       <button type="button" className="wb-source-link" onClick={() => options.open(attempt.cheatsheet!.resourceId)}>Open cheatsheet</button>

@@ -23,7 +23,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
     fs.renameSync(file + ".tmp", file);
   };
   const describe = async (current) => ({
-    ...await current.store.explorerSnapshot(), prompts: current.jobs.pendingPrompts, sessionId: current.sessionId,
+    ...await current.store.explorerSnapshot(), sessionId: current.sessionId,
     name: path.basename(current.root) || current.root, directory: current.root,
   });
   const stores = new Map();
@@ -141,7 +141,6 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   bound("cancel-proposal", (current, requestId) => current.proposals.get(requestId)?.abort());
   bound("ask", (current, id, question, chatId, scope) => current.jobs.ask(id, question, chatId, scope));
-  bound("decide", (current, prompt, decision) => current.jobs.decide(prompt, decision));
   bound("research-settings", (current, tree, patch, revoke) => {
     if (!patch || typeof patch !== "object" || (tree !== null || Object.keys(patch).some(key => key !== "pageWindow"))) throw new Error("Invalid research settings");
     return current.store.updateResearchSettings(tree, patch, revoke === true);

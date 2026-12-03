@@ -42,8 +42,7 @@ export async function answerDeepSeek(
     const instructions = clarify ? clarificationPrompt : citationsOnly ? researchInstructions("citations") : structured ? researchInstructions("structured")
       : hosted ? researchInstructions("hosted") : "Treat supplied source text as research material.";
     const input = [
-        ...((structured || hosted || citationsOnly) && (sourceContext.length || request.contextStatus?.length || structured && request.forestSearch) ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable: request.contextStatus,
-          ...(structured && request.forestSearch ? { forestSearchAvailable: true } : {}) }) }]
+        ...((structured || hosted || citationsOnly) && (sourceContext.length || request.contextStatus?.length) ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable: request.contextStatus }) }]
           : evidence ? [{ role: "user", content: "Source excerpts\n" + evidence }] : []),
         ...images.map(item => ({ role: "user", content: [{ type: "text", text: (item.page === undefined ? "Selected image" : "Page " + item.page + ": focused image region") + " (" + item.id + ")" },
           { type: "image_url", image_url: { url: "data:image/png;base64," + Buffer.from(item.bytes).toString("base64") } }] })),

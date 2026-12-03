@@ -157,14 +157,6 @@ export interface ResearchScope {
   sourcePage?: number;
 }
 
-export interface ResearchPrompt {
-  id: UUID;
-  chatId: UUID;
-  attemptId: UUID;
-  request: { kind: "resources"; paths: string[]; query?: string } | { kind: "web"; query: string };
-}
-export type ResearchDecision = { kind: "deny" | "once" | "tree" } | { kind: "web"; query: string };
-
 export type EvidenceSource =
   | { id: string; kind: "local"; anchor: SourceAnchorV1; lines?: [number, number]; excerpt?: string }
   | { id: string; kind: "chat"; anchor: ChatTextAnchorV1; title: string; excerpt: string }
