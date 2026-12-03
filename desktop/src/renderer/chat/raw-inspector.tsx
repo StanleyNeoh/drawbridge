@@ -29,8 +29,14 @@ export function inspectRaw(root: HTMLElement, requests: ChatRequestSnapshot[], r
   const heading = element("h2", "wb-bar-title", title);
   const requestNumber = element("select");
   requestNumber.setAttribute("aria-label", response ? "Response" : "Request");
-  for (let i = 0; i < entries.length; i++) requestNumber.add(new Option((response ? "Response " : "Request ") + (i + 1), String(i)));
-  requestNumber.selectedIndex = entries.length - 1;
+  for (let i = 0; i < entries.length; i++) {
+    const purpose = entries[i].purpose;
+    const label = purpose === "hosted-answer" ? " · Hosted answer" : purpose === "local-citations" ? " · Local citations"
+      : purpose === "citation-clarification" ? " · Citation clarification" : "";
+    requestNumber.add(new Option((response ? "Response " : "Request ") + (i + 1) + label, String(i)));
+  }
+  const hosted = entries.findLastIndex(entry => entry.purpose === "hosted-answer");
+  requestNumber.selectedIndex = hosted < 0 ? entries.length - 1 : hosted;
   const provider = element("p"), payload = element("div", "wb-raw-payload");
   const viewer = createRoot(payload);
   function display() {
@@ -40,7 +46,7 @@ export function inspectRaw(root: HTMLElement, requests: ChatRequestSnapshot[], r
       viewer.render(<pre>{fallback ?? ""}</pre>);
       return;
     }
-    provider.textContent = request.provider === "mock" ? "Local mock input" : "DeepSeek · POST /chat/completions";
+    provider.textContent = request.provider === "mock" ? "Local mock input" : "DeepSeek · POST /" + (request.endpoint ?? "chat/completions");
     const source = response ? request.response! : JSON.stringify(request.body, null, 2);
     viewer.render(<RawPayload key={requestNumber.selectedIndex} source={source} packet={response ? parseJson(source) : request.body} />);
   }

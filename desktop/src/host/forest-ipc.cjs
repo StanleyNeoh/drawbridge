@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
 const { createHash, randomUUID } = require("node:crypto");
-const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings } = require("../../host-dist/forest-services.cjs");
+const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings, webUrl } = require("../../host-dist/forest-services.cjs");
 
 function registerForestHandlers(profile, getWindow, trusted) {
   const recentFile = path.join(profile, "recent-forest.json");
@@ -23,7 +23,8 @@ function registerForestHandlers(profile, getWindow, trusted) {
     fs.renameSync(file + ".tmp", file);
   };
   const describe = async (current) => ({
-    ...await current.store.snapshot(), prompts: current.jobs.pendingPrompts, sessionId: current.sessionId, name: path.basename(current.root),
+    ...await current.store.explorerSnapshot(), prompts: current.jobs.pendingPrompts, sessionId: current.sessionId,
+    name: path.basename(current.root) || current.root, directory: current.root,
   });
   const stores = new Map();
   async function activate(folder) {
@@ -87,12 +88,18 @@ function registerForestHandlers(profile, getWindow, trusted) {
     try {
       const root = path.join(profile, "Example forest");
       await fs.promises.mkdir(root, { recursive: true });
-      const filename = "Returning to a source.pdf";
-      try {
-        await fs.promises.copyFile(path.resolve(__dirname, "../../host-dist", filename),
-          path.join(root, filename), fs.constants.COPYFILE_EXCL);
-      } catch (error) { if (error.code !== "EEXIST") throw error; }
-      return await activate(root);
+      const seed = path.resolve(__dirname, "../../host-dist/example-forest");
+      for (const filename of await fs.promises.readdir(seed)) {
+        try {
+          await fs.promises.copyFile(path.join(seed, filename), path.join(root, filename), fs.constants.COPYFILE_EXCL);
+        } catch (error) { if (error.code !== "EEXIST") throw error; }
+      }
+      const result = await activate(root);
+      const guide = result.forest.resources.find(resource => resource.relativePath === "Returning to a source.pdf");
+      if (guide && result.availableResourceIds.includes(guide.resourceId)) {
+        result.availableResourceIds = [guide.resourceId, ...result.availableResourceIds.filter(id => id !== guide.resourceId)];
+      }
+      return result;
     } finally { opening = false; }
   });
   bound("refresh", describe);
@@ -100,7 +107,11 @@ function registerForestHandlers(profile, getWindow, trusted) {
   handle("set-model", model.configure);
   bound("complete", (_current, prefix) => model.complete(prefix));
   bound("resource", (current, id) => current.store.readResource(id));
-  bound("rasterise", (current, ...args) => current.discovery.rasterise(...args));
+  bound("chat", (current, id) => current.store.readChat(id));
+  bound("search", (current, ...args) => current.discovery.search(...args));
+  bound("move-entry", (current, ...args) => current.store.moveEntry(...args));
+  bound("move-chat", (current, ...args) => current.store.moveChat(...args));
+  bound("create-entry", (current, ...args) => current.store.createExplorerItem(...args));
   bound("organize", (current, ...args) => current.discovery.organizeTree(...args));
   bound("links", current => current.discovery.cheatsheetLinks());
   bound("prepare-library", current => current.discovery.prepareLibrary());
@@ -139,7 +150,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
     const record = await current.store.readChat(chat);
     const turn = record.turns.find(turn => turn.attempt.id === attempt);
     const source = turn?.attempt.evidence?.sources?.find(source => source.id === id && source.kind === "web");
-    if (!source || !/^https:\/\/en\.wikipedia\.org\/\?curid=[1-9]\d*$/.test(source.url)) throw new Error("Original source unavailable");
+    if (!source || !webUrl(source.url)) throw new Error("Original source unavailable");
     await require("electron").shell.openExternal(source.url);
   });
   bound("cancel", (current, id) => current.jobs.cancel(id));

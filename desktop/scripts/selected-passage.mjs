@@ -15,13 +15,15 @@ export async function openPassage(page, region) {
     });
   }
   await page.mouse.click(point.x,point.y,{button:"right"});
-  const box = page.getByRole("dialog",{name:"Selected passage"});
-  await box.waitFor();
-  return box;
+  const menu = page.getByRole("menu",{name:"Selected passage"});
+  await menu.waitFor();
+  return menu;
 }
 
 export async function annotate(page, action, text = "", region) {
-  const box = await openPassage(page,region);
+  const menu = await openPassage(page,region);
+  await menu.getByRole("menuitem", { name: action, exact: true }).click();
+  const box = page.getByRole("dialog", { name: "Selected passage" });
   await box.getByRole("textbox",{name:"Note or question"}).fill(text);
   await box.getByRole("button",{name:action,exact:true}).click();
   await box.waitFor({state:"hidden"});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
@@ -27,6 +27,7 @@ async function launch(...flags) {
   page.on("console", (message) => {
     if (message.type() === "error") rendererErrors.push(message.text());
   });
+  await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim());
   return page;
 }
 
@@ -34,7 +35,28 @@ try {
   const fallback = await launch("--force-device-scale-factor=1.5");
   await fallback.getByRole("heading", { name: "Your research workbench" }).waitFor();
   assert.equal(await fallback.getByRole("tab", { name: "Markdown tasks" }).count(), 0);
+  await app.evaluate(({ session }) => {
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*"] },
+      (_details, done) => done({ cancel: true }));
+    globalThis.fetch = async () => { throw new Error("Network unavailable in the offline smoke check"); };
+  });
   await fallback.getByRole("button", { name: "Open example paper" }).click();
+  const example = fallback.getByRole("navigation", { name: "Research forest" });
+  await example.getByRole("button", { name: "Attention Is All You Need.pdf", exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
+    console.error("Example forest", await fallback.locator("#forest-status").textContent(), rendererErrors);
+    throw error;
+  });
+  const exampleGuide = example.getByRole("button", { name: "Returning to a source.pdf", exact: true });
+  assert.equal(await exampleGuide.getAttribute("aria-current"), "page");
+  const paper = path.join(profile, "Example forest", "Attention Is All You Need.pdf");
+  const originalPaper = readFileSync(paper);
+  assert.deepEqual(originalPaper, readFileSync(path.join(desktop, "assets", "NIPS-2017-attention-is-all-you-need-Paper.pdf")));
+  const originalPaperTime = statSync(paper).mtimeMs;
+  await fallback.getByRole("button", { name: "Home", exact: true }).click();
+  await fallback.getByRole("button", { name: "Open example paper" }).click();
+  await example.getByRole("button", { name: "Attention Is All You Need.pdf", exact: true }).waitFor();
+  assert.deepEqual(readFileSync(paper), originalPaper);
+  assert.equal(statSync(paper).mtimeMs, originalPaperTime);
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(800,600));
   const phrase = fallback.locator(".wb-text-layer span").filter({hasText: "Keep the source passage in view."}).first();
   await phrase.waitFor();
@@ -62,6 +84,7 @@ try {
     }, folder);
     await page.getByRole("button", { name: "Open forest", exact: true }).click();
     await page.getByRole("heading", { name: path.basename(folder), exact: true }).waitFor();
+    assert.equal(await page.locator(".wb-tree-directory").textContent(), realpathSync(folder));
   }
   const firstForest = path.join(profile, "Research A");
   const secondForest = path.join(profile, "Research B");
@@ -71,9 +94,64 @@ try {
   const passageQuestion = "Why did this bed dry slowly?";
   for (const folder of [firstForest, secondForest]) {
     mkdirSync(path.join(folder, "readings"), { recursive: true });
+    mkdirSync(path.join(folder, "archive"));
+    writeFileSync(path.join(folder, "Start.md"), "# Forest start\n", "utf8");
     writeFileSync(path.join(folder, "readings", "field-notes.md"), gardenText, "utf8");
   }
   await choose(fallback, firstForest);
+  const readingsLabel = fallback.locator(".wb-folder-label", { hasText: "readings" });
+  const labelLeft = async (item) => item.evaluate(node => {
+    const text = [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim());
+    const range = document.createRange();
+    range.selectNode(text);
+    return range.getBoundingClientRect().left;
+  });
+  const rootLabel = await labelLeft(fallback.getByRole("button", { name: "Start.md", exact: true }));
+  assert.ok(Math.abs(await labelLeft(readingsLabel) - rootLabel) < 1);
+  assert.ok(await labelLeft(fallback.getByRole("button", { name: "field-notes.md", exact: true })) > rootLabel);
+  await readingsLabel.click();
+  assert.ok(Math.abs(await labelLeft(readingsLabel) - rootLabel) < 1);
+  await readingsLabel.click();
+  const explorer = fallback.getByRole("complementary", { name: "Explorer" });
+  await explorer.focus();
+  await explorer.press("Shift+F10");
+  const explorerMenu = fallback.getByRole("menu", { name: "Explorer actions" });
+  assert.equal(await explorerMenu.getByRole("menuitem", { name: "Add folder" }).evaluate(node => node === document.activeElement), true);
+  await fallback.keyboard.press("Escape");
+  assert.equal(await explorer.evaluate(node => node === document.activeElement), true);
+  await readingsLabel.click({ button: "right" });
+  await explorerMenu.getByRole("menuitem", { name: "Collapse folder" }).waitFor();
+  await fallback.locator(".wb-tree-directory").click();
+  await explorerMenu.waitFor({ state: "hidden" });
+  await explorer.press("Shift+F10");
+  assert.deepEqual((await explorerMenu.getByRole("menuitem").allTextContents()).slice(0, 2), ["Add folder", "Add file"]);
+  await explorerMenu.getByRole("menuitem", { name: "Add folder" }).click();
+  const addFolder = fallback.getByRole("dialog", { name: "Add folder" });
+  const folderInput = addFolder.getByRole("textbox", { name: "Folder name" });
+  assert.equal(await folderInput.evaluate(node => node === document.activeElement), true);
+  await addFolder.getByRole("button", { name: "Add folder" }).click();
+  await addFolder.getByRole("alert").getByText("Enter a single valid name", { exact: true }).waitFor();
+  await folderInput.fill("Fresh folder");
+  await addFolder.getByRole("button", { name: "Add folder" }).click();
+  const fresh = fallback.locator('[data-folder-path="Fresh folder"] > summary');
+  await fresh.waitFor();
+  await fresh.click({ button: "right" });
+  await explorerMenu.getByRole("menuitem", { name: "Add file" }).click();
+  const addFile = fallback.getByRole("dialog", { name: "Add file" });
+  const fileInput = addFile.getByRole("textbox", { name: "File name" });
+  assert.equal(await fileInput.evaluate(node => node === document.activeElement), true);
+  await fileInput.fill("Draft");
+  await addFile.getByRole("button", { name: "Add file" }).click();
+  const added = fallback.getByRole("button", { name: "Draft.md", exact: true });
+  await added.waitFor();
+  await added.click({ button: "right" });
+  await explorerMenu.getByRole("menuitem", { name: "Add file" }).click();
+  await fileInput.fill("Draft.md");
+  await addFile.getByRole("button", { name: "Add file" }).click();
+  await addFile.getByRole("alert").getByText("That name is already in use", { exact: true }).waitFor();
+  await fileInput.fill("Canceled");
+  await addFile.getByRole("button", { name: "Cancel" }).click();
+  assert.deepEqual(readdirSync(path.join(firstForest, "Fresh folder")), ["Draft.md"]);
   await fallback.getByRole("button", { name: "field-notes.md", exact: true }).click();
   await fallback.getByRole("button",{name:"Preview",exact:true}).click();
   const previewText = fallback.locator(".wb-markdown-panel:visible .md-preview p").filter({hasText:"north bed dried"});
@@ -123,12 +201,40 @@ try {
   const inspector = fallback.getByRole("dialog",{name:"Raw request"});
   const payload = JSON.parse(await inspector.locator("pre").textContent());
   assert.equal(payload.messages.at(-1).text,passageQuestion);
-  assert.deepEqual(payload.evidence.map(item=>item.text),[gardenText.replace(rawPassage, "<focus>" + rawPassage + "</focus>")]);
+  const initialSection = gardenText.slice(0, gardenText.indexOf("\n## Conditions"));
+  assert.deepEqual(payload.evidence.map(item=>item.text),[initialSection.replace(rawPassage, "<focus>" + rawPassage + "</focus>")]);
   await inspector.getByRole("button",{name:"Close"}).click();
   await fromPreview.getByRole("button",{name:"readings/field-notes.md",exact:true}).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);
   await fallback.getByRole("button",{name:"Preview",exact:true}).click();
   console.log("Markdown Preview: saved note, hover, context, note/chat return, visible prompt and provider evidence verified across bold/plain text.");
+  async function moveExplorer(source, target, { cancel = false, allowed = true } = {}) {
+    const transfer = await fallback.evaluateHandle(() => new DataTransfer());
+    await source.dispatchEvent("dragstart", { dataTransfer: transfer });
+    await target.dispatchEvent("dragover", { dataTransfer: transfer });
+    assert.equal(await explorer.locator("[data-drop-target]").count() + Number(await explorer.evaluate(node => node.hasAttribute("data-drop-target"))), allowed ? 1 : 0);
+    if (cancel) await source.dispatchEvent("dragend", { dataTransfer: transfer });
+    else await target.dispatchEvent("drop", { dataTransfer: transfer });
+    await transfer.dispose();
+  }
+  const entry = fallback.getByRole("button", { name: "field-notes.md", exact: true });
+  const archive = fallback.locator('[data-folder-path="archive"] > summary');
+  const readings = fallback.locator('[data-folder-path="readings"] > summary');
+  await moveExplorer(entry, archive, { cancel: true });
+  assert.equal(await entry.getAttribute("title"), "readings/field-notes.md");
+  await moveExplorer(readings, readings, { allowed: false });
+  await moveExplorer(entry, archive);
+  await fallback.getByRole("heading", { name: "archive/field-notes.md", exact: true }).waitFor();
+  assert.equal(readFileSync(path.join(firstForest, "archive", "field-notes.md"), "utf8"), gardenText);
+  await moveExplorer(entry, readings);
+  await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
+  await moveExplorer(readings, archive);
+  await fallback.getByRole("heading", { name: "archive/readings/field-notes.md", exact: true }).waitFor();
+  assert.equal(JSON.parse(readFileSync(path.join(firstForest,".chats",recordFile),"utf8")).parent.anchor.source.relativePath,
+    "archive/readings/field-notes.md");
+  await moveExplorer(fallback.locator('[data-folder-path="archive/readings"] > summary'), explorer);
+  await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
+  console.log("Explorer moves retained the open Markdown tab and its anchored chat through file and folder moves.");
   await fallback.getByRole("button", { name: "Ask about source" }).click();
   const question = "What survives a folder move?";
   const renamed = "Forest portability";
@@ -146,6 +252,18 @@ try {
     await nav.getByRole("button",{name:commit ? renamed : question,exact:true}).waitFor();
   }
   await fallback.getByRole("tabpanel",{name:renamed,exact:true}).waitFor();
+  await fallback.getByRole("button", { name: "New chat", exact: true }).click();
+  const standalone = "Carry this standalone chat";
+  await fallback.getByRole("tabpanel", { name: "New chat", exact: true }).getByRole("textbox", { name: "Question" }).fill(standalone);
+  await fallback.getByRole("tabpanel", { name: "New chat", exact: true }).getByRole("button", { name: "Send question" }).click();
+  const standaloneRow = nav.getByRole("button", { name: standalone, exact: true });
+  await standaloneRow.waitFor();
+  await moveExplorer(standaloneRow, archive);
+  await nav.locator('[data-folder-path="archive"]').getByRole("button", { name: standalone, exact: true }).waitFor();
+  await moveExplorer(archive, readings);
+  await nav.locator('[data-folder-path="readings/archive"]').getByRole("button", { name: standalone, exact: true }).waitFor();
+  await moveExplorer(standaloneRow, explorer);
+  await nav.locator(":scope > .wb-node-head").getByRole("button", { name: standalone, exact: true }).waitFor();
   await fallback.getByRole("button",{name:"Home",exact:true}).click();
   await fallback.getByRole("button",{name:"Research A",exact:true}).click();
   await fallback.getByRole("button", { name: "Appearance settings" }).click();
@@ -169,7 +287,7 @@ try {
   await restoredForest.getByRole("button",{name:"Preview",exact:true}).click();
   await restoredForest.getByRole("button", { name: renamed, exact: true }).click();
   await restoredForest.locator(".wb-history [data-message-id]").filter({ hasText: /Mock response to/ }).first().waitFor();
-  await restoredForest.locator(".wb-chat-panel:visible").getByRole("button", { name: "readings/field-notes.md" }).click();
+  await restoredForest.locator(".wb-chat-panel:visible").getByRole("button", { name: "readings/field-notes.md", exact: true }).click();
   await restoredForest.getByRole("heading", { name: "readings/field-notes.md" }).waitFor();
   const markdown = restoredForest.locator(".wb-markdown-panel:visible");
   const editor = markdown.getByRole("textbox", { name: "Markdown editor", exact: true });

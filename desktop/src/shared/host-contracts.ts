@@ -16,6 +16,8 @@ import type { MarkdownProviderAnswer, ProviderReply } from "./provider-contracts
 
 interface ForestSession {
   sessionId: UUID;
+  name: string;
+  directory: string;
   forest: ForestManifestV1;
 }
 

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "bun:test";
-import { randomUUID } from "node:crypto";
-import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseUuid, type ChatRecordV1 } from "../shared/forest-contracts";
+import { parseDocumentRevision, parseForestRelativePath, parseUuid, type ChatRecordV1 } from "../shared/forest-contracts";
+import { summarizeChat } from "../shared/chat-summary";
 import { ForestStore } from "./forest-store";
+import { ForestFiles } from "./files";
 
 const fixture = fileURLToPath(new URL("../../fixtures/portable-forest/", import.meta.url));
 const parents: string[] = [];
@@ -25,6 +27,169 @@ afterEach(async () => {
     assert.ok(basename(target).startsWith("drawbridge-store-"));
     await rm(target, { recursive: true, force: true });
   }
+});
+
+test("folder relocation replays after a rename and preserves path boundaries and stable IDs", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  await mkdir(join(root, "archive"));
+  await mkdir(join(root, "readings-old"));
+  await writeFile(join(root, "readings-old", "adjacent.md"), "Adjacent");
+  const before = await store.snapshot();
+  const file = before.forest.resources.find(item => item.relativePath.startsWith("readings/"))!;
+  const target = `archive/${file.relativePath}`;
+  const saved = before.chats.find(chat => chat.parent?.kind === "source" && chat.parent.anchor.source.resourceId === file.resourceId)!;
+  const tree = before.forest.trees.find(tree => tree.id === saved.treeId)!;
+  const note = before.notes.find(item => "source" in item.anchor && item.anchor.source.resourceId === file.resourceId)!;
+  const highlight = await store.addHighlight(note.anchor);
+  await store.updateResearchSettings(null, { exclusions: { resourceIds: [], directories: [parseForestRelativePath("readings")] } });
+  await assert.rejects(store.moveEntry("readings", "readings", "folder"));
+  await mkdir(join(root, "archive", "readings"));
+  await assert.rejects(store.moveEntry("readings", "archive", "folder"), /occupied/);
+  await rmdir(join(root, "archive", "readings"));
+
+  await writeFile(join(root, ".meta", "move-entry.pending.json"), JSON.stringify({ from: "readings", to: "archive/readings", kind: "folder" }));
+  await rename(join(root, "readings"), join(root, "archive", "readings"));
+  const reopened = await ForestStore.open(root);
+  const after = await reopened.snapshot();
+  assert.equal((await reopened.readResource(file.resourceId)).resource.relativePath, target);
+  assert.deepEqual(after.forest.settings.exclusions.directories, ["archive/readings"]);
+  assert.ok(after.forest.resources.some(item => item.relativePath === "readings-old/adjacent.md"));
+  assert.equal((await reopened.readTree(tree.id)).id, tree.id);
+  const chat = await reopened.readChat(saved.id);
+  const savedNote = await reopened.readNote(note.id);
+  const savedMark = await reopened.readAnchor(highlight.id);
+  for (const anchor of [chat.parent?.anchor, savedNote.anchor, savedMark.anchor]) {
+    assert.ok(anchor && "source" in anchor);
+    assert.equal(anchor.source.relativePath, target);
+  }
+  assert.equal(await readFile(join(root, ".meta", "forest.bak"), "utf8"), await readFile(join(root, ".meta", "forest.json"), "utf8"));
+  await reopened.moveEntry("archive/readings", "", "folder");
+  assert.equal((await reopened.readResource(file.resourceId)).resource.relativePath, file.relativePath);
+});
+
+test("the chat index uses summaries on reopen and rebuilds after authoritative changes or damage", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const first = await store.explorerSnapshot();
+  const entry = first.chats[0];
+  const indexPath = join(root, ".meta", "chat-index.json");
+  assert.equal(JSON.parse(await readFile(indexPath, "utf8")).version, 1);
+  const reopened = await ForestStore.open(root);
+  let reads = 0;
+  const readChat = reopened.readChat.bind(reopened);
+  reopened.readChat = async id => { reads++; return readChat(id); };
+  assert.deepEqual((await reopened.explorerSnapshot()).chats, first.chats);
+  assert.equal(reads, 0);
+  const record = await reopened.updateChatDetails(entry.id, "Indexed label", true);
+  const expected = summarizeChat(record, (await reopened.readTree(record.treeId)).root);
+  assert.deepEqual(JSON.parse(await readFile(indexPath, "utf8")).entries[entry.id].summary, expected);
+  await writeFile(indexPath, "{");
+  const repaired = await ForestStore.open(root);
+  assert.deepEqual((await repaired.chatSummaries()).find(chat => chat.id === entry.id), expected);
+  record.label = "Changed on disk";
+  await writeFile(join(root, ".chats", `${entry.id}.json`), JSON.stringify(record));
+  assert.equal((await repaired.chatSummaries()).find(chat => chat.id === entry.id)?.title, "Changed on disk");
+});
+
+test("a published cheatsheet and its original chat result recover together after interruption", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const chat = (await store.snapshot()).chats.find(record => record.turns.at(-1)?.attempt.status === "completed")!;
+  const attempt = chat.turns.at(-1)!.attempt;
+  if (attempt.status !== "completed") throw new Error("Expected a completed fixture turn");
+  await store.updateChat(chat.id, current => ({ ...current!, turns: [...current!.turns.slice(0, -1), {
+    ...current!.turns.at(-1)!, attempt: { id: attempt.id, status: "running", startedAt: attempt.startedAt },
+  }] }));
+  const relativePath = parseForestRelativePath("cheatsheets/recovery.md");
+  const content = `# Recovered sheet\n\n[Source conversation](drawbridge:chat/${chat.id})\n`;
+  const file = { resourceId: parseUuid(randomUUID()), relativePath, kind: "markdown",
+    revision: parseDocumentRevision("sha256:" + createHash("sha256").update(content).digest("hex")) };
+  const journal = join(root, ".meta", "create-cheatsheet.pending.json");
+  await writeFile(journal, JSON.stringify({ version: 1, chatId: chat.id, attemptId: attempt.id, file, content,
+    answer: attempt.answer, finishedAt: attempt.finishedAt }));
+  await writeFile(join(root, relativePath), content);
+  const reopened = await ForestStore.open(root);
+  assert.equal((await reopened.readResource(file.resourceId)).content, content);
+  const completed = (await reopened.readChat(chat.id)).turns.at(-1)!.attempt;
+  assert.equal(completed.status, "completed");
+  if (completed.status === "completed") assert.equal(completed.cheatsheet?.resourceId, file.resourceId);
+  assert.equal((await reopened.chatSummaries()).find(entry => entry.id === chat.id)?.latestAttempt?.status, "completed");
+  await assert.rejects(readFile(journal), { code: "ENOENT" });
+});
+
+test("a failed cheatsheet file write leaves the forest usable and keeps the destination free", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const chat = (await store.snapshot()).chats.find(record => record.turns.at(-1)?.attempt.status === "completed")!;
+  const attempt = chat.turns.at(-1)!.attempt;
+  if (attempt.status !== "completed") throw new Error("Expected a completed fixture turn");
+  await store.updateChat(chat.id, current => ({ ...current!, turns: [...current!.turns.slice(0, -1), {
+    ...current!.turns.at(-1)!, attempt: { id: attempt.id, status: "running", startedAt: attempt.startedAt },
+  }] }));
+  const relativePath = "cheatsheets/write-denied.md";
+  const write = ForestFiles.prototype.write;
+  ForestFiles.prototype.write = function (path, ...args) {
+    if (path === relativePath) return Promise.reject(Object.assign(new Error("Simulated access denied"), { code: "EACCES" }));
+    return write.call(this, path, ...args);
+  };
+  try {
+    await assert.rejects(store.publishCheatsheet(chat.id, attempt.id, relativePath, "# Work", attempt.answer), { code: "EACCES" });
+    const reopened = await ForestStore.open(root);
+    await assert.rejects(readFile(join(root, relativePath)), { code: "ENOENT" });
+    await assert.rejects(readFile(join(root, ".meta", "create-cheatsheet.pending.json")), { code: "ENOENT" });
+    assert.equal((await reopened.explorerSnapshot()).chats.find(item => item.id === chat.id)?.id, chat.id);
+  } finally { ForestFiles.prototype.write = write; }
+});
+
+test("standalone chat locations agree with the index after direct moves and interrupted folder moves", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const session = await store.explorerSnapshot();
+  const standalone = session.chats.find(chat => chat.location.kind === "standalone")!;
+  const attached = session.chats.find(chat => chat.location.kind === "file")!;
+  assert.ok(standalone && attached);
+  await mkdir(join(root, "archive"));
+  await mkdir(join(root, "archive", "nested"));
+  await mkdir(join(root, "moved"));
+  await assert.rejects(store.moveChat(attached.id, "archive"), /Only standalone/);
+  await store.moveChat(standalone.id, "archive/nested");
+  const position = async (current: ForestStore, folder: string) => {
+    const record = await current.readChat(standalone.id);
+    assert.equal(record.id, standalone.id);
+    assert.equal(record.folder ?? "", folder);
+    assert.deepEqual((await current.chatSummaries()).find(chat => chat.id === standalone.id)?.location,
+      { kind: "standalone", folder });
+  };
+  await position(store, "archive/nested");
+  await writeFile(join(root, ".meta", "move-entry.pending.json"), JSON.stringify({ from: "archive", to: "moved/archive", kind: "folder" }));
+  await rename(join(root, "archive"), join(root, "moved", "archive"));
+  const reopened = await ForestStore.open(root);
+  await position(reopened, "moved/archive/nested");
+  const index = join(root, ".meta", "chat-index.json");
+  await writeFile(index, "invalid");
+  const rebuilt = await ForestStore.open(root);
+  await position(rebuilt, "moved/archive/nested");
+  await rebuilt.moveChat(standalone.id, "moved/archive");
+  await position(rebuilt, "moved/archive");
+  await rebuilt.moveChat(standalone.id, "");
+  await position(await ForestStore.open(root), "");
+});
+
+test("Explorer creation preserves explicit extensions, reports occupied names and persists empty folders", async () => {
+  const { root } = await temporary(false);
+  const store = await ForestStore.open(root);
+  await store.createExplorerItem("", "Fresh", "folder");
+  await store.createExplorerItem("Fresh", "Draft", "file");
+  await store.createExplorerItem("Fresh", "Data.csv", "file");
+  for (const name of ["", "bad/name", "..", "NUL"]) await assert.rejects(store.createExplorerItem("Fresh", name, "file"));
+  await assert.rejects(store.createExplorerItem("Fresh", "Draft.md", "file"), /already in use/);
+  await store.createExplorerItem("Fresh", "Empty", "folder");
+  const reopened = await (await ForestStore.open(root)).explorerSnapshot();
+  assert.deepEqual(reopened.folders, ["Fresh", "Fresh/Empty"]);
+  assert.deepEqual(reopened.otherFiles, ["Fresh/Data.csv"]);
+  assert.equal(reopened.forest.resources[0].relativePath, "Fresh/Draft.md");
+  assert.equal(await readFile(join(root, "Fresh", "Draft.md"), "utf8"), "");
 });
 
 test("fixture round trip, source changes and deletions preserve portable notes and quotes", async () => {

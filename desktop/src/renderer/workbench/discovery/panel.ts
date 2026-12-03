@@ -2,7 +2,7 @@ import cytoscape, { type Core } from "cytoscape";
 import { button, element, iconButton } from "../elements";
 import type { ForestSession, ForestWorkbenchApi } from "../../chat/conversation";
 import type { PassageAnchorV1 } from "../../../shared/forest-contracts";
-import { forestGraph, searchForest, type Link } from "../../../research/discovery/index-data";
+import { forestGraph, type Link } from "../../../research/discovery/index-data";
 import "./panel.css";
 
 interface Controls {
@@ -87,10 +87,17 @@ export function mountDiscovery(options: Controls) {
       const unavailable = element("input"); unavailable.type = "checkbox";
       const label = element("label"); label.append(unavailable, "Unavailable sources");
       controls.append(query, files, classes, label, button("Organize library", () => { dialog.close(); show("Library"); }));
-      const render = () => {
-        const results = searchForest(session, query.value, files.value === "current" ? current : files.value, classes.value, unavailable.checked);
+      let request = 0;
+      let debounce: ReturnType<typeof setTimeout>;
+      const render = async () => {
+        const version = ++request;
+        const value = query.value;
+        error.textContent = "";
+        const results = await options.host.search(value, (files.value === "current" ? current : files.value) ?? "", classes.value, unavailable.checked)
+          .catch(reason => { if (version === request) report(reason); return []; });
+        if (version !== request || !dialog.open) return;
         output.replaceChildren();
-        if (!results.length && query.value.trim()) output.textContent = "No matches.";
+        if (!results.length && value.trim() && !error.textContent) output.textContent = "No matches.";
         const groups = new Map<string, HTMLDetailsElement>();
         for (const match of results) {
           let group = groups.get(match.treeId);
@@ -104,7 +111,12 @@ export function mountDiscovery(options: Controls) {
             match.unavailable && match.anchor && "source" in match.anchor ? undefined : match.anchor), "discovery-row"));
         }
       };
-      controls.addEventListener("input", render);
+      controls.addEventListener("input", () => {
+        request++;
+        clearTimeout(debounce);
+        debounce = setTimeout(() => { void render(); }, 100);
+      });
+      dialog.addEventListener("close", () => clearTimeout(debounce), { once: true });
       query.focus();
       return;
     }

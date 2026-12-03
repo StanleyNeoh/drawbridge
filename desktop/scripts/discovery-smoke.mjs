@@ -40,10 +40,14 @@ try {
   await control("Search").click();
   await page.getByRole("searchbox").fill("factor of one");
   await page.getByRole("button", { name: /Answer · Start with a factor/ }).click();
-  assert.equal(await page.evaluate(() => window.getSelection()?.toString()), "factor of one");
+  await page.waitForFunction(() => window.getSelection()?.toString() === "factor of one").catch(async error => {
+    console.error("Search jump", { errors, panel: await page.locator(".wb-chat-panel:visible").allTextContents() });
+    throw error;
+  });
   const chat = page.locator(".wb-chat-panel:visible").filter({ hasText: "How would you check that?" });
   await chat.getByRole("textbox", { name: "Question" }).fill("/rasterise zero wealth as cheatsheets/test.md");
   await chat.getByRole("button", { name: "Send question" }).click();
+  await chat.getByRole("button", { name: "Open cheatsheet" }).click();
   await page.getByRole("heading", { name: "cheatsheets/test.md" }).waitFor();
   assert.match(await readFile(join(folder, "cheatsheets/test.md"), "utf8"), /Conversation summary \(unverified\)/);
   await page.getByRole("button", { name: "Source chat · Zero wealth" }).click();

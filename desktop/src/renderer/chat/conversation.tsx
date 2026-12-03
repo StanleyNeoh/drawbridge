@@ -2,7 +2,7 @@ import { DropdownMenu } from "radix-ui";
 import { MoreHorizontalIcon } from "lucide-react";
 import { MarkdownText } from "@/renderer/components/markdown-text";
 import { ActionBarMorePrimitive, useAuiState, type TextMessagePartProps, type ThreadMessageLike } from "@assistant-ui/react";
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui";
 import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
@@ -13,7 +13,11 @@ import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { button, element } from "../workbench/elements";
 import type { ForestSettings, ResearchPrompt, ResearchDecision, ResearchScope } from "../../shared/forest-contracts";
-import { evidenceView, type ResearchControls } from "./evidence";
+import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
+import type { SearchMatch } from "../../research/discovery/index-data";
+import { AnswerEvidence, ResearchActivity, type ResearchControls } from "./evidence";
+import type { InlineCitations } from "./inline-citations";
+import { pulseRange } from "../workbench/evidence-pulse";
 import { mountAssistantThread } from "./assistant-thread";
 
 import { inspectRaw } from "./raw-inspector";
@@ -23,17 +27,24 @@ export interface DeletionPlan { notes: string[]; chats: string[]; anchors: strin
 export interface ForestSession {
   sessionId: string;
   name: string;
+  directory: string;
   forest: ForestManifestV1;
-  chats: ChatRecordV1[];
+  chats: ChatSummary[];
   warnings: string[];
   availableResourceIds: string[];
+  folders: string[];
+  otherFiles: string[];
   notes?: NoteRecordV1[];
   prompts?: ResearchPrompt[];
   anchors?: Array<{id:string; anchor:PassageAnchorV1}>;
 }
 
 export interface ForestWorkbenchApi {
-  rasterise(chatId: string, command: string): Promise<ResourceRecord>;
+  moveEntry(path: string, folder: string, kind: "file" | "folder"): Promise<void>;
+  moveChat(id: string, folder: string): Promise<void>;
+  createEntry(folder: string, name: string, kind: "file" | "folder"): Promise<void>;
+  readChat(id: string): Promise<ChatRecordV1>;
+  search(query: string, resourceId: string, kind: string, unavailable: boolean): Promise<SearchMatch[]>;
   organizeTree(treeId: string, title: string, folder: string): Promise<void>;
   cheatsheetLinks(): Promise<{resourceId: string; chatId: string}[]>;
   prepareLibrary(): Promise<void>;
@@ -62,9 +73,7 @@ export interface ForestWorkbenchApi {
   confirmDeletion?(target:DeletionTarget, plan:DeletionPlan): Promise<unknown>;
 }
 
-export function chatTitle(chat: ChatRecordV1) {
-  return chat.label || chat.turns[0]?.question.text.slice(0, 56) || "Conversation";
-}
+export { chatTitle };
 
 export function pending(chat: ChatRecordV1) {
   return chat.turns.some(({ attempt }) => attempt.status === "queued" || attempt.status === "running");
@@ -75,6 +84,7 @@ interface ConversationOptions {
   onPassageContext?(event: MouseEvent, anchor: PassageAnchorV1): void;
   removePassage?(anchor:PassageAnchorV1):void;
   chat?: ChatRecordV1;
+  summary?: ChatSummary;
   source?: ResourceRecord;
   open(id: string): void;
   openSource?(): void;
@@ -83,9 +93,9 @@ interface ConversationOptions {
   explain?(anchor:ChatTextAnchorV1, question:string): Promise<void>;
   note?(anchor: PassageAnchorV1, body:string): Promise<void>;
   retry?(questionId: string, attemptId: string): Promise<void>;
-  ancestors?: ChatRecordV1[];
-  details?(chat:ChatRecordV1): void;
-  branches?(): Array<{chat:ChatRecordV1; unread:boolean}>;
+  ancestors?: ChatSummary[];
+  details?(chat: ChatSummary): void;
+  branches?(): Array<{chat: ChatSummary; unread:boolean}>;
   marks?(): Array<ChatTextAnchorV1|WholeAnswerAnchorV1>;
   research?: ResearchControls;
   ask(question: string, scope?: ResearchScope): Promise<void>;
@@ -114,50 +124,48 @@ function useConversationTurn() {
 
 function attemptText(attempt: ChatAttemptV1) {
   if (attempt.status === "completed") return attempt.answer.text;
+  if (attempt.statusMessage) return attempt.statusMessage;
   return attempt.status === "failed" ? `Failed (${attempt.code})` : attempt.status;
 }
 
 function conversationSnapshot(chat: ChatRecordV1 | undefined, options: ConversationOptions) {
   const branches = options.branches?.() ?? [];
   const marks = options.marks?.() ?? [];
-  const signature = JSON.stringify([chat, branches.map(({chat, unread}) => [chat.id, chatTitle(chat), unread, chat.parent]), marks]);
+  const signature = JSON.stringify([chat, branches.map(({chat, unread}) => [chat.id, chatTitle(chat), unread, chat.parent]), marks, options.research?.prompts?.()]);
   return { chat, branches, marks, signature };
 }
 
-function DomContent({ node }: { node: HTMLElement }) {
-  const attach = useCallback((host: HTMLDivElement | null) => { host?.replaceChildren(node); }, [node]);
-  return <div ref={attach} />;
-}
-
-function AnswerText({ messageId, text }: { messageId: string; text: string }) {
+function AnswerText({ messageId, text, citations }: { messageId: string; text: string; citations?: InlineCitations }) {
   const preview = useRef<HTMLElement>(null);
   useLayoutEffect(() => { trackMarkdownPreview(preview.current!, text); }, [text]);
-  return <article className="md-preview" data-passage-message="" data-message-id={messageId} ref={preview}><MarkdownText sourceOffsets /></article>;
+  return <article className="md-preview" data-passage-message="" data-message-id={messageId} ref={preview}><MarkdownText sourceOffsets inlineCitations={citations} /></article>;
 }
 
 function ConversationQuestion({ text }: TextMessagePartProps) {
   const { view, turn } = useConversationTurn();
-  if (!turn) return <p className="wb-sent-question">{text}</p>;
-  const { question, attempt } = turn;
-  const requests = attempt.requests;
-  return <>
-    <p className="wb-sent-question" data-passage-message="" data-message-id={question.id}>{text}</p>
+  const requests = turn?.attempt.requests;
+  return <div className="wb-question-row">
+    <p className="wb-sent-question" data-passage-message={turn ? "" : undefined} data-message-id={turn?.question.id}>{text}</p>
     {requests?.length ? <DropdownMenu.Root>
       <DropdownMenu.Trigger className="wb-raw-trigger" aria-label="Question options"><MoreHorizontalIcon size={16} /></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="wb-raw-menu" sideOffset={4}>
+        <DropdownMenu.Content className="wb-raw-menu" align="end" sideOffset={4} collisionPadding={8}>
           <DropdownMenu.Item onSelect={() => setTimeout(() => view.inspect(requests), 0)}>View raw</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root> : null}
-  </>;
+  </div>;
 }
 
 function ConversationAnswer({ text }: TextMessagePartProps) {
-  const { turn } = useConversationTurn();
-  return turn?.attempt.status === "completed"
-    ? <AnswerText messageId={turn.attempt.answer.id} text={text} />
-    : <p className="wb-reply-status">{text}</p>;
+  const { turn, view } = useConversationTurn();
+  if (turn?.attempt.status !== "completed") return <p className="wb-reply-status">{text}</p>;
+  const { id, answer, evidence } = turn.attempt;
+  const { chatId, options } = view;
+  if (evidence && chatId && options.research) return <AnswerEvidence history={evidence} text={text}
+    renderAnswer={citations => <AnswerText messageId={answer.id} text={text} citations={citations} />}
+    openSource={source => options.research!.openSource(source, chatId, id)} />;
+  return <AnswerText messageId={answer.id} text={text} />;
 }
 
 function ConversationResponseMenu() {
@@ -171,20 +179,12 @@ function ConversationResponseMenu() {
 }
 
 function ConversationReplyDetails() {
-  const { view: { chatId, branches, options, report }, turn } = useConversationTurn();
+  const { view: { branches, options, report }, turn } = useConversationTurn();
   const attempt = turn?.attempt;
   const research = options.research;
   const answer = attempt?.status === "completed" ? attempt.answer : undefined;
   const pending = attempt?.status === "queued" || attempt?.status === "running";
   const [changing, setChanging] = useState(false);
-  const evidence = useMemo(() => {
-    const history = attempt?.evidence;
-    const attemptId = attempt?.id;
-    if (!chatId || !attemptId || !research || !history || !(history.sources?.length || history.searches?.length || history.skipped?.length)) return;
-    return evidenceView(history, answer?.text ?? "", source => {
-      void research.openSource(source, chatId, attemptId).catch(report);
-    });
-  }, [attempt?.evidence, attempt?.id, answer?.text, chatId, research, report]);
 
   async function changeAttempt(action: () => Promise<void>) {
     setChanging(true);
@@ -194,7 +194,21 @@ function ConversationReplyDetails() {
   }
 
   if (!turn || !attempt) return null;
+  const prompt = research?.prompts?.().find(p => p.attemptId === attempt.id && p.request.kind === "resources");
   return <>
+    {prompt?.request.kind === "resources" && research?.decide ? <section className="wb-research-consent" aria-label="Forest search permission">
+      <p>Search other forest files for “{prompt.request.query}”?</p>
+      <details><summary>{prompt.request.paths.length} eligible files</summary>
+        <ul>{prompt.request.paths.map(path => <li key={path}>{path}</li>)}</ul>
+      </details>
+      {([["once", "Allow once"], ["tree", "Allow for this tree"], ["deny", "Skip search"]] as const).map(([kind, label]) =>
+        <button type="button" className="wb-button" key={kind} disabled={changing}
+          onClick={() => void changeAttempt(() => research.decide!(prompt.id, { kind }))}>{label}</button>)}
+    </section> : null}
+    {attempt.status === "completed" && attempt.cheatsheet ? <div className="wb-cheatsheet-result">
+      <span>{attempt.cheatsheet.relativePath.split("/").at(-1)}</span>
+      <button type="button" className="wb-source-link" onClick={() => options.open(attempt.cheatsheet!.resourceId)}>Open cheatsheet</button>
+    </div> : null}
     {answer ? branches.map(({ chat, unread }) => {
       const parent = chat.parent;
       if (parent?.kind !== "branch" || parent.anchor.messageId !== answer.id) return null;
@@ -208,7 +222,7 @@ function ConversationReplyDetails() {
       onClick={() => void changeAttempt(() => options.cancel(attempt.id))}>Cancel</button> : null}
     {!pending && !answer && options.retry ? <button type="button" className="wb-button" disabled={changing}
       onClick={() => void changeAttempt(() => options.retry!(turn.question.id, attempt.id))}>Retry</button> : null}
-    {evidence ? <DomContent node={evidence} /> : null}
+    {!answer ? <ResearchActivity history={attempt.evidence} /> : null}
   </>;
 }
 
@@ -222,19 +236,21 @@ const researchThreadComponents: ThreadComponents = {
 export function createConversation(options: ConversationOptions) {
   const panel = element("section", "wb-panel wb-chat-panel");
   const sourceBar = element("header", "wb-panel-bar");
+  let sourceLink: HTMLButtonElement | undefined;
   if (options.source) {
     const source = options.source;
     const link = button(source.relativePath, () => options.openSource ? options.openSource() : options.open(source.resourceId), "wb-source-link");
+    sourceLink = link;
     link.disabled = !!options.sourceUnavailable;
     sourceBar.append(link);
     if (link.disabled) sourceBar.append(element("span","wb-page-number","Source unavailable"));
     panel.append(sourceBar);
-  } else if (options.chat?.parent?.kind === "branch") {
-    const parentId = options.chat.parent.anchor.chatId;
+  } else if (options.summary?.parent?.kind === "branch") {
+    const parentId = options.summary.parent.anchor.chatId;
     sourceBar.append(button("Parent conversation", () => options.openSource ? options.openSource() : options.open(parentId), "wb-source-link"));
     panel.append(sourceBar);
   }
-  const anchor=options.chat?.parent?.anchor;
+  const anchor=options.summary?.parent?.anchor;
   if (anchor && "text" in anchor) {
     const excerpt=element("details","wb-ancestors");
     excerpt.append(element("summary",undefined,"Original excerpt"),element("blockquote","wb-chat-excerpt",visiblePassageText(anchor.text)));
@@ -246,12 +262,15 @@ export function createConversation(options: ConversationOptions) {
     for (const entry of options.ancestors) path.append(button(chatTitle(entry), () => options.open(entry.id), "wb-source-link"));
     sourceBar.append(path);
   }
-  if (options.chat && options.details) {
-    sourceBar.append(button("Chat details", () => options.details!(options.chat!)));
+  if (options.summary && options.details) {
+    sourceBar.append(button("Chat details", () => options.details!(options.summary!)));
     if (!panel.contains(sourceBar)) panel.prepend(sourceBar);
   }
   const container = element("div", "wb-thread-host");
-  panel.append(container);
+  const loading = element("p", "wb-reply-status", "Loading conversation…");
+  loading.setAttribute("role", "status");
+  loading.hidden = !options.summary || !!options.chat;
+  panel.append(loading, container);
   const thread = mountAssistantThread(container);
   let snapshot = conversationSnapshot(options.chat, options);
   let sending = false;
@@ -293,7 +312,7 @@ export function createConversation(options: ConversationOptions) {
     thread.render({
       messages,
       isRunning: !!chat && pending(chat),
-      isSendDisabled: sending,
+      isSendDisabled: sending || (!!options.summary && !chat),
       onSend: send,
       children: <ConversationThreadContext.Provider value={{
         chatId: chat?.id, turns, branches, options, inspect: (requests, response = false, fallback) => inspectRaw(panel, requests, response, fallback), report: showError,
@@ -411,6 +430,7 @@ export function createConversation(options: ConversationOptions) {
     highlights.length=0;
   }
   function update(chat?: ChatRecordV1) {
+    if (chat) loading.hidden = true;
     const next = conversationSnapshot(chat, options);
     if (next.signature === snapshot.signature) return;
     snapshot = next;
@@ -434,20 +454,53 @@ export function createConversation(options: ConversationOptions) {
     }
   }
   refreshHighlights();
-  return { element: panel, update, dispose() {
+  let pendingHighlights = 0;
+  const renderObserver = new MutationObserver(() => {
+    if (pendingHighlights) return;
+    pendingHighlights = requestAnimationFrame(() => {
+      pendingHighlights = 0;
+      if (!disposed) refreshHighlights();
+    });
+  });
+  renderObserver.observe(history, { childList: true, subtree: true });
+  return { element: panel, update, failed(reason: unknown) { loading.hidden = true; showError(reason); },
+    relocate(relativePath: string) { if (sourceLink) sourceLink.textContent = relativePath; }, dispose() {
     disposed = true;
+    renderObserver.disconnect();
+    cancelAnimationFrame(pendingHighlights);
     releaseKeys();
     clearHighlights(); hover.dispose();
     document.removeEventListener("selectionchange", rememberSelection);
     document.removeEventListener("pointerdown", clickAway, true);
     thread.dispose();
-  }, jump(anchor: ChatTextAnchorV1|WholeAnswerAnchorV1) {
-    const answer = passageNode(anchor.messageId);
-    if (anchor.kind==="whole-answer" && answer) { answer.scrollIntoView({block:"center"}); return; }
-    const range = answer && anchor.kind==="chat-text" && rangeOf(answer, anchor.text);
-    if (!range) { showError(new Error("Could not locate the saved parent passage.")); return; }
-    const selection = window.getSelection();
-    selection?.removeAllRanges(); selection?.addRange(range);
-    answer.scrollIntoView({ block: "nearest" });
+  }, async jump(anchor: ChatTextAnchorV1|WholeAnswerAnchorV1, pulse = false) {
+    const deadline = performance.now() + 1000;
+    while (!disposed) {
+      const answer = passageNode(anchor.messageId);
+      if (anchor.kind === "whole-answer" && answer) { answer.scrollIntoView({ block: "center" }); return true; }
+      const range = answer && anchor.kind === "chat-text" && rangeOf(answer, anchor.text);
+      if (range) {
+        if (pulse) {
+          const passage = [...range.getClientRects()].find(rect => rect.width > 0 && rect.height > 0);
+          if (passage) {
+            const viewport = history.getBoundingClientRect();
+            history.scrollBy({ top: passage.top - viewport.top - (viewport.height - passage.height) / 2 });
+          }
+          pulseRange(range);
+        }
+        else {
+          const selection = window.getSelection();
+          selection?.removeAllRanges(); selection?.addRange(range);
+          answer!.scrollIntoView({ block: "nearest" });
+        }
+        return true;
+      }
+      if (performance.now() >= deadline) {
+        if (!pulse) showError(new Error("Could not locate the saved parent passage."));
+        return false;
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    return false;
   } };
 }

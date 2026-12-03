@@ -1,6 +1,7 @@
 import { chatTitle, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
 import { button, element } from "./elements";
 import { visiblePassageText, type ChatRecordV1, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
+import type { ChatSummary } from "../../shared/chat-summary";
 
 export function anchorKey(anchor: PassageAnchorV1) {
   const where = "source" in anchor ? anchor.source.resourceId : [anchor.chatId, anchor.messageId];
@@ -19,7 +20,7 @@ export function makeDialog(root: HTMLElement, label: string) {
   return dialog;
 }
 
-export function chatDetails(root:HTMLElement, chat:ChatRecordV1, save:(label:string,marked:boolean)=>Promise<void>, renameOnly = false) {
+export function chatDetails(root:HTMLElement, chat:ChatRecordV1 | ChatSummary, save:(label:string,marked:boolean)=>Promise<void>, renameOnly = false) {
   const dialog = makeDialog(root,renameOnly ? "Rename conversation" : "Chat details");
   dialog.classList.add("wb-chat-details");
   const form = element("form");
@@ -48,7 +49,7 @@ export function chatDetails(root:HTMLElement, chat:ChatRecordV1, save:(label:str
 export function showAnnotations(root:HTMLElement, session:ForestSession,
   jump:(anchor:PassageAnchorV1)=>void, edit:(note:NoteRecordV1)=>void, open:(id:string)=>void, selection:PassageAnchorV1) {
   const dialog = makeDialog(root,"Saved passage");
-  const groups = new Map<string,{anchor:PassageAnchorV1; notes:NoteRecordV1[]; chats:ChatRecordV1[]; highlights:number}>();
+  const groups = new Map<string,{anchor:PassageAnchorV1; notes:NoteRecordV1[]; chats:ChatSummary[]; highlights:number}>();
   function group(anchor:PassageAnchorV1) {
     const key = anchorKey(anchor);
     const value = groups.get(key) ?? {anchor,notes:[],chats:[],highlights:0};
@@ -103,31 +104,4 @@ export async function confirmRemoval(root: HTMLElement, session: ForestSession, 
   });
   const cancel = button("Cancel", () => dialog.close());
   dialog.append(list, cancel, remove, message); dialog.showModal(); cancel.focus();
-}
-
-export function removalMenu(root: HTMLElement, event: MouseEvent, label: string, remove: () => void, rename?: () => void) {
-  event.preventDefault();
-  event.stopPropagation();
-  root.querySelector(".wb-removal-menu")?.remove();
-  const menu = element("div", "md-context-menu wb-removal-menu");
-  menu.setAttribute("popover", "auto");
-  menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "Saved item");
-  const action = button(label, () => { menu.hidePopover(); remove(); });
-  action.setAttribute("role", "menuitem");
-  if (rename) {
-    const edit = button("Rename conversation", () => { menu.hidePopover(); rename(); });
-    edit.setAttribute("role","menuitem"); menu.append(edit);
-    menu.addEventListener("keydown", e => {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); (document.activeElement === edit ? action : edit).focus(); }
-    });
-  }
-  menu.append(action); root.append(menu); menu.showPopover();
-  const bounds = menu.getBoundingClientRect();
-  const owner = event.currentTarget instanceof HTMLElement ? event.currentTarget.getBoundingClientRect() : bounds;
-  const x = event.clientX || owner.left, y = event.clientY || owner.bottom;
-  menu.style.left = Math.max(0, Math.min(x, innerWidth - bounds.width)) + "px";
-  menu.style.top = Math.max(0, Math.min(y, innerHeight - bounds.height)) + "px";
-  menu.addEventListener("toggle", () => { if (!menu.matches(":popover-open")) menu.remove(); });
-  menu.querySelector("button")?.focus();
 }

@@ -161,31 +161,51 @@ export interface ResearchPrompt {
   id: UUID;
   chatId: UUID;
   attemptId: UUID;
-  request: { kind: "resources"; paths: string[] } | { kind: "web"; query: string };
+  request: { kind: "resources"; paths: string[]; query?: string } | { kind: "web"; query: string };
 }
 export type ResearchDecision = { kind: "deny" | "once" | "tree" } | { kind: "web"; query: string };
 
 export type EvidenceSource =
   | { id: string; kind: "local"; anchor: SourceAnchorV1; lines?: [number, number]; excerpt?: string }
-  | { id: string; kind: "web"; title: string; url: string; excerpt: string };
+  | { id: string; kind: "chat"; anchor: ChatTextAnchorV1; title: string; excerpt: string }
+  | { id: string; kind: "unavailable"; title: string; excerpt: string; resourceId?: UUID; revision?: DocumentRevision }
+  | { id: string; kind: "web"; title: string; url: string; excerpt: string; reportedQuote?: string; section?: string };
+
+export type WebToolStatus = "dispatched" | "completed" | "failed";
+export interface WebPage { url: string; title: string; snippet?: string }
+export type WebActivity =
+  | { kind: "search"; status: WebToolStatus; queries: string[]; hits: WebPage[] }
+  | { kind: "open" | "find"; status: WebToolStatus; page: WebPage; pattern?: string };
+
+export function webUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return !!url.hostname && !url.username && !url.password;
+  } catch { return false; }
+}
 
 export interface EvidenceHistory {
   sources: EvidenceSource[];
   skipped: string[];
   searches: { query: string; status: "dispatched" | "completed" | "failed" }[];
+  webActivity?: WebActivity[];
+  toolActivity?: { label: string; status: "completed" | "skipped" | "failed" }[];
   citations: { claim: TextRange; evidenceIds: string[] }[];
 }
 
 export interface ChatRequestSnapshot {
   provider: "deepseek" | "mock";
+  endpoint?: "responses";
+  purpose?: "hosted-answer" | "local-citations" | "citation-clarification";
   prompt: string;
   body: Record<string, unknown>;
   response?: string;
 }
 
-export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; requests?: ChatRequestSnapshot[] } & (
+export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; requests?: ChatRequestSnapshot[]; statusMessage?: string } & (
   | { status: "queued" | "running" }
-  | { status: "completed"; finishedAt: string; answer: ChatMessage }
+  | { status: "completed"; finishedAt: string; answer: ChatMessage; cheatsheet?: ResourceRef }
   | { status: "failed"; finishedAt: string; code: ProviderFailure }
   | { status: "canceled" | "interrupted"; finishedAt: string }
 );
@@ -197,6 +217,7 @@ export interface ChatRecordV1 {
   parent: ChatParentV1 | null;
   label?: string;
   bookmarked?: boolean;
+  folder?: ForestRelativePath;
   turns: Array<{ question: ChatMessage; attempt: ChatAttemptV1; sourcePage?: number; scope?: ResearchScope }>;
 }
 

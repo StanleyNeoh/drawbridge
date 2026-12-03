@@ -119,25 +119,6 @@
 
 .md-workspace button:not(:where(.aui-root *)):hover:enabled { border-color: var(--muted); background: var(--canvas); }
 .md-workspace button:not(:where(.aui-root *)):disabled { color: var(--muted); cursor: default; }
-.md-context-menu {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 3px 10px #0003;
-}
-.md-context-menu button {
-  min-width: 130px;
-  text-align: left;
-  border-color: transparent;
-  font-weight: 400;
-}
-.md-context-menu button:focus-visible { outline-offset: -2px; }
-
 .md-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

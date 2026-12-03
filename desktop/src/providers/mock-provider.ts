@@ -6,6 +6,7 @@ import type {
 } from "../shared/provider-contracts";
 import { branchAnswerFixture, markdownEditsFixture } from "../shared/provider-fixtures";
 import mockChatReplies from "./mock-chat-replies.json";
+import { cheatsheetRequestPrefix } from "../research/writing/cheatsheet";
 
 function waitForReply(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -37,6 +38,8 @@ export class MockProvider implements ModelProvider {
     const prompt = instructionOf(request.messages);
     const snapshot: ChatRequestSnapshot = { provider: "mock", prompt, body: {
       messages: request.messages.map(message => ({ ...message })),
+      ...(request.forestSearch ? { forestSearch: true } : {}),
+      ...(request.contextStatus?.length ? { contextStatus: [...request.contextStatus] } : {}),
       evidence: request.evidence.map(item => item.kind === "text" ? { ...item } :
         { id: item.id, kind: item.kind, mimeType: item.mimeType, page: item.page, bytes: `[image omitted: ${item.bytes.byteLength} bytes]` }),
     } };
@@ -52,14 +55,23 @@ export class MockProvider implements ModelProvider {
     const code = failure(question);
     if (code) return { status: "failed", code };
     if (JSON.stringify(request) === JSON.stringify(branchAnswerFixture.request)) return structuredClone(branchAnswerFixture.reply);
+    if (question.startsWith(cheatsheetRequestPrefix)) {
+      const title = JSON.parse(question.slice(cheatsheetRequestPrefix.length).split("\n", 1)[0]);
+      const terms: string[] = title.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? [];
+      const sentences = [...new Set(request.messages.filter(message => message.role === "assistant")
+        .flatMap(message => message.text.replace(/<\/?focus>/g, "").split(/(?<=[.!?])\s+|\n+/)).map(line => line.trim()).filter(Boolean))];
+      const relevant = sentences.filter(line => terms.some(term => line.toLowerCase().includes(term)));
+      const excerpts = request.evidence.find(item => item.kind === "text");
+      const markdown = "## Conversation summary (unverified)\n\n" + (relevant.length ? relevant : sentences).slice(0, 8).map(line => "- " + line).join("\n") +
+        (excerpts?.kind === "text" ? "\n\n## Saved source\n\n" + excerpts.text.replace(/<\/?focus>/g, "").split("\n").map(line => "> " + line).join("\n") : "");
+      return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations: [],
+        toolCalls: [{ name: "create_cheatsheet", title, markdown }] } } };
+    }
 
     // The persisted transcript keeps retries and reopened conversations deterministic.
     const previousAnswers = request.messages.filter(message => message.role === "assistant").length;
     const sample = mockChatReplies[previousAnswers % mockChatReplies.length];
     const lead = `Mock response to “${question}”.\n\n${sample}`;
-    if (question.startsWith("/suggest-search ") && !request.evidence.some(item => item.id.startsWith("web-"))) {
-      return { status: "completed", answer: { text: lead, citations: [], suggestedSearch: question.slice(16).trim() } };
-    }
     const excerpt = request.evidence.find(item => item.kind === "text" && item.text.trim());
     const image = request.evidence.find(item => item.kind === "image");
     if (!excerpt && image) return { status: "completed", answer: { text: lead + "\n\nThe mock model cannot interpret the selected page image.", citations: [] } };

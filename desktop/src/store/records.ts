@@ -134,6 +134,10 @@ export function chat(value: unknown): ChatRecordV1 {
   parseUuid(value.treeId);
   check(value.label === undefined || typeof value.label === "string");
   check(value.bookmarked === undefined || typeof value.bookmarked === "boolean");
+  if (value.folder !== undefined) {
+    check(value.parent === null);
+    parseForestRelativePath(value.folder);
+  }
   if (value.parent !== null) {
     object(value.parent);
     const location = anchor(value.parent.anchor);
@@ -149,6 +153,7 @@ export function chat(value: unknown): ChatRecordV1 {
     const attempt = turn.attempt;
     parseUuid(attempt.id);
     check(typeof attempt.startedAt === "string");
+    check(attempt.statusMessage === undefined || typeof attempt.statusMessage === "string");
     if (attempt.requests !== undefined) {
       check(Array.isArray(attempt.requests));
       for (const snapshot of attempt.requests) {
@@ -160,7 +165,10 @@ export function chat(value: unknown): ChatRecordV1 {
     }
     if (attempt.status === "queued" || attempt.status === "running") continue;
     check(typeof attempt.finishedAt === "string");
-    if (attempt.status === "completed") message(attempt.answer);
+    if (attempt.status === "completed") {
+      message(attempt.answer);
+      if (attempt.cheatsheet !== undefined) check(parseResourceRef(attempt.cheatsheet).kind === "markdown");
+    }
     else if (attempt.status === "failed") check(typeof attempt.code === "string" && ["invalid-key", "timeout", "rate-limit", "unavailable"].includes(attempt.code));
     else check(attempt.status === "interrupted" || attempt.status === "canceled");
   }

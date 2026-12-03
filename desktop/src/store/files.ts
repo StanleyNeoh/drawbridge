@@ -42,6 +42,24 @@ export class ForestFiles {
     return readdir(await this.resolvePath(name), { withFileTypes: true });
   }
 
+  async stat(name: string) {
+    return lstat(await this.resolvePath(name), { bigint: true });
+  }
+
+  async createDirectory(name: string) {
+    await mkdir(await this.resolvePath(name, true));
+  }
+
+  async move(from: string, to: string) {
+    const source = await this.resolvePath(from);
+    const destination = await this.resolvePath(to, true);
+    try {
+      await lstat(destination);
+      throw new Error("That destination is occupied");
+    } catch (error) { if (!missing(error)) throw error; }
+    await rename(source, destination);
+  }
+
   async read(name: string) {
     const path = await this.resolvePath(name);
     const file = await open(path, "r");

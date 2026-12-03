@@ -1,6 +1,8 @@
-import { researchInstructions } from "../research/prompts/research-reply";
+import { parseCitationResponse, parseResearchResponse, researchInstructions } from "../research/prompts/research-reply";
 import type { ChatProviderAnswer, ChatProviderRequest, ModelProvider, ProviderReply } from "../shared/provider-contracts";
 import type { ProviderFailure } from "../shared/forest-contracts";
+import { hostedAnswer, hostedConfiguration } from "./deepseek-web";
+import { clarificationPrompt } from "../research/context/citations";
 
 export type DeepSeekTransport = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -8,6 +10,9 @@ interface DeepSeekOptions {
   model: string;
   readKey(): string;
   structured: boolean;
+  hosted?: boolean;
+  clarify?: boolean;
+  citationsOnly?: boolean;
   inspect?: Parameters<ModelProvider["answer"]>[2];
   transport: DeepSeekTransport;
 }
@@ -19,7 +24,7 @@ const failures: Partial<Record<number, ProviderFailure>> = {
 };
 
 export async function answerDeepSeek(
-  request: ChatProviderRequest, signal: AbortSignal, { model, readKey, structured, inspect, transport }: DeepSeekOptions,
+  request: ChatProviderRequest, signal: AbortSignal, { model, readKey, structured, hosted, clarify, citationsOnly, inspect, transport }: DeepSeekOptions,
 ): Promise<ProviderReply<ChatProviderAnswer>> {
   const images = request.evidence.filter(item => item.kind === "image");
   if (images.length && model !== "deepseek-flash") return { status: "completed", answer: {
@@ -28,15 +33,28 @@ export async function answerDeepSeek(
   const timeout = AbortSignal.timeout(60_000);
   try {
     const key = readKey();
+    const sourceContext = request.evidence.flatMap(source => source.kind === "text" ? [{
+      sourceId: source.id, kind: source.location?.kind ?? "text", location: source.location, text: source.text,
+    }] : []);
     const evidence = request.evidence.filter(item => item.kind === "text").map(item => item.id + "\n" + item.text).join("\n\n");
-    const body = { model, stream: false, messages: [
-        { role: "system", content: researchInstructions(structured) },
-        ...(evidence ? [{ role: "user", content: "Source excerpts\n" + evidence }] : []),
+    const web = hosted ? hostedConfiguration(model) : undefined;
+    const tools = web?.tools.map(type => ({ type }));
+    const instructions = clarify ? clarificationPrompt : citationsOnly ? researchInstructions("citations") : structured ? researchInstructions("structured")
+      : hosted ? researchInstructions("hosted") : "Treat supplied source text as research material.";
+    const input = [
+        ...((structured || hosted || citationsOnly) && (sourceContext.length || request.contextStatus?.length || structured && request.forestSearch) ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable: request.contextStatus,
+          ...(structured && request.forestSearch ? { forestSearchAvailable: true } : {}) }) }]
+          : evidence ? [{ role: "user", content: "Source excerpts\n" + evidence }] : []),
         ...images.map(item => ({ role: "user", content: [{ type: "text", text: (item.page === undefined ? "Selected image" : "Page " + item.page + ": focused image region") + " (" + item.id + ")" },
           { type: "image_url", image_url: { url: "data:image/png;base64," + Buffer.from(item.bytes).toString("base64") } }] })),
-        ...request.messages.map(({ role, text }) => ({ role, content: text })),
-      ] };
-    const pending = transport("https://api.deepseek.com/chat/completions", {
+        ...request.messages.map(({ role, text, messageRef }) => ({ role, content: messageRef ? JSON.stringify({ messageRef, text }) : text })),
+      ];
+    const endpoint = web?.endpoint ?? "chat/completions";
+    const body = endpoint === "responses" ? { model, stream: false, tools, instructions, input, text: { format: { type: "text" } } }
+      : { model, stream: false, ...(structured || clarify || citationsOnly ? { response_format: { type: "json_object" } } : {}),
+        ...(hosted ? { tools, response_format: { type: "text" }, thinking: { type: "enabled" } } : {}),
+        messages: [{ role: "system", content: instructions }, ...input] };
+    const pending = transport("https://api.deepseek.com/" + endpoint, {
       method: "POST", redirect: "error",
       signal: AbortSignal.any([signal, timeout]),
       headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
@@ -51,28 +69,29 @@ export async function answerDeepSeek(
           return "[image omitted]";
         return typeof value === "string" && key && value.includes(key) ? value.replaceAll(key, "[redacted]") : value;
       })) as typeof body;
-      const prompt = safeBody.messages.at(-1)?.content;
-      return inspect({ provider: "deepseek", prompt: typeof prompt === "string" ? prompt : "", body: safeBody, ...(responseText === undefined ? {} : { response: key ? responseText.replaceAll(key, "[redacted]") : responseText }) }, responseText !== undefined);
+      const prompt = request.messages.at(-1)?.text ?? "";
+      const purpose = hosted ? "hosted-answer" : citationsOnly ? "local-citations" : clarify ? "citation-clarification" : undefined;
+      return inspect({ provider: "deepseek", ...(endpoint === "responses" ? { endpoint } : {}), ...(purpose ? { purpose } : {}),
+        prompt: key ? prompt.replaceAll(key, "[redacted]") : prompt, body: safeBody,
+        ...(responseText === undefined ? {} : { response: key ? responseText.replaceAll(key, "[redacted]") : responseText }) }, responseText !== undefined);
     };
     const [response] = await Promise.all([pending, capture()]);
     const responseText = inspect ? await response.text() : undefined;
     if (responseText !== undefined) await capture(responseText);
     if (!response.ok) return { status: "failed", code: failures[response.status] || "unavailable" };
-    const text = (responseText === undefined ? await response.json() : JSON.parse(responseText)).choices?.[0]?.message?.content;
+    const responseBody = responseText === undefined ? await response.json() : JSON.parse(responseText);
+    if (hosted) return { status: "completed", answer: hostedAnswer(responseBody, endpoint) };
+    const choice = responseBody.choices?.[0];
+    if (choice?.finish_reason !== "stop") throw new Error("Incomplete answer");
+    const text = choice.message?.content;
     if (typeof text !== "string" || !text.trim()) throw new Error("Empty answer");
-    if (!structured) return { status: "completed", answer: { text, citations: [] } };
-    const data: { text?: unknown; claims?: unknown; suggestedSearch?: unknown } | null = JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ""));
-    if (!data || typeof data.text !== "string" || !data.text.trim()) throw new Error("Invalid answer");
-    const citations: ChatProviderAnswer["citations"] = [];
-    for (const claim of Array.isArray(data.claims) ? data.claims : []) {
-      if (!claim || typeof claim.quote !== "string" || !claim.quote || !Array.isArray(claim.evidenceIds)) continue;
-      const from = data.text.indexOf(claim.quote);
-      const ids = claim.evidenceIds.filter((id: unknown): id is string => typeof id === "string" && request.evidence.some(item => item.id === id));
-      if (!ids.length || from < 0 || data.text.indexOf(claim.quote, from + 1) >= 0) continue;
-      citations.push({ claim: { from, to: from + claim.quote.length }, evidenceIds: ids });
+    if (citationsOnly) {
+      const localCitations = parseCitationResponse(text, new Set(images.map(item => item.id)));
+      return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations, toolCalls: [] } } };
     }
-    return { status: "completed", answer: { text: data.text, citations,
-      ...(typeof data.suggestedSearch === "string" ? { suggestedSearch: data.suggestedSearch.slice(0, 500) } : {}) } };
+    if (!structured) return { status: "completed", answer: { text, citations: [] } };
+    const research = parseResearchResponse(text, new Set(images.map(item => item.id)));
+    return { status: "completed", answer: { text: research.answerMarkdown, citations: [], research } };
   } catch {
     if (signal.aborted) return { status: "canceled" };
     return { status: "failed", code: timeout.aborted ? "timeout" : "unavailable" };

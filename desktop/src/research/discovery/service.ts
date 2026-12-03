@@ -1,17 +1,8 @@
-import { chatLink, parseForestRelativePath, parseUuid, type ChatRecordV1, type ChatTextAnchorV1, type TreeRecordV1 } from "../../shared/forest-contracts";
+import { parseForestRelativePath, parseUuid, type TreeRecordV1 } from "../../shared/forest-contracts";
 import type { ForestStore } from "../../store/forest-store";
+import { searchForest } from "./index-data";
 
 type LibraryTree = TreeRecordV1 & { libraryFolder?: string; titleOrigin?: "manual" | "generated" };
-
-export function parseRasterise(command: string) {
-  const match = /^\/rasterise\s+(.+?)\s+as\s+(?:"([^"]+)"|(.+))$/is.exec(command.trim());
-  if (!match) throw new Error('Use /rasterise <topic> as <filename.md>.');
-  const topic = match[1].trim();
-  const filename = parseForestRelativePath((match[2] ?? match[3]).trim());
-  if (!/\.md$/i.test(filename)) throw new Error("Choose a .md filename");
-  if (!topic || topic.length > 1000) throw new Error("Enter a topic of up to 1,000 characters");
-  return { topic, filename };
-}
 
 export function markdownChatLinks(text: string) {
   const links = new Set<string>();
@@ -21,66 +12,17 @@ export function markdownChatLinks(text: string) {
   return [...links];
 }
 
-async function branchAnswers(store: ForestStore, current: ChatRecordV1) {
-  const visited = new Set<string>();
-  const segments: string[][] = [];
-  let chat = current;
-  let stop: ChatTextAnchorV1 | undefined;
-  while (true) {
-    if (visited.has(chat.id) || chat.treeId !== current.treeId) throw new Error("Invalid conversation ancestry");
-    visited.add(chat.id);
-    const answers: string[] = [];
-    let reached = !stop;
-    for (const turn of chat.turns) {
-      if (turn.attempt.status !== "completed") continue;
-      const answer = turn.attempt.answer;
-      answers.push(answer.text);
-      if (stop && answer.id === stop.messageId) {
-        if (answer.revision !== stop.revision || answer.text.slice(stop.text.from, stop.text.to) !== stop.text.quote)
-          throw new Error("The saved branch point has changed");
-        reached = true;
-        break;
-      }
-    }
-    if (!reached) throw new Error("The saved branch point is unavailable");
-    segments.push(answers);
-    if (chat.parent?.kind !== "branch") break;
-    stop = chat.parent.anchor;
-    chat = await store.readChat(stop.chatId);
-  }
-  return { answers: segments.reverse().flat(), source: chat.parent?.kind === "source" ? chat.parent.anchor : undefined };
-}
-
-function summarize(answers: string[], topic: string) {
-  const words = new Set(topic.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? []);
-  const sentences = [...new Set(answers.flatMap(answer => answer.split(/(?<=[.!?])\s+|\n+/)).map(line => line.trim()).filter(Boolean))];
-  const ranked = sentences.map((sentence, index) => ({
-    sentence, index, score: [...words].filter(word => sentence.toLowerCase().includes(word)).length,
-  })).sort((a, b) => b.score - a.score || a.index - b.index);
-  const relevant = ranked.some(line => line.score > 0) ? ranked.filter(line => line.score > 0) : ranked;
-  return relevant.slice(0, 8).sort((a, b) => a.index - b.index).map(line => "- " + line.sentence).join("\n");
-}
-
 export class DiscoveryService {
   constructor(private readonly store: ForestStore) {}
 
-  async rasterise(chatId: string, command: string) {
-    const { topic, filename } = parseRasterise(command);
-    const chat = await this.store.readChat(parseUuid(chatId));
-    const { answers, source } = await branchAnswers(this.store, chat);
-    if (!answers.length) throw new Error("A completed conversation answer is required");
-    const lines = ["# " + topic.replace(/\s+/g, " "), "", "## Conversation summary (unverified)", "", summarize(answers, topic), ""];
-    if (source) {
-      const location = source.source.relativePath + ("pageIndex" in source ? ", page " + (source.pageIndex + 1) : "");
-      lines.push("## Saved source", "", location, "");
-      if ("text" in source) lines.push(...source.text.quote.split(/\r?\n/).map(line => "> " + line), "");
-    }
-    lines.push("[Source conversation](" + chatLink(chat.id) + ")", "");
-    return this.store.createMarkdown(filename, lines.join("\n"));
+  async search(query: string, resourceId: string, kind: string, unavailable: boolean) {
+    if (typeof query !== "string" || query.length > 1000) throw new Error("Enter a search of up to 1,000 characters");
+    if (!query.trim()) return [];
+    return searchForest(await this.store.snapshot(), query, resourceId, kind, unavailable);
   }
 
   async cheatsheetLinks() {
-    const snapshot = await this.store.snapshot();
+    const snapshot = await this.store.explorerSnapshot();
     const chats = new Set<string>(snapshot.chats.map(chat => chat.id));
     const available = new Set(snapshot.availableResourceIds);
     const results: { resourceId: string; chatId: string }[] = [];

@@ -44,9 +44,19 @@ async function launch() {
   const page = await app.firstWindow();
   page.setDefaultTimeout(7000);
   page.on("pageerror", error => errors.push(String(error)));
+  await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim());
   return page;
 }
 function button(page, name) { return page.getByRole("button", { name, exact:true }); }
+async function verifyRegionContext(page, scan) {
+  await page.keyboard.press("Shift+F10");
+  const menu = page.getByRole("menu", { name: "Selected passage" });
+  assert.equal(await menu.getByRole("menuitem", { name: "Add note" }).evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await menu.getByRole("menuitem", { name: "Explain this" }).evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await scan.locator(".wb-reader-page").evaluate(node => node === document.activeElement), true);
+}
 async function send(page, question) {
   await page.getByRole("textbox", {name:"Question",exact:true}).fill(question);
   await button(page,"Send question").click();
@@ -111,7 +121,15 @@ try {
   await app.evaluate(({dialog}, root) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[root]}); }, folder);
   await button(page,"Open forest").click();
   await button(page,"two-columns.pdf").click();
-  if(process.argv.includes("--focus")) {
+  if (process.argv.includes("--region-menu")) {
+    await button(page, "mixed-scan.pdf").click();
+    const scan = page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true });
+    const chart = await selectScannedChart(page, scan);
+    await verifyRegionContext(page, scan);
+    await annotate(page, "Add note", "Chart region", chart);
+    await button(page, "Note · Chart region").waitFor();
+    console.log("PDF image region: keyboard menu, vertical navigation, focus restoration, and retained region passed.");
+  } else if(process.argv.includes("--focus")) {
     await page.getByRole("region",{name:"papers/two-columns.pdf"}).waitFor(); await verifyBackground(page);
     console.log("Background focus and unread passed.");
   } else {
@@ -178,6 +196,7 @@ try {
   await button(page,"mixed-scan.pdf").click();
   const scan=page.getByRole("region",{name:"papers/mixed-scan.pdf",exact:true});
   const chart = await selectScannedChart(page, scan);
+  await verifyRegionContext(page, scan);
   await annotate(page,"Add note","Chart and median equation.", chart);
   await button(scan,"Ask about source").click();
   await page.getByRole("tabpanel",{name:"Source chat",exact:true}).waitFor();
@@ -247,6 +266,7 @@ try {
     view.dispatch({selection:{anchor:from,head:from+quote.length},scrollIntoView:true});view.focus();
   },markdownQuote);
   await editor.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Explain this", exact: true }).click();
   const passage = page.getByRole("dialog",{name:"Selected passage"});
   await passage.getByLabel("Note or question").fill("Which experiment is this?");
   await button(passage,"Explain this").click();

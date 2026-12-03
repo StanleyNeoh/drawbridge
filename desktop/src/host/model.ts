@@ -48,27 +48,38 @@ export function modelSettings(
     settings = next;
     return status();
   }
-  function answer(request: ChatProviderRequest, signal: AbortSignal, structured: boolean, inspect?: Parameters<ModelProvider["answer"]>[2]) {
+  function answer(request: ChatProviderRequest, signal: AbortSignal, mode: "structured" | "plain" | "hosted" | "clarification" | "citations", inspect?: Parameters<ModelProvider["answer"]>[2]) {
     if (settings.model === "mock") return mock.answer(request, signal, inspect);
     return answerDeepSeek(request, signal, {
       model: settings.model,
       readKey: () => safeStorage.decryptString(Buffer.from(settings.encrypted, "base64")),
-      structured, inspect, transport,
+      structured: mode === "structured", hosted: mode === "hosted", clarify: mode === "clarification", citationsOnly: mode === "citations", inspect, transport,
     });
   }
   const propose: ModelProvider["propose"] = async (request: MarkdownProviderRequest, signal: AbortSignal) => {
     if (settings.model === "mock") return mock.propose(request, signal);
-    const reply = await answer(markdownEditRequest(request), signal, false);
+    const reply = await answer(markdownEditRequest(request), signal, "plain");
     if (reply.status !== "completed") return reply;
     return parseMarkdownEdits(reply.answer.text, request.document);
   };
   async function complete(prefix: unknown) {
     if (typeof prefix !== "string" || prefix.length > 800) throw new Error("Invalid writing context");
     if (settings.model === "mock") return prefix.trimEnd().endsWith(":") ? " a source-backed example." : " This follows from the source evidence.";
-    const reply = await answer(continuationRequest(prefix), new AbortController().signal, false);
+    const reply = await answer(continuationRequest(prefix), new AbortController().signal, "plain");
     if (reply.status !== "completed") throw new Error("Writing suggestion unavailable");
     return reply.answer.text.slice(0, 300);
   }
-  const provider: ModelProvider = { answer: (request, signal, inspect) => answer(request, signal, true, inspect), propose };
+  const hosted: ModelProvider["answer"] = (request, signal, inspect) => answer(request, signal, "hosted", inspect);
+  const cite: NonNullable<ModelProvider["citeAnswer"]> = async (request, finalMarkdown, signal, inspect) => {
+    const reply = await answer({ ...request, messages: [...request.messages, { role: "user", text: JSON.stringify({ finalMarkdown }) }] }, signal, "citations", inspect);
+    return reply.status === "completed" ? reply.answer.research?.localCitations ?? [] : [];
+  };
+  const clarify: NonNullable<ModelProvider["clarifyCitation"]> = async (request, signal, inspect) => {
+    const reply = await answer({ messages: [{ role: "user", text: JSON.stringify(request) }], evidence: [] }, signal, "clarification", inspect);
+    return reply.status === "completed" ? reply.answer.text : undefined;
+  };
+  const provider: ModelProvider = { answer: (request, signal, inspect) => answer(request, signal, "structured", inspect),
+    get answerHosted() { return settings.model === "mock" ? undefined : hosted; }, get citeAnswer() { return settings.model === "mock" ? undefined : cite; },
+    get clarifyCitation() { return settings.model === "mock" ? undefined : clarify; }, propose };
   return { status, configure, complete, provider };
 }

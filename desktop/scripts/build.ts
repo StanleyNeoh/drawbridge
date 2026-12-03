@@ -1,5 +1,5 @@
 import path from "node:path";
-import { cp } from "node:fs/promises";
+import { cp, mkdir } from "node:fs/promises";
 
 const desktop = path.resolve(import.meta.dir, "..");
 
@@ -14,8 +14,14 @@ export async function buildDesktop(output = desktop) {
     naming: "[name].cjs",
   });
   if (!host.success) throw new AggregateError(host.logs, "Could not build forest services");
-  const examplePaper = "Returning to a source.pdf";
-  await cp(path.join(desktop, "assets", examplePaper), path.join(hostDist, examplePaper));
+  const exampleForest = path.join(hostDist, "example-forest");
+  await mkdir(exampleForest, { recursive: true });
+  const examplePapers = [
+    ["Returning to a source.pdf", "Returning to a source.pdf"],
+    ["NIPS-2017-attention-is-all-you-need-Paper.pdf", "Attention Is All You Need.pdf"],
+  ] as const;
+  await Promise.all(examplePapers.map(([asset, filename]) =>
+    cp(path.join(desktop, "assets", asset), path.join(exampleForest, filename))));
 
   const dist = path.join(output, "dist");
   const result = await Bun.build({

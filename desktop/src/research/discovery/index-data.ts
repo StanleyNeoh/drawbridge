@@ -1,4 +1,5 @@
 import type { ChatRecordV1, ForestManifestV1, PassageAnchorV1, UUID } from "../../shared/forest-contracts";
+import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 
 type Snapshot = { forest: ForestManifestV1; chats: ChatRecordV1[]; availableResourceIds: string[] };
 export type MatchKind = "Tree title" | "Chat title" | "Opening question" | "Question" | "Answer" | "Excerpt";
@@ -52,12 +53,12 @@ export function searchForest(session: Snapshot, query: string, resourceId = "", 
   return matches;
 }
 
-export function forestGraph(session: Snapshot, links: Link[]) {
+export function forestGraph(session: Omit<Snapshot, "chats"> & { chats: (ChatRecordV1 | ChatSummary)[] }, links: Link[]) {
   const available = new Set(session.availableResourceIds);
   const nodes = [
     ...session.forest.resources.map(file => ({ id: file.resourceId, kind: file.kind,
       label: file.relativePath, unavailable: !available.has(file.resourceId) })),
-    ...session.chats.map(chat => ({ id: chat.id, kind: "chat", label: chat.label ?? chat.turns[0]?.question.text ?? "Conversation", unavailable: false })),
+    ...session.chats.map(chat => ({ id: chat.id, kind: "chat", label: chatTitle(chat), unavailable: false })),
   ];
   const ids = new Set<string>(nodes.map(node => node.id));
   const edges: { source: string; target: string; label: string; anchor?: PassageAnchorV1 }[] = [];

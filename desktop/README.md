@@ -8,7 +8,7 @@ Extract the entire ZIP to a writable local folder and open `Drawbridge.exe` from
 
 ## Open or move a forest
 
-Choose **Open forest** and select a local folder containing Markdown files or PDFs. Use **Open example paper** to try the workbench with a bundled PDF in its own forest. Home lists the most recent forest and lets you resume it. Click **Drawbridge** in the title bar to return to Home.
+Choose **Open forest** and select a local folder containing Markdown files or PDFs. Use **Open example paper** to open the bundled reading guide and *Attention Is All You Need*. Home lists the most recent forest and lets you resume it. Click **Drawbridge** in the title bar to return to Home.
 
 To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and `.chats`. Use **Open forest** to open the copy, then check source links and saved conversations. The copied forest carries notes, screenshots, conversations, and source context settings. Drawbridge stores its window layout, recent forest, appearance, and DeepSeek settings in your Windows profile. Set up the provider again when opening the forest under a fresh profile.
 
@@ -18,13 +18,13 @@ Open **Appearance settings** (the gear in the top bar) to choose **Light** or **
 
 Drag tabs to split or rearrange the workbench. With a tab active, **Ctrl+Alt+Right** docks it to the right and **Ctrl+Alt+Down** docks it below. Drag a divider or press **Alt+Shift+Arrow** to resize the active group.
 
-Expand a document in Explorer to see its notes, highlights and conversations. **source** marks a conversation about the whole document. **anchored** marks a conversation linked to a passage. Standalone chats appear at the root. Hover over a saved passage to preview its contents. Right-click a conversation in Explorer to rename it or preview its deletion.
+Expand a document in Explorer to see its notes, highlights and conversations. **source** marks a conversation about the whole document. **anchored** marks a conversation linked to a passage. Right-click Explorer to add a file or folder. Drag files, folders, and standalone chats between folders or onto the Explorer background to move them to the root. Hover over a saved passage to preview its contents. Right-click a conversation in Explorer to rename it or preview its deletion.
 
 Press **Enter** to send and **Shift+Enter** for a new line. Assistant replies display Markdown and math. You can branch from selected words in a formatted reply.
 
 ## Research in a forest
 
-Open a PDF, select a passage and right-click. Enter a note and choose **Add note**, or leave it blank to save a highlight. Type a question and choose **Explain this** to start an anchored conversation. Select text in an answer to branch. Use the source or parent button to jump back. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to move or rename trees.
+Open a PDF, select a passage and right-click. Choose **Add note**, then enter a note or submit an empty field to save a highlight. Choose **Explain this** and enter a question to start an anchored conversation. Select text in an answer to branch. Use the source or parent button to jump back. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to move or rename trees.
 
 On an image-only scan, choose **Select region** and drag around the relevant material. You can save the region with a note or ask about its contents with **DeepSeek Flash**. Drawbridge saves the selected crop as a PNG under `.meta/screenshots`. Whole-source text search and excerpts use the PDF's existing text layer. [DeepSeek Flash image capabilities](https://api-docs.deepseek.com/guides/vision/)
 
@@ -34,9 +34,9 @@ In Markdown Edit mode, select text, right-click it, and choose **Add task**. **S
 
 The default **Local mock** supplies synthetic answers in the app. For hosted answers, open **Appearance settings** (the gear), enter a **DeepSeek API key**, select **DeepSeek Flash** or **DeepSeek V4 Pro**, and choose **Save model**. Check the active model in the toolbar. Windows encryption protects the saved key in your Windows profile. Select **Local mock** and save to return to local answers. [Electron credential storage](https://www.electronjs.org/docs/latest/api/safe-storage)
 
-In the gear menu, set **Pages before** and **Pages after** under **Source context**. A value of zero includes the current PDF page. Drawbridge numbers the pages and marks selected text inside the source. The model can request a search of English Wikipedia when it needs web evidence. Flash can also receive a selected image crop. Markdown task requests send the active document and your edit instruction. [DeepSeek chat API](https://api-docs.deepseek.com/)
+In the gear menu, set **Pages before** and **Pages after** under **Source context**. A value of zero includes the current PDF page. DeepSeek can request more pages or Markdown lines within the allowed scope. When the model asks to search other forest files, the chat shows the eligible files and asks for permission. DeepSeek runs hosted web searches when it chooses to use them. Select a citation in the answer to see its source and jump to the saved passage or open the original website. Expand **Activity** to see searches and opened pages. Flash can also receive a selected image crop. Markdown task requests send the active document and your edit instruction. [DeepSeek Web Tools](https://api-docs.deepseek.com/guides/web_tools/)
 
-Choose **View raw** from a question?s or reply?s three-dot menu to inspect the captured request or response. Request captures omit authentication headers and replace image bytes with a marker. The forest retains these captures when you copy it.
+Choose **View raw** from the three-dot menu on a question or reply to inspect captured requests and responses. Request captures omit authentication headers and replace image bytes with a marker. The forest retains these captures when you copy it.
 
 ## Recover work
 
@@ -80,6 +80,7 @@ bun run smoke
 bun run smoke:reader
 bun run smoke:discovery
 bun scripts/research-smoke.mjs
+bun scripts/research-tools-smoke.mjs
 bun run package:windows --zip
 bun run smoke:release 'C:\path\to\Drawbridge.exe'
 ```

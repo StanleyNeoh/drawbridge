@@ -99,9 +99,11 @@
   background: var(--canvas);
 }
 
-.wb-tree { display: grid; gap: 3px; }
-.wb-node-head { display: flex; align-items: center; min-width: 0; }
-.wb-node-toggle { flex: 0 0 18px; align-self: stretch; color: var(--muted); border: 0; background: transparent; cursor: pointer; }
+.wb-tree { display: grid; gap: 3px; --wb-toggle-width: 18px; --wb-kind-width: 50px; }
+.wb-node-head { display: grid; grid-template-columns: var(--wb-toggle-width) minmax(0, 1fr); }
+.wb-node-head > .wb-tree-item { grid-column: 2; }
+.wb-node-head .wb-kind { flex: 0 0 var(--wb-kind-width); padding-inline: 0; }
+.wb-node-toggle { grid-column: 1; color: var(--muted); border: 0; background: transparent; cursor: pointer; }
 .wb-node-toggle:hover { background: var(--wb-hover); }
 .wb-node-children { margin-inline-start: 10px; padding-inline-start: 3px; border-inline-start: 1px solid var(--line); }
 .wb-tree-bookmark { margin-inline-start: auto; }
@@ -109,21 +111,42 @@
 .wb-tree-title {
   margin: 0 7px 5px;
   color: var(--ink, #202b39);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wb-tree-title h2 {
+  margin: 0;
   font-size: 13px;
   font-weight: 700;
 }
+.wb-tree-directory { color: var(--muted); font-size: 11px; user-select: text; }
 
 .wb-folder > summary {
-  padding: 2px 7px;
+  display: grid;
+  grid-template-columns: calc(var(--wb-toggle-width) + 8px + var(--wb-kind-width) + 7px) minmax(0, 1fr);
+  align-items: center;
+  min-height: 24px;
+  padding-block: 2px;
   border-radius: 4px;
-  color: var(--muted, #566579);
+  color: var(--ink);
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
 }
 
 .wb-folder > summary:hover { background: var(--wb-hover); }
-.wb-folder > summary::marker { color: var(--muted); }
+.wb-folder > summary::before { content: "▸"; justify-self: start; width: var(--wb-toggle-width); text-align: center; color: var(--muted); }
+.wb-folder[open] > summary::before { content: "▾"; }
+.wb-folder-label { overflow-wrap: anywhere; }
+.wb-explorer[data-drop-target], .wb-folder[data-drop-target] > summary {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--wb-selected);
+}
 
 .db-workbench .wb-tree-item,
 .db-workbench .wb-graph-link {
@@ -411,8 +434,7 @@
 .wb-icon-right::before { inset: 0 0 0 auto; width: 5px; }
 .wb-icon-below::before { inset: auto 0 0; height: 4px; }
 
-.wb-folder > .wb-folder { margin-inline-start: 10px; border-inline-start: 1px solid var(--line); }
-.wb-folder > .wb-tree-item { padding-inline-start: 16px; }
+.wb-folder > :not(summary) { margin-inline-start: 10px; padding-inline-start: 3px; border-inline-start: 1px solid var(--line); }
 .wb-icon-new-chat { border-radius: 3px 3px 3px 0; }
 .wb-icon-new-chat::before { inset: 2px 6px; }
 .wb-icon-new-chat::after { content: ""; position: absolute; inset: 4px 3px; background: currentColor; }
@@ -449,6 +471,18 @@
 .wb-reader-mark,.wb-region-box { position: absolute; display: block; border: 0; border-bottom: 2px solid #ad7400; padding: 0; background: #ffc84842; }
 button.wb-reader-mark { pointer-events: auto; cursor: pointer; }
 .wb-active-mark, .wb-region-box { background: #437fd23d; border: 1px solid #3470bc; pointer-events: none; }
+@property --wb-evidence-opacity { syntax: "<number>"; inherits: true; initial-value: 0; }
+@keyframes wb-evidence-pulse {
+  0% { --wb-evidence-opacity: .25; }
+  18% { --wb-evidence-opacity: .64; }
+  100% { --wb-evidence-opacity: 0; }
+}
+.wb-range-pulsing, .wb-region-pulsing { animation: wb-evidence-pulse 3s ease-out both; }
+::highlight(wb-evidence-pulse) { background-color: rgb(255 190 56 / var(--wb-evidence-opacity)); }
+.wb-reader-mark.wb-region-pulsing { background: rgb(255 190 56 / var(--wb-evidence-opacity)); border-color: transparent; }
+@media (prefers-reduced-motion: reduce) {
+  .wb-range-pulsing, .wb-region-pulsing { animation: none; --wb-evidence-opacity: .4; }
+}
 .wb-select-region { cursor: crosshair; touch-action: none; user-select: none; }
 .wb-select-region :is(.wb-text-layer,.wb-reader-marks) { pointer-events: none; }
 .wb-note-dialog { color: var(--ink); background: var(--surface); border: 1px solid var(--line); padding: 12px; }
@@ -463,7 +497,21 @@ button.wb-reader-mark { pointer-events: auto; cursor: pointer; }
 .wb-note-dialog h2 { margin-bottom: 8px; }
 .wb-chat-details { width: min(340px, 82vw); }
 .wb-chat-details form { grid-template-columns: minmax(0,1fr); gap: 12px; }
+.wb-history .aui-user-message-content { background: transparent; padding: 0; }
+.wb-question-row { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.wb-cheatsheet-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
 .wb-sent-question, .wb-reply-status { margin: 0; white-space: pre-wrap; }
+.wb-sent-question {
+  min-width: 0;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--wb-selected);
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .wb-sent-passage { margin: 8px 0 0; white-space: pre-wrap; font: inherit; color: var(--muted); }
 .wb-request-inspect { margin-top: 4px; }
 .wb-request-dialog { width: min(680px,85vw); }
@@ -487,7 +535,9 @@ button.wb-reader-mark { background: hsl(var(--mark-hue,42) 80% 58% / .23); borde
 ::highlight(wb-chatmark-1) { background-color: #5a9bdd55; }
 ::highlight(wb-chatmark-2) { background-color: #a86eda55; }
 
-.wb-raw-trigger { display: inline-flex; padding: 3px; color: var(--muted); }
+.wb-raw-trigger { display: grid; place-items: center; flex: 0 0 28px; height: 28px; margin-top: 2px; border-radius: 5px; color: var(--muted); }
+.wb-raw-trigger:hover, .wb-raw-trigger[data-state="open"] { background: var(--wb-hover); color: var(--ink); }
+.wb-raw-trigger:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; }
 .wb-raw-menu { z-index: 100; padding: 4px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
 .wb-raw-menu [role="menuitem"], .wb-raw-item { padding: 5px 9px; font-size: 13px; cursor: pointer; outline-offset: -2px; }
 .wb-raw-menu [data-highlighted], .wb-raw-item[data-highlighted] { background: var(--canvas); }

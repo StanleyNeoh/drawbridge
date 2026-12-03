@@ -1,10 +1,12 @@
 import { button, element } from "./elements";
+import { contextKey, contextMenu, placePopover, type ContextAction } from "./context-menu";
 import "./passage-actions.css";
 
 interface PassageActions {
   note(text: string): Promise<void>;
   explain(question: string): Promise<void>;
-  more?: { label: string; run(): void }[];
+  more?: ContextAction[];
+  restoreFocus?: () => void;
 }
 
 // A DOM selection may have focus on the document rather than on the selected text.
@@ -17,7 +19,7 @@ export function passageKeyboard(panel: HTMLElement, branch?: () => void) {
     if (branch && event.ctrlKey && event.shiftKey && event.key === "Enter") {
       event.preventDefault(); branch(); return;
     }
-    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    if (!contextKey(event)) return;
     const start = selection.getRangeAt(0).startContainer;
     const target = start instanceof Element ? start : start.parentElement;
     if (!target) return;
@@ -29,6 +31,20 @@ export function passageKeyboard(panel: HTMLElement, branch?: () => void) {
 }
 
 export function passageActions(panel: HTMLElement, x: number, y: number, actions: PassageActions) {
+  const point = { x, y };
+  const prior = document.activeElement;
+  const restore = actions.restoreFocus ?? (() => {
+    if (prior instanceof HTMLElement) prior.focus({ preventScroll: true });
+  });
+  contextMenu(panel, point, "Selected passage", [
+    { label: "Add note", run: () => openPassageForm(panel, point, "Add note", actions.note, restore) },
+    { label: "Explain this", run: () => openPassageForm(panel, point, "Explain this", actions.explain, restore) },
+    ...actions.more ?? [],
+  ], restore);
+}
+
+function openPassageForm(panel: HTMLElement, point: { x: number; y: number }, label: string,
+  action: (text: string) => Promise<void>, restoreFocus: () => void) {
   const box = element("section", "wb-passage-popover");
   box.popover = "auto";
   box.setAttribute("role","dialog");
@@ -36,48 +52,31 @@ export function passageActions(panel: HTMLElement, x: number, y: number, actions
   const input = element("textarea");
   input.rows = 2;
   input.setAttribute("aria-label","Note or question");
-  input.placeholder = "Write a note or ask a question…";
+  input.placeholder = label === "Add note" ? "Write a note…" : "Ask a question…";
   const controls = element("div","wb-passage-buttons");
   const status = element("p");
   status.setAttribute("role","alert");
-  const note = button("Add note", () => void submit(actions.note));
-  note.title = "Leave the field empty to save a highlight";
-  const explain = button("Explain this", () => void submit(actions.explain));
-  controls.append(note,explain);
-  box.append(input,controls);
-  if (actions.more?.length) {
-    const menu = element("div", "wb-passage-more");
-    menu.setAttribute("role","menu");
-    for (const action of actions.more) {
-      const item = button(action.label, () => { box.hidePopover(); action.run(); });
-      item.setAttribute("role","menuitem"); menu.append(item);
-    }
-    box.append(menu);
-  }
-  box.append(status);
+  const confirm = button(label, () => void submit());
+  if (label === "Add note") confirm.title = "Leave the field empty to save a highlight";
+  controls.append(confirm);
+  box.append(input, controls, status);
   panel.append(box);
-  async function submit(action: (text: string) => Promise<void>) {
-    if (note.disabled) return;
-    note.disabled = explain.disabled = true;
+  async function submit() {
+    if (confirm.disabled) return;
+    confirm.disabled = true;
     try { await action(input.value.trim()); box.hidePopover(); }
     catch (reason) { status.textContent = reason instanceof Error ? reason.message : String(reason); }
-    finally { note.disabled = explain.disabled = false; }
+    finally { confirm.disabled = false; }
   }
   box.addEventListener("keydown", event => {
     if (event.target === input && event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault(); void submit(actions.explain);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (event.target === input && input.value) return;
-      const buttons = Array.from(box.querySelectorAll("button"));
-      const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      buttons[(idx + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-      event.preventDefault();
+      event.preventDefault(); void submit();
+    } else if (event.key === "Escape") {
+      event.preventDefault(); box.hidePopover(); restoreFocus();
     }
   });
   box.addEventListener("toggle", event => { if (event.newState === "closed") box.remove(); });
   box.showPopover();
-  const bounds = box.getBoundingClientRect();
-  box.style.left = Math.max(4, Math.min(x + 4, innerWidth - bounds.width - 4)) + "px";
-  box.style.top = Math.max(4, Math.min(y + 4, innerHeight - bounds.height - 4)) + "px";
+  placePopover(box, point);
   input.focus({preventScroll:true});
 }

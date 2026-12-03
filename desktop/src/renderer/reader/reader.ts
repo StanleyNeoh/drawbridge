@@ -5,6 +5,8 @@ import { button, element } from "../workbench/elements";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
+import { contextKey } from "../workbench/context-menu";
+import { evidencePulseDuration } from "../workbench/evidence-pulse";
 
 export type PdfAnchor = PdfTextAnchorV1 | PdfRegionAnchorV1;
 export type ReaderState = { page: number; zoom: number; bookmarks: number[] };
@@ -47,6 +49,7 @@ export function createReader(options: ReaderOptions) {
   list.setAttribute("aria-label", "Bookmarked pages");
   const scroll = element("div", "wb-paper-reader wb-reader-scroll");
   const surface = element("div", "wb-reader-page");
+  surface.tabIndex = -1;
   let canvas = element("canvas");
   canvas.setAttribute("aria-label", "PDF page");
   let layer = element("div", "wb-text-layer");
@@ -65,6 +68,8 @@ export function createReader(options: ReaderOptions) {
   let generation = 0;
   let selected: Selection | undefined;
   let requested: PdfAnchor | undefined;
+  let pulseStarted = 0;
+  let pulseTimer: ReturnType<typeof setTimeout> | undefined;
   let rendered = false;
   let regionMode = false;
   let draftStart: { x: number; y: number; id: number } | undefined;
@@ -120,6 +125,12 @@ export function createReader(options: ReaderOptions) {
       more: saved && options.removePassage ? [{label:"Delete passage",run:()=>options.removePassage!(saved)}] : [],
     });
   });
+  panel.addEventListener("keydown", event => {
+    if (event.defaultPrevented || !contextKey(event) || selected?.anchor.kind !== "pdf-region" ||
+      (event.target !== surface && event.target !== region)) return;
+    event.preventDefault();
+    surface.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
   panel.append(bar, status, scroll);
   list.addEventListener("change", () => { if (list.value) go(Number(list.value)); list.value = ""; });
   current.addEventListener("change", () => go(current.valueAsNumber));
@@ -167,9 +178,15 @@ export function createReader(options: ReaderOptions) {
     for (const entry of options.marks()) paint(entry.anchor, entry);
     if (selected) paint(selected.anchor);
     if (requested && rendered) {
+      const start = marks.childElementCount;
       const highlighted = paint(requested);
       if (!highlighted) say("The saved passage could not be located in this revision.");
       if (jump) highlighted?.scrollIntoView({ block: "nearest", inline: "center" });
+      if (pulseStarted) for (const mark of Array.from(marks.children).slice(start)) {
+        if (!(mark instanceof HTMLElement)) continue;
+        mark.classList.add("wb-region-pulsing");
+        mark.style.animationDelay = `-${performance.now() - pulseStarted}ms`;
+      }
     }
   }
   function listenSelection() {
@@ -227,6 +244,7 @@ export function createReader(options: ReaderOptions) {
     requested = undefined; regionMode = false;
     surface.classList.remove("wb-select-region"); region.setAttribute("aria-pressed","false");
     say("Image region selected."); draw();
+    surface.focus({ preventScroll: true });
   });
 
   async function render() {
@@ -276,12 +294,33 @@ export function createReader(options: ReaderOptions) {
       await render();
     } catch (error) { if (!disposed) say("Could not open PDF. " + String(error)); }
   }
-  void load();
-  return { element: panel, draw, jump(anchor: PdfAnchor) {
-    selected = undefined; requested = anchor; page = anchor.pageIndex + 1; save(); void render();
+  const loading = load();
+  return { element: panel, draw, relocate(relativePath: typeof source.relativePath) {
+    source.relativePath = relativePath;
+    panel.setAttribute("aria-label", relativePath);
+    surface.querySelector("canvas")?.setAttribute("aria-label", relativePath + ", page " + page);
+  }, async jump(anchor: PdfAnchor, pulse = false) {
+    clearTimeout(pulseTimer);
+    pulseStarted = 0;
+    selected = undefined;
+    requested = anchor;
+    page = anchor.pageIndex + 1;
+    save();
+    if (pdf) await render(); else await loading;
+    if (disposed || requested !== anchor || !rendered || !marks.querySelector(".wb-active-mark")) return false;
+    if (pulse) {
+      pulseStarted = performance.now();
+      draw(true);
+      pulseTimer = setTimeout(() => {
+        if (requested === anchor) requested = undefined;
+        pulseStarted = 0;
+        if (!disposed) draw();
+      }, evidencePulseDuration);
+    }
+    return true;
   }, dispose() {
     releaseKeys();
-    disposed = true; generation++;
+    disposed = true; generation++; clearTimeout(pulseTimer);
     document.removeEventListener("selectionchange", listenSelection);
     document.removeEventListener("pointerdown", clearOnClickAway, true);
     preview.dispose();

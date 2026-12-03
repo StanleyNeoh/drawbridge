@@ -74,7 +74,9 @@ test("a nested branch sends only its ancestor transcript and original source pas
     const receipt = await jobs.ask(nested.parent, nested.turns[0].question.text);
     await idle(jobs);
     expect(requests).toHaveLength(1);
-    const sent = branchAnswerFixture.request.messages.map(msg => ({ ...msg }));
+    const sent = branchAnswerFixture.request.messages.map((msg, i, messages) => ({ ...msg,
+      ...(i < messages.length - 1 ? { messageRef: "msg-" + (i + 1) } : {}),
+    }));
     sent[1].text = sent[1].text.replace("A total loss removes the chance to compound.", "<focus>A total loss removes the chance to compound.</focus>");
     sent[3].text = sent[3].text.replace("wealth is zero", "<focus>wealth is zero</focus>");
     expect(requests[0].messages).toEqual(sent);
@@ -86,13 +88,13 @@ test("a nested branch sends only its ancestor transcript and original source pas
     expect(reopened.turns[0].attempt.requests).toMatchObject([{ provider:"mock", prompt:sent.at(-1)!.text, body:{...requests[0]}, response: expect.any(String) }]);
     await jobs.ask(null, "What about another example?", receipt.chatId);
     await idle(jobs);
-    expect(requests[1].messages.slice(0,-2)).toEqual(sent);
+    expect(requests[1].messages.slice(0,-2)).toEqual(sent.map((msg, i) => ({ ...msg, messageRef: "msg-" + (i + 1) })));
     expect(requests[1].messages.at(-1)?.text).toBe("What about another example?");
     // Revoking access removes the source excerpt from subsequent assembled prompts.
     await store.updateResearchSettings(null, { exclusions:{directories:[], resourceIds:[(await store.readManifest()).resources[0].resourceId]} });
     await jobs.ask(nested.parent, "Recheck the passage.");
     await idle(jobs);
-    expect(requests[2].messages[0]).toEqual(branchAnswerFixture.request.messages[0]);
+    expect(requests[2].messages[0]).toEqual(sent[0]);
     expect(requests[2].evidence).toEqual([]);
   });
 });
@@ -126,7 +128,7 @@ test("Markdown preview evidence uses the displayed selection and cites its raw r
     await idle(jobs);
     const snapshot = (await store.readChat(second.chatId)).turns[0].attempt.requests?.[0];
     expect(snapshot?.prompt).toBe(question);
-    expect(snapshot?.body.evidence).toEqual([{id:"source-1",kind:"text",text:context}]);
+    expect(snapshot?.body.evidence).toEqual([{id:"source-1",kind:"text",text:context,location:{kind:"markdown",lines:[1,1]}}]);
     await store.updateResearchSettings(null,{exclusions:{directories:[],resourceIds:[file.resourceId]}});
     const denied = await jobs.ask({kind:"continue",chatId:receipt.chatId},"Follow up.");
     await idle(jobs);

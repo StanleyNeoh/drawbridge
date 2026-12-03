@@ -1,0 +1,55 @@
+import { expect, test } from "bun:test";
+import { parseDocumentRevision, parseForestRelativePath, parseUuid, type EvidenceSource } from "../../shared/forest-contracts";
+import { resolveLocalCitations, type MessageEvidence } from "./citations";
+
+const id = parseUuid("10000000-0000-4000-8000-000000000001");
+const messageId = parseUuid("10000000-0000-4000-8000-000000000002");
+const revision = parseDocumentRevision("sha256:" + "a".repeat(64));
+const path = parseForestRelativePath("samples.md");
+const document = "First **north bed** dried. Later north bed flooded.";
+const source: EvidenceSource = { id: "source-1", kind: "local", lines: [3, 3], anchor: {
+  version: 1, kind: "markdown-text", source: { resourceId: id, relativePath: path, kind: "markdown" }, revision,
+  text: { from: 10, to: 10 + document.length, quote: document, prefix: "", suffix: "" },
+} };
+
+test("local citations map formatted text to exact distinct ranges and reuse the same evidence ID", async () => {
+  const messages = new Map<string, MessageEvidence>([["msg-1", { chatId: id, role: "assistant",
+    record: { id: messageId, revision, text: "The **first trial** succeeded.", createdAt: "2026-12-04" } }]]);
+  const result = await resolveLocalCitations("It dried. It flooded. The trial mattered.", [
+    { answerQuote: "It dried.", evidence: [{ sourceId: "source-1", quote: "north bed dried" }] },
+    { answerQuote: "It flooded.", evidence: [{ sourceId: "source-1", quote: "north bed flooded" }] },
+    { answerQuote: "The trial mattered.", evidence: [{ sourceId: "source-1", quote: "north bed dried" }, { messageRef: "msg-1", quote: "first trial" }] },
+    { answerQuote: "Absent claim", evidence: [{ sourceId: "source-1", quote: "north bed" }] },
+  ], [source], messages);
+  expect(result.sources).toHaveLength(3);
+  expect(result.sources[0]).toMatchObject({ kind: "local", anchor: { revision, text: { from: 18, quote: "north bed** dried", visibleQuote: "north bed dried" } } });
+  expect(result.sources[1].id).not.toBe(result.sources[0].id);
+  expect(result.sources[2]).toMatchObject({ kind: "chat", anchor: { messageId, revision, text: { quote: "first trial" } } });
+  expect(result.citations[2].evidenceIds).toEqual([result.sources[0].id, result.sources[2].id]);
+});
+
+test("clarification can select only a supplied repeated-quote candidate", async () => {
+  const evidence = [{ answerQuote: "Flooded.", evidence: [{ sourceId: "source-1", quote: "north bed" }] }];
+  const confirmed = await resolveLocalCitations("Flooded.", evidence, [source], new Map(), async request => {
+    expect(request).toMatchObject({ claim: "Flooded.", source: "source-1", quote: "north bed" });
+    expect(request.candidates[1].after).toStartWith(" flooded");
+    return '{"matchId":"match-2"}';
+  });
+  expect(confirmed.sources[0]).toMatchObject({ kind: "local", anchor: { text: { from: 10 + document.lastIndexOf("north bed") } } });
+  for (const reply of ['{"matchId":null}', '{"matchId":"unknown"}', '{', '{"matchId":"match-2","extra":true}']) {
+    const ambiguous = await resolveLocalCitations("Flooded.", evidence, [source], new Map(), async () => reply);
+    expect(ambiguous.sources[0]).toMatchObject({ kind: "unavailable", excerpt: "north bed", revision });
+  }
+  const missing = await resolveLocalCitations("Flooded.", [{ ...evidence[0], evidence: [{ sourceId: "source-1", quote: "missing" }] }], [source], new Map());
+  expect(missing.sources[0]).toMatchObject({ kind: "unavailable", excerpt: "missing" });
+});
+
+test("PDF citations map a quote across a line wrap to the stored text-layer offsets", async () => {
+  const pdf = parseForestRelativePath("paper.pdf");
+  const result = await resolveLocalCitations("Rain increased.", [{ answerQuote: "Rain increased.", evidence: [{ sourceId: "pdf", quote: "more rain" }] }], [{
+    id: "pdf", kind: "local", excerpt: "Then more\nrain fell.", anchor: { version: 1, kind: "pdf-text", pageIndex: 2,
+      source: { resourceId: id, relativePath: pdf, kind: "pdf" }, revision, extractionVersion: "pdfjs-textlayer-v1",
+      text: { from: 0, to: 19, quote: "Then morerain fell.", prefix: "", suffix: "" } },
+  }], new Map());
+  expect(result.sources[0]).toMatchObject({ kind: "local", anchor: { pageIndex: 2, text: { from: 5, to: 13, quote: "morerain", visibleQuote: "more rain" } } });
+});

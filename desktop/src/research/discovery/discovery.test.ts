@@ -5,11 +5,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ForestStore } from "../../store/forest-store";
-import { DiscoveryService, parseRasterise } from "./service";
+import { DiscoveryService } from "./service";
+import { parseRasterise } from "../writing/cheatsheet";
 import { forestGraph, searchForest } from "./index-data";
 import { ForestJobs } from "../conversation/forest-jobs";
 import { MockProvider } from "../../providers/mock-provider";
 import { setTimeout as delay } from "node:timers/promises";
+import type { ChatProviderAnswer, ProviderReply } from "../../shared/provider-contracts";
 
 const fixture = fileURLToPath(new URL("../../../fixtures/portable-forest/", import.meta.url));
 test("nested branch cheatsheets, derived search, map edges and library folders survive forest copies", async () => {
@@ -22,14 +24,38 @@ test("nested branch cheatsheets, derived search, map edges and library folders s
     const service = new DiscoveryService(store);
     const before = await store.snapshot();
     const nested = before.chats.find(chat => chat.label === "Zero wealth")!;
-    const file = await service.rasterise(nested.id, "/rasterise Growth, loss and zero wealth as cheatsheets/zero.md");
+    const originalJobs = new ForestJobs(store, new MockProvider(0));
+    const makeCheatsheet = async (command: string) => {
+      const receipt = await originalJobs.ask(null, command, nested.id);
+      while (originalJobs.activeCount) await delay(10);
+      return (await store.readChat(receipt.chatId)).turns.at(-1)!.attempt;
+    };
+    const created = await makeCheatsheet("/rasterise Growth, loss and zero wealth as cheatsheets/zero.md");
+    if (created.status !== "completed" || !created.cheatsheet) throw new Error("Cheatsheet was not saved");
+    const file = created.cheatsheet;
     const content = await readFile(join(root, file.relativePath), "utf8");
     assert.match(content, /Source conversation\]\(drawbridge:chat\//);
     assert.match(content, /Conversation summary \(unverified\)/);
     assert.match(content, /factor of one and multiply it by zero/);
     assert.match(content, /Expected log growth compares compounded wealth/);
     assert.doesNotMatch(content, /drawdown constraint/);
-    await assert.rejects(service.rasterise(nested.id, "/rasterise Another as cheatsheets/zero.md"));
+    assert.equal((await makeCheatsheet("/rasterise Another as cheatsheets/zero.md")).status, "failed");
+    assert.equal(await readFile(join(root, file.relativePath), "utf8"), content);
+    const entered = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
+    const cancellable = new ForestJobs(store, { propose: new MockProvider(0).propose, async answer() {
+      entered.resolve();
+      return response.promise;
+    } });
+    const canceled = await cancellable.ask(null, "/rasterise Growth as cheatsheets/canceled.md", nested.id);
+    await entered.promise;
+    await cancellable.cancel(canceled.attemptId);
+    response.resolve({ status: "completed", answer: { text: "", citations: [], research: {
+      answerMarkdown: "", localCitations: [], toolCalls: [{ name: "create_cheatsheet", title: "Late sheet", markdown: "Late response." }],
+    } } });
+    while (cancellable.activeCount) await delay(10);
+    assert.equal((await store.readChat(nested.id)).turns.at(-1)!.attempt.status, "canceled");
+    await assert.rejects(readFile(join(root, "cheatsheets", "canceled.md")), { code: "ENOENT" });
     assert.throws(() => parseRasterise("/rasterise Escape as ../unsafe.md"));
     await service.organizeTree(nested.treeId, "My title", "Reading/Statistics");
     await Promise.all([service.prepareLibrary(), service.prepareLibrary()]);

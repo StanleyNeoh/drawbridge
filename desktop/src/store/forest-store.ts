@@ -1,18 +1,23 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
+import { extname } from "node:path";
 import {
-  parseDocumentRevision, parseForestRelativePath, parseUuid,
-  type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord,
+  parseDocumentRevision, parseForestRelativePath, parseResourceRef, parseUuid,
+  type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
   type TreeRecordV1, type DeletionTarget,
 } from "../shared/forest-contracts";
 import { ForestFiles, missing } from "./files";
 import * as records from "./records";
 import { reconcile, type ObservedResource } from "./resources";
 import { beginRemoval, deletionPlan, locationKey, recoverRemoval, type DeletionPlan } from "./deletion";
+import { atOrBelow, explorerPath, movedPath, moveJournal, movePlan, refreshAnchorPath, refreshChatPaths } from "./relocation";
+import { ChatIndex } from "./chat-index";
 
 const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
 const transactionPath = ".meta/create-chat.pending.json";
+const cheatsheetJournal = ".meta/create-cheatsheet.pending.json";
+type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage; finishedAt: string };
 const pending = new Map<string, Promise<unknown>>();
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 const uuid = () => parseUuid(randomUUID());
@@ -25,7 +30,11 @@ function document(bytes: Buffer, kind: ResourceRecord["kind"]) {
 
 export class ForestStore {
   private recoveryWarning?: string;
-  private constructor(private files: ForestFiles) {}
+  private readyForRecovery = false;
+  private readonly chatIndex: ChatIndex;
+  private constructor(private files: ForestFiles) {
+    this.chatIndex = new ChatIndex(files, id => this.readChat(id));
+  }
 
   static async open(root: string) {
     const files = new ForestFiles(await realpath(root));
@@ -81,12 +90,17 @@ export class ForestStore {
       await store.recoverChatCreation();
       await recoverRemoval(files, store.removeDeletedRoots);
     });
+    await store.serial(async () => { await store.recoverMove(); await store.recoverCheatsheet(); });
+    store.readyForRecovery = true;
     return store;
   }
 
   private async serial<T>(fn: () => Promise<T>): Promise<T> {
     const key = process.platform === "win32" ? this.files.root.toLowerCase() : this.files.root;
-    const next = (pending.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
+    const next = (pending.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      if (this.readyForRecovery) { await this.recoverMove(); await this.recoverCheatsheet(); }
+      return fn();
+    });
     pending.set(key, next);
     try { return await next; } finally { if (pending.get(key) === next) pending.delete(key); }
   }
@@ -138,6 +152,125 @@ export class ForestStore {
     await this.files.write(backupPath, data);
   }
 
+  moveEntry(value: unknown, destination: unknown, kind: "file" | "folder") {
+    return this.serial(async () => {
+      const from = explorerPath(value);
+      const folder = destination === "" ? "" : explorerPath(destination);
+      const name = from.split("/").at(-1)!;
+      const to = explorerPath(folder ? `${folder}/${name}` : name);
+      if (from === to) return;
+      const plan = movePlan({ from, to, kind });
+      const entry = await this.files.stat(from);
+      if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The selected item changed");
+      if (folder && !(await this.files.stat(folder)).isDirectory()) throw new Error("Choose a destination folder");
+      if (await this.entryExists(to)) throw new Error("That destination is occupied");
+      const forest = await this.manifest();
+      if (forest.resources.some(file => atOrBelow(file.relativePath, to) && !atOrBelow(file.relativePath, from))) {
+        throw new Error("The destination is reserved for an existing forest resource");
+      }
+      await this.moveRecords();
+      await this.files.write(moveJournal, json(plan));
+      await this.recoverMove();
+    });
+  }
+
+  moveChat(id: string, destination: unknown) {
+    return this.serial(async () => {
+      const folder = destination === "" ? undefined : explorerPath(destination);
+      if (folder && !(await this.files.stat(folder)).isDirectory()) throw new Error("Choose a destination folder");
+      const forest = await this.manifest();
+      const chat = await this.readChat(id);
+      const root = forest.trees.find(tree => tree.id === chat.treeId)?.root;
+      if (chat.parent || root?.kind !== "chat" || root.chatId !== chat.id) throw new Error("Only standalone chats can be moved between folders");
+      if (chat.folder !== folder) {
+        const next = { ...chat, folder };
+        await this.files.write(`.chats/${chat.id}.json`, json(next));
+        await this.chatIndex.updated(forest, next);
+      }
+    });
+  }
+
+  createExplorerItem(destination: unknown, name: unknown, kind: unknown) {
+    return this.serial(async () => {
+      if (kind !== "file" && kind !== "folder") throw new Error("Invalid item type");
+      if (typeof name !== "string" || !name.trim() || name.includes("/")) throw new Error("Enter a single valid name");
+      const base = explorerPath(name.trim());
+      const folder = destination === "" ? "" : explorerPath(destination);
+      const filename = kind === "file" && !extname(base) ? base + ".md" : base;
+      const path = explorerPath(folder ? folder + "/" + filename : filename);
+      if (await this.entryExists(path)) throw new Error("That name is already in use");
+      const forest = await this.manifest();
+      if (forest.resources.some(resource => atOrBelow(path, resource.relativePath) && atOrBelow(resource.relativePath, path))) {
+        throw new Error("That name is reserved for a forest resource");
+      }
+      if (kind === "folder") await this.files.createDirectory(path);
+      else {
+        await this.files.write(path, "", { createOnly: true });
+        if (/\.(md|markdown|pdf)$/i.test(path)) {
+          const type = /\.pdf$/i.test(path) ? "pdf" : "markdown";
+          forest.resources.push({ kind: type, resourceId: uuid(), relativePath: path, revision: document(Buffer.alloc(0), type).revision });
+          await this.writeManifest(forest);
+        }
+      }
+    });
+  }
+
+  private async entryExists(path: string) {
+    try { await this.files.stat(path); return true; }
+    catch (error) { if (missing(error)) return false; throw error; }
+  }
+
+  private async recoverMove() {
+    let plan;
+    try { plan = movePlan(await this.jsonFile(moveJournal)); }
+    catch (error) { if (missing(error)) return; throw error; }
+    const { from, to, kind } = plan;
+    if (await this.entryExists(from)) {
+      const entry = await this.files.stat(from);
+      if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The pending move source changed");
+      await this.files.move(from, to);
+    } else {
+      const entry = await this.files.stat(to);
+      if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The pending move destination changed");
+    }
+    const forest = await this.manifest();
+    const relocate = (path: typeof from) => movedPath(path, from, to);
+    const resolve = (source: Pick<ResourceRecord, "relativePath">) => relocate(source.relativePath);
+    forest.resources = forest.resources.map(file => ({ ...file, relativePath: resolve(file) }));
+    for (const tree of forest.trees) {
+      if (tree.root.kind !== "chat") tree.root.relativePath = resolve(tree.root);
+      if (tree.overrides.exclusions) tree.overrides.exclusions.directories = tree.overrides.exclusions.directories.map(relocate);
+    }
+    forest.settings.exclusions.directories = forest.settings.exclusions.directories.map(relocate);
+
+    const { chats, notes, anchors } = await this.moveRecords();
+    for (const chat of chats) {
+      const updated = refreshChatPaths(chat, resolve);
+      if (kind === "folder" && updated.folder) updated.folder = relocate(updated.folder);
+      if (json(updated) !== json(chat)) await this.files.write(`.chats/${updated.id}.json`, json(updated));
+    }
+    for (const [directory, records] of [[".meta/notes", notes], [".meta/anchors", anchors]] as const) {
+      for (const record of records) {
+        const anchor = refreshAnchorPath(record.anchor, resolve);
+        if (anchor !== record.anchor) await this.files.write(`${directory}/${record.id}.json`, json({ ...record, anchor }));
+      }
+    }
+    await this.writeManifest(forest);
+    await this.chatIndex.list(forest);
+    await this.files.remove(moveJournal);
+  }
+
+  private async moveRecords() {
+    const warnings: string[] = [];
+    const [chats, notes, anchors] = await Promise.all([
+      this.gather(".chats", records.chat, warnings),
+      this.gather(".meta/notes", records.note, warnings),
+      this.gather(".meta/anchors", standaloneAnchor, warnings),
+    ]);
+    if (warnings.length) throw new Error("Resolve unreadable research records before moving forest items");
+    return { chats, notes, anchors };
+  }
+
   private removeDeletedRoots = async (chatIds: Set<string>) => {
     const forest = await this.manifest();
     const trees = forest.trees.filter(tree => tree.root.kind !== "chat" || !chatIds.has(tree.root.chatId));
@@ -164,11 +297,32 @@ export class ForestStore {
 
   snapshot() {
     return this.serial(async () => {
+      const workspace = await this.collectWorkspace();
+      const chats = await this.gather(".chats", records.chat, workspace.warnings);
+      return { ...workspace, chats };
+    });
+  }
+
+  explorerSnapshot() {
+    return this.serial(async () => {
+      const workspace = await this.collectWorkspace();
+      const chats = await this.chatIndex.list(workspace.forest, workspace.warnings);
+      return { ...workspace, chats };
+    });
+  }
+
+  chatSummaries() {
+    return this.serial(async () => this.chatIndex.list(await this.manifest()));
+  }
+
+  private async collectWorkspace() {
       await this.recoverChatCreation();
       await recoverRemoval(this.files, this.removeDeletedRoots);
       const forest = await this.manifest();
       const warnings: string[] = this.recoveryWarning ? [this.recoveryWarning] : [];
       const files: ObservedResource[] = [];
+      const folders: string[] = [];
+      const otherFiles: string[] = [];
       const visit = async (dir: string) => {
         let entries;
         try { entries = await this.files.entries(dir); } catch { warnings.push(`Unable to list ${dir || "."}`); return; }
@@ -179,8 +333,12 @@ export class ForestStore {
           const path = dir ? dir + "/" + entry.name : entry.name;
           try {
             const relativePath = parseForestRelativePath(path);
-            if (entry.isDirectory()) { await visit(path); continue; }
-            if (!entry.isFile() || !/\.(md|markdown|pdf)$/i.test(path)) continue;
+            if (entry.isDirectory()) { folders.push(relativePath); await visit(path); continue; }
+            if (!entry.isFile()) continue;
+            if (!/\.(md|markdown|pdf)$/i.test(path)) {
+              if (!/^\.drawbridge-.*\.tmp$/i.test(entry.name)) otherFiles.push(relativePath);
+              continue;
+            }
             const kind = /\.pdf$/i.test(path) ? "pdf" : "markdown";
             const { revision } = document(await this.files.read(path), kind);
             files.push({ relativePath, revision, kind });
@@ -190,11 +348,9 @@ export class ForestStore {
       await visit("");
       const { changed, availableResourceIds } = reconcile(forest.resources, files, warnings);
       if (changed) await this.writeManifest(forest);
-      const chats = await this.gather(".chats", records.chat, warnings);
       const notes = await this.gather(".meta/notes", records.note, warnings);
       const anchors = await this.gather(".meta/anchors", standaloneAnchor, warnings);
-      return { forest, chats, notes, anchors, warnings, availableResourceIds };
-    });
+      return { forest, notes, anchors, warnings, availableResourceIds, folders, otherFiles };
   }
 
   async readResource(id: string) {
@@ -230,19 +386,77 @@ export class ForestStore {
 
   createMarkdown(path: string, text: string) {
     return this.serial(async () => {
-      const relativePath = parseForestRelativePath(path);
-      if (!/\.(md|markdown)$/i.test(path) || typeof text !== "string") throw new Error("Expected a Markdown filename and text");
       const forest = await this.manifest();
-      // Reserve missing registered paths as well: a new cheatsheet must never inherit an old tree.
-      const samePath = (other: string) => process.platform === "win32" ? other.toLowerCase() === path.toLowerCase() : other === path;
-      if (forest.resources.some(item => samePath(item.relativePath))) throw new Error("A forest resource already uses this filename");
-      await this.files.write(relativePath, text, { createOnly: true });
-      const resource: ResourceRecord = { kind: "markdown", relativePath, resourceId: uuid(),
-        revision: document(Buffer.from(text), "markdown").revision };
+      const resource = this.newMarkdown(forest, path, text);
+      await this.files.write(resource.relativePath, text, { createOnly: true });
       forest.resources.push(resource);
       await this.writeManifest(forest);
       return resource;
     });
+  }
+
+  private newMarkdown(forest: ForestManifestV1, path: string, text: string): ResourceRecord {
+    const relativePath = parseForestRelativePath(path);
+    if (!/\.(md|markdown)$/i.test(path) || typeof text !== "string") throw new Error("Expected a Markdown filename and text");
+    // Reserve missing registered paths as well as existing files.
+    const samePath = (other: string) => process.platform === "win32" ? other.toLowerCase() === path.toLowerCase() : other === path;
+    if (forest.resources.some(item => samePath(item.relativePath))) throw new Error("A forest resource already uses this filename");
+    return { kind: "markdown", relativePath, resourceId: uuid(), revision: document(Buffer.from(text), "markdown").revision };
+  }
+
+  publishCheatsheet(chatId: UUID, attemptId: UUID, path: string, content: string, answer: ChatMessage) {
+    return this.serial(async () => {
+      const chat = await this.readChat(chatId);
+      if (chat.turns.at(-1)?.attempt.id !== attemptId || chat.turns.at(-1)?.attempt.status !== "running") throw new Error("The cheatsheet request is no longer active");
+      const file = this.newMarkdown(await this.manifest(), path, content);
+      if (await this.entryExists(path)) throw new Error("A file already uses this filename");
+      const parent = path.split("/").slice(0, -1).join("/");
+      if (parent && !(await this.files.stat(parent)).isDirectory()) throw new Error("The destination folder is unavailable");
+      const plan: CheatsheetPublication = { version: 1, chatId, attemptId, file, content, answer, finishedAt: new Date().toISOString() };
+      await this.files.write(cheatsheetJournal, json(plan));
+      await this.recoverCheatsheet();
+    });
+  }
+
+  private async recoverCheatsheet() {
+    let plan: CheatsheetPublication;
+    try { plan = await this.jsonFile(cheatsheetJournal) as CheatsheetPublication; }
+    catch (error) { if (missing(error)) return; throw error; }
+    const reference = parseResourceRef(plan.file);
+    if (plan.version !== 1 || reference.kind !== "markdown" || typeof plan.content !== "string" ||
+      plan.file.revision !== document(Buffer.from(plan.content), "markdown").revision) throw new Error("Invalid pending cheatsheet");
+    const chat = await this.readChat(parseUuid(plan.chatId));
+    const attemptId = parseUuid(plan.attemptId);
+    const index = chat.turns.findIndex(turn => turn.attempt.id === attemptId);
+    const turn = chat.turns[index];
+    if (!turn || (turn.attempt.status !== "running" && !(turn.attempt.status === "completed" && turn.attempt.cheatsheet?.resourceId === reference.resourceId))) {
+      throw new Error("The pending cheatsheet no longer matches its conversation");
+    }
+    chat.turns[index] = { ...turn, attempt: { ...turn.attempt, status: "completed", finishedAt: plan.finishedAt, answer: plan.answer, cheatsheet: reference } };
+    records.chat(chat);
+    const forest = await this.manifest();
+    const existing = forest.resources.find(file => file.resourceId === reference.resourceId);
+    if (existing && existing.relativePath !== reference.relativePath) throw new Error("The pending cheatsheet location changed");
+    const bytes = Buffer.from(plan.content, "utf8");
+    try {
+      if (!(await this.files.read(reference.relativePath)).equals(bytes)) {
+        if (!existing) await this.files.remove(cheatsheetJournal);
+        throw new Error("A different file occupies the pending cheatsheet path");
+      }
+    } catch (error) {
+      if (!missing(error)) throw error;
+      try { await this.files.write(reference.relativePath, bytes, { createOnly: true }); }
+      catch (writeError) {
+        // A write that never published a file can be abandoned without touching the destination.
+        if (!existing && !await this.entryExists(reference.relativePath)) await this.files.remove(cheatsheetJournal);
+        throw writeError;
+      }
+    }
+    if (!existing) forest.resources.push({ ...reference, revision: plan.file.revision });
+    await this.writeManifest(forest);
+    await this.files.write(`.chats/${chat.id}.json`, json(chat));
+    await this.chatIndex.updated(forest, chat);
+    await this.files.remove(cheatsheetJournal);
   }
 
   readChat(id: string) { return this.record(".chats", id, records.chat); }
@@ -276,7 +490,7 @@ export class ForestStore {
 
   addHighlight(value: PassageAnchorV1) {
     return this.serial(async () => {
-      const anchor = records.anchor(value);
+      const anchor = await this.canonicalAnchor(records.anchor(value));
       const warnings: string[] = [];
       const existing = await this.gather(".meta/anchors", standaloneAnchor, warnings);
       if (warnings.length) throw new Error(warnings.join(" "));
@@ -311,6 +525,7 @@ export class ForestStore {
         throw new Error("The affected research changed. Review the removal again.");
       }
       await beginRemoval(this.files, current, this.removeDeletedRoots);
+      if (current.chats.length) await this.chatIndex.list(await this.manifest());
     });
   }
 
@@ -318,9 +533,12 @@ export class ForestStore {
     return this.serial(async () => {
       let current = null;
       try { current = await this.readChat(id); } catch (error) { if (!missing(error)) throw error; }
-      const result = records.chat(update(current));
+      const forest = await this.manifest();
+      const paths = new Map(forest.resources.map(file => [file.resourceId, file.relativePath]));
+      const result = records.chat(refreshChatPaths(records.chat(update(current)), source => paths.get(source.resourceId) ?? source.relativePath));
       if (result.id !== id) throw new Error("Cannot change chat identity");
       await this.files.write(`.chats/${parseUuid(id)}.json`, json(result));
+      await this.chatIndex.updated(forest, result);
       return result;
     });
   }
@@ -330,15 +548,21 @@ export class ForestStore {
     return this.serial(async () => {
       const { id } = records.note(record);
       try { await this.readNote(id); } catch (error) { if (!missing(error)) throw error; }
-      await this.files.write(`.meta/notes/${id}.json`, json(record));
+      await this.files.write(`.meta/notes/${id}.json`, json({ ...record, anchor: await this.canonicalAnchor(record.anchor) }));
     });
   }
   saveAnchor(id: string, anchor: PassageAnchorV1) {
     const record = standaloneAnchor({ id, version: 1, anchor });
     return this.serial(async () => {
       try { await this.readAnchor(id); } catch (error) { if (!missing(error)) throw error; }
-      await this.files.write(`.meta/anchors/${record.id}.json`, json(record));
+      await this.files.write(`.meta/anchors/${record.id}.json`, json({ ...record, anchor: await this.canonicalAnchor(record.anchor) }));
     });
+  }
+
+  private async canonicalAnchor<A extends PassageAnchorV1>(anchor: A) {
+    if (!("source" in anchor)) return anchor;
+    const file = (await this.manifest()).resources.find(resource => resource.resourceId === anchor.source.resourceId);
+    return file ? refreshAnchorPath(anchor, () => file.relativePath) : anchor;
   }
   saveScreenshot(id: string, png: Uint8Array) {
     if (!Buffer.from(png.subarray(0, 8)).equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw new Error("Expected PNG screenshot");
@@ -413,6 +637,7 @@ export class ForestStore {
       if (!missing(error)) throw error;
       await this.files.write(`.chats/${chat.id}.json`, json(chat));
     }
+    await this.chatIndex.updated(forest, chat);
     await this.files.remove(transactionPath);
   }
 }

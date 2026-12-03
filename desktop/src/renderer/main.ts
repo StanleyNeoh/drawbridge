@@ -18,6 +18,11 @@ declare global {
       recentForest(): Promise<string | null>;
       refreshForest: Scoped<ForestApi["refresh"]>;
       readResource: Scoped<ForestApi["readResource"]>;
+      readChat: Scoped<ForestApi["readChat"]>;
+      search: Scoped<ForestApi["search"]>;
+      moveEntry: Scoped<ForestApi["moveEntry"]>;
+      moveChat: Scoped<ForestApi["moveChat"]>;
+      createEntry: Scoped<ForestApi["createEntry"]>;
       ask: Scoped<ForestApi["ask"]>;
       askTarget: Scoped<NonNullable<ForestApi["askTarget"]>>;
       decide: Scoped<ForestApi["decide"]>;
@@ -36,7 +41,6 @@ declare global {
       onFlush(handler: () => Promise<void>): void;
       proposeMarkdown: Scoped<ForestApi["proposeMarkdown"]>;
       cancelProposal: Scoped<ForestApi["cancelProposal"]>;
-      rasterise: Scoped<NonNullable<ForestApi["rasterise"]>>;
       prepareLibrary: Scoped<NonNullable<ForestApi["prepareLibrary"]>>;
       organizeTree: Scoped<NonNullable<ForestApi["organizeTree"]>>;
       cheatsheetLinks: Scoped<NonNullable<ForestApi["cheatsheetLinks"]>>;
@@ -77,8 +81,13 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     workbenchPanel.hidden = false;
     workbench = mountForestWorkbench(workbenchPanel, session, {
       refresh: () => host.refreshForest(id),
+      moveEntry: (...args) => host.moveEntry(id, ...args),
+      moveChat: (...args) => host.moveChat(id, ...args),
+      createEntry: (...args) => host.createEntry(id, ...args),
       complete: prefix => host.complete(id, prefix),
       readResource: (...args) => host.readResource(id, ...args),
+      readChat: (...args) => host.readChat(id, ...args),
+      search: (...args) => host.search(id, ...args),
       ask: (...args) => host.ask(id, ...args),
       askTarget: (...args) => host.askTarget(id, ...args),
       decide: (...args) => host.decide(id, ...args),
@@ -96,7 +105,6 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       recoverMarkdown: (...args) => host.recoverMarkdown(id, ...args),
       proposeMarkdown: (...args) => host.proposeMarkdown(id, ...args),
       cancelProposal: requestId => host.cancelProposal(id, requestId),
-      rasterise: (...args) => host.rasterise(id, ...args),
       prepareLibrary: () => host.prepareLibrary(id),
       organizeTree: (...args) => host.organizeTree(id, ...args),
       cheatsheetLinks: () => host.cheatsheetLinks(id),

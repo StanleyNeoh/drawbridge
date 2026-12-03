@@ -7,6 +7,5 @@
   width: 100%; box-sizing: border-box; padding: 5px; font: inherit; color: inherit;
   background: var(--canvas); border: 1px solid var(--line); resize: none;
 }
-.wb-passage-buttons, .wb-passage-more { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
-.wb-passage-more { border-top: 1px solid var(--line); padding-top: 4px; }
+.wb-passage-buttons { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .wb-passage-popover [role="alert"]:empty { display: none; }

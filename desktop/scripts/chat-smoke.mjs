@@ -48,6 +48,54 @@ async function checkComposer(page, followUp = false) {
   }), true);
   return input;
 }
+async function checkQuestionBubble(prompt, text) {
+  const row = prompt.locator(".wb-question-row");
+  const bubble = row.locator(".wb-sent-question");
+  const menuButton = row.getByRole("button", { name: "Question options" });
+  await menuButton.waitFor();
+  await menuButton.scrollIntoViewIfNeeded();
+  await prompt.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)));
+  const before = await bubble.boundingBox();
+  const trigger = await menuButton.boundingBox();
+  assert.ok(before.x + before.width <= trigger.x);
+  assert.ok(Math.abs(before.y - trigger.y) <= 4);
+  if (!text.includes("\n")) assert.ok(before.width < 290);
+  assert.equal(await bubble.evaluate(node => {
+    const style = getComputedStyle(node);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    const luminance = color => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      const channels = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).map(value => value / 255)
+        .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+      return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+    };
+    const values = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => b - a);
+    return (values[0] + .05) / (values[1] + .05) >= 4.5 && node.scrollWidth <= node.clientWidth + 1;
+  }), true);
+  assert.equal(await bubble.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = document.getSelection();
+    selection.removeAllRanges(); selection.addRange(range);
+    return selection.toString();
+  }), text);
+  await bubble.evaluate(() => document.getSelection().removeAllRanges());
+  await menuButton.focus();
+  await menuButton.press("Enter");
+  await row.page().getByRole("menuitem", { name: "View raw" }).waitFor();
+  const menuFits = await row.page().getByRole("menu").evaluate(node => {
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight;
+  });
+  assert.equal(menuFits, true);
+  const after = await bubble.boundingBox();
+  for (const field of ["x", "y", "width", "height"]) assert.ok(Math.abs(after[field] - before[field]) < 1);
+  await row.page().keyboard.press("Escape");
+  await row.locator(".wb-raw-trigger:focus-visible").waitFor();
+}
 try {
   await mkdir(folder);
   let page = await launch();
@@ -67,6 +115,7 @@ try {
   await input.press("Enter");
   const claim = page.locator(".wb-history article.md-preview").filter({has:page.getByRole("heading",{name:"Reading the claim",exact:true})});
   await claim.waitFor();
+  await checkQuestionBubble(page.locator(".wb-history [data-role=user]").filter({ hasText: question }), question);
   await page.getByRole("button",{name:"Question options",exact:true}).click();
   await page.getByRole("menuitem",{name:"View raw",exact:true}).click();
   const mockInspector = page.getByRole("dialog",{name:"Raw request",exact:true});
@@ -114,10 +163,17 @@ try {
   const richText = ["## Results", "", "Compare **first** and *second* readings.",
     "", "- red", "- blue", "", "```text", "x < y", "```", "", "Inline $x_i$ and display", "", "$$x^2=4$$"].join("\n");
   // Exercise the real adapter and UI with a deterministic local transport.
-  await app.evaluate((_electron, text) => {
+  await app.evaluate(({ shell }, text) => {
+    shell.openExternal = async url => { globalThis.testOpenedUrl = url; };
     globalThis.fetch = async (_url, init) => {
       globalThis.testRequestBody = JSON.parse(init.body);
-      return Response.json({ choices: [{message: {content: JSON.stringify({ text, claims: [] })}}] });
+      if (globalThis.testRequestBody.tools) globalThis.testHostedBody = globalThis.testRequestBody;
+      const citations = globalThis.testRequestBody.messages.at(-1)?.content?.startsWith('{"finalMarkdown":');
+      const content = globalThis.testRequestBody.tools ? text : citations ? JSON.stringify({ localCitations: [] })
+        : JSON.stringify({ answerMarkdown: text, localCitations: [], toolCalls: [] });
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content,
+        annotations: [{ type: "url_citation", url_citation: { url: "https://docs.python.org/3/library/pathlib.html", start_index: 3, end_index: 10 } }],
+      } }] });
     };
   }, richText);
   await page.getByRole("button", { name: "Appearance settings" }).click();
@@ -130,9 +186,26 @@ try {
   await input.press("Shift+Enter");
   await input.press("r");
   assert.equal(await input.inputValue(), "Compare\nr");
+  const multiline = "Compare\n" + "ThisLongRunOfLettersWrapsInsideThePromptBubble".repeat(4);
+  await input.fill(multiline);
   await input.press("Enter");
   const rich = page.locator(".wb-chat-panel:visible .md-preview").filter({has:page.getByRole("heading",{name:"Results"})}).last();
   await rich.locator("strong").waitFor();
+  await rich.getByRole("button", { name: "Citation 1", exact: true }).click();
+  await page.getByRole("button", { name: "Open website", exact: true }).click();
+  const openedUrl = await app.evaluate(async () => {
+    const deadline = Date.now() + 2000;
+    while (!globalThis.testOpenedUrl && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    return globalThis.testOpenedUrl;
+  });
+  assert.equal(openedUrl, "https://docs.python.org/3/library/pathlib.html");
+  await page.getByRole("button", { name: "Close details", exact: true }).click();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(520, 600));
+  await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.keyboard.press("Escape");
+  await checkQuestionBubble(page.locator(".wb-history [data-role=user]").last(), multiline);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 600));
   await page.getByRole("tabpanel",{name:question,exact:true}).getByRole("button",{name:"Chat details"}).click();
   const details = page.getByRole("dialog",{name:"Chat details"});
   await details.getByLabel("Bookmark conversation").check();
@@ -157,6 +230,7 @@ try {
   const reply = page.getByRole("log", { name: "Conversation history" })
     .getByRole("group", { name: "Assistant", exact: true })
     .filter({ has: page.getByRole("heading", { name: "Results", exact: true }) });
+  await rich.getByRole("heading", { name: "Results", exact: true }).hover();
   await reply.locator(".aui-assistant-action-bar-root").getByRole("button", { name: "Copy", exact: true }).click();
   await reply.locator('button[data-copied="true"]').waitFor();
   assert.equal(await page.evaluate(() => globalThis.copiedReply), richText);
@@ -175,9 +249,9 @@ try {
   await page.getByRole("menuitem",{name:"View raw",exact:true}).click();
   const inspector = page.getByRole("dialog",{name:"Raw request",exact:true});
   const displayedBody = JSON.parse(await inspector.locator("pre").textContent());
-  assert.deepEqual(displayedBody, await app.evaluate(()=>globalThis.testRequestBody));
+  assert.deepEqual(displayedBody, await app.evaluate(()=>globalThis.testHostedBody));
   const prompts = displayedBody.messages.filter(m=>m.role==="user").map(m=>m.content);
-  assert.deepEqual(prompts.slice(0,-1), [question,followUp,"Compare\nr"]);
+  assert.deepEqual(prompts.slice(0,-1).map(content => JSON.parse(content).text), [question,followUp,multiline]);
   assert.equal(prompts.at(-1), childQuestion);
   await inspector.getByRole("button",{name:"Close",exact:true}).click();
   assert.ok(displayedBody.messages.some(message => message.role === "assistant" && message.content.includes("<focus>first** and *second</focus>")));
@@ -187,7 +261,7 @@ try {
   const rawReply = page.getByRole("dialog", { name: "Raw response" });
   const responseTree = rawReply.getByRole("tree", { name: "Payload JSON" });
   await responseTree.getByText(/choices.*:/).waitFor();
-  assert.equal(JSON.parse(JSON.parse(await rawReply.locator("pre").textContent()).choices[0].message.content).text, richText);
+  assert.equal(JSON.parse(await rawReply.locator("pre").textContent()).choices[0].message.content, richText);
   await rawReply.getByRole("button", { name: "Close" }).click();
   const renamedParent = "Comparison readings";
   const explorer = page.getByRole("navigation",{name:"Research forest"});

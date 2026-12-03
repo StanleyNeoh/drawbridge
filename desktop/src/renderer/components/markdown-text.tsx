@@ -25,10 +25,12 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { TooltipIconButton } from "@/renderer/components/tooltip-icon-button";
 import { useCopyToClipboard } from "@/renderer/hooks/use-copy-to-clipboard";
 import { cn } from "@/renderer/lib/utils";
+import { inlineCitationMarkers, type InlineCitations } from "../chat/inline-citations";
 
 type MarkdownTextProps = Partial<TextMessagePartProps> & {
   components?: Parameters<typeof memoizeMarkdownComponents>[0];
   sourceOffsets?: boolean;
+  inlineCitations?: InlineCitations;
   componentsByLanguage?: MarkdownTextPrimitiveProps["componentsByLanguage"];
 };
 
@@ -120,6 +122,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
   components,
   componentsByLanguage,
   sourceOffsets,
+  inlineCitations,
 }) => {
   const stableComponents = useShallowStable(components);
   const stableComponentsByLanguage = useShallowStable(componentsByLanguage);
@@ -130,12 +133,15 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
       ...memoizeMarkdownComponents(stableComponents),
     };
   }, [stableComponents]);
+  const rehypePlugins = useMemo<MarkdownTextPrimitiveProps["rehypePlugins"]>(() => inlineCitations
+    ? [[inlineCitationMarkers, inlineCitations], markSourceOffsets, rehypeKatex]
+    : sourceOffsets ? mathWithOffsets : mathPlugins, [inlineCitations, sourceOffsets]);
 
   return (
     <MarkdownTextPrimitive
       preprocess={normalizeMathDelimiters}
       remarkPlugins={markdownPlugins}
-      rehypePlugins={sourceOffsets ? mathWithOffsets : mathPlugins}
+      rehypePlugins={rehypePlugins}
       disallowedElements={["img"]}
       className="aui-md"
       components={markdownComponents}

@@ -1,6 +1,6 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { createMarkdownEditors } from "./editor";
 import { mapTaskEdits, type TaskEdit } from "./model";
@@ -13,6 +13,8 @@ import { previewRange, researchPreview, selectedPreviewQuote } from "./preview";
 import { locateQuote, markdownPassages, refreshSavedPassages, type SavedMarkdownPassage } from "./passages";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
+import { contextMenu, type ContextAction } from "../workbench/context-menu";
+import { pulseRange } from "../workbench/evidence-pulse";
 import { mountTaskThread } from "./task-thread";
 
 interface OpenDocument {
@@ -39,10 +41,6 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
         <div class="md-file-actions">
           <button id="md-split" class="md-icon" type="button" aria-label="Split editor" title="Split editor" aria-pressed="false"><span aria-hidden="true"></span></button>
         </div>
-      </div>
-      <div class="md-context-menu" id="md-menu" popover="auto" role="menu" aria-label="Markdown selection">
-        <button id="md-task-action" type="button" role="menuitem" aria-controls="md-task" aria-keyshortcuts="Control+Shift+Enter">Add task</button>
-        <button id="md-remove-passage" type="button" role="menuitem" hidden>Delete passage</button>
       </div>
       <div class="md-body">
         <div class="md-panes">
@@ -73,11 +71,6 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   const nodes = new Map(Array.from(root.querySelectorAll<HTMLElement>("[id]"), node => [node.id, node]));
   const get = <T extends HTMLElement = HTMLElement>(id: string) => nodes.get(id)! as T;
   const task = get("md-task");
-  const menu = get("md-menu");
-  const taskAction = get<HTMLButtonElement>("md-task-action");
-  const deleteAction = get<HTMLButtonElement>("md-remove-passage");
-  let menuAnchor: MarkdownAnchorV1 | undefined;
-  deleteAction.addEventListener("click", () => { menu.hidePopover(); if (menuAnchor) file.removePassage?.(menuAnchor); });
   const splitAction = get<HTMLButtonElement>("md-split");
   const secondaryPane = get("md-secondary-pane");
   const status = get("md-edit-status");
@@ -132,35 +125,24 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     onContextMenu(view, x, y) {
       const position = view.posAtCoords({x,y}) ?? view.state.selection.main.head;
       const text = view.state.doc.toString();
-      menuAnchor = file.savedPassages?.().find(entry => {
+      const saved = file.savedPassages?.().find(entry => {
         const from = locateQuote(text, entry.anchor.text, entry.sameRevision);
         return from >= 0 && position >= from && position < from + entry.anchor.text.quote.length;
       })?.anchor;
       const {from,to,empty} = view.state.selection.main;
+      const more: ContextAction[] = [];
+      if (!empty || taskEditor) more.push({ label: taskEditor ? "Open task chat" : "Add task", run: () => { showTask(view); } });
+      if (saved && file.removePassage) more.push({ label: "Delete passage", run: () => file.removePassage!(saved) });
+      const restoreFocus = () => editors.focus(view);
       if (!empty) {
         const quote = {from, to, quote:text.slice(from,to), prefix:text.slice(Math.max(0,from-32),from), suffix:text.slice(to,to+32)};
-        const saved = menuAnchor;
-        const more = [{label: taskEditor ? "Open task chat" : "Add task", run:() => { showTask(view); }}];
-        if (saved && file.removePassage) more.push({label:"Delete passage", run:()=>file.removePassage!(saved)});
-        passageActions(root, x, y, {note:body=>file.note(quote,body), explain:question=>file.explain(quote,question), more});
+        passageActions(root, x, y, {note:body=>file.note(quote,body), explain:question=>file.explain(quote,question), more, restoreFocus});
         return true;
       }
-      deleteAction.hidden = !menuAnchor || !file.removePassage;
-      taskAction.hidden = view.state.selection.main.empty && !taskEditor;
-      if (taskAction.hidden && deleteAction.hidden) return false;
-      menuView = view;
-      menu.style.left = x + "px";
-      menu.style.top = y + "px";
-      taskAction.textContent = taskEditor ? "Open task chat" : "Add task";
-      menu.showPopover();
-      const bounds = menu.getBoundingClientRect();
-      menu.style.left = Math.max(0, Math.min(x, window.innerWidth - bounds.width)) + "px";
-      menu.style.top = Math.max(0, Math.min(y, window.innerHeight - bounds.height)) + "px";
-      (taskAction.hidden ? deleteAction : taskAction).focus();
-      return true;
+      contextMenu(root, { x, y }, "Markdown actions", more, restoreFocus);
+      return more.length > 0;
     },
   });
-  let menuView: EditorView | undefined;
   const previewPassage = passageHover(root);
   root.addEventListener("pointerover", event => {
     const marker = event.target instanceof Element && event.target.closest<HTMLElement>(".md-saved-passage");
@@ -176,17 +158,6 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     }
   }
   document.addEventListener("pointerdown", clearSelection, true);
-  menu.addEventListener("keydown", event => {
-    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !taskAction.hidden && !deleteAction.hidden) {
-      event.preventDefault();
-      (document.activeElement === taskAction ? deleteAction : taskAction).focus();
-      return;
-    }
-    if (event.key !== "Escape" && event.key !== "Tab") return;
-    event.preventDefault();
-    menu.hidePopover();
-    editors.focus(menuView);
-  });
   function followLink() {
     const view = editors.current();
     const position = view.state.selection.main.head;
@@ -419,10 +390,6 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     editors.setSplit(split);
     showProposals();
   });
-  taskAction.addEventListener("click", () => {
-    menu.hidePopover();
-    showTask(menuView);
-  });
   get("md-collapse").addEventListener("click", collapseTask);
   task.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
@@ -439,16 +406,17 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     for (const node of root.querySelectorAll("[" + attr + "]")) node.setAttribute(attr, node.getAttribute(attr)! + suffix);
   }
   return {
+    relocate(name: string) { root.querySelector("h1")!.textContent = name; },
     focus: () => rendered ? rendered.focus() : editors.focus(),
     refreshPassages() {
       for (const view of editors.views()) if (view.dom.isConnected) view.dispatch({effects: refreshSavedPassages.of()});
       updatePreviewMarks();
     },
-    async jump(saved: QuotedRange, sameRevision: boolean) {
+    async jump(saved: QuotedRange, sameRevision: boolean, pulse = false) {
       const view = editors.current();
       const before = view.state.doc;
       const disk = await file.externalText();
-      if (view.state.doc !== before) return;
+      if (view.state.doc !== before) return false;
       if (disk !== undefined) {
         syncing = true;
         try { view.dispatch({changes:{from:0,to:before.length,insert:disk},annotations:Transaction.addToHistory.of(false)}); }
@@ -457,26 +425,42 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
         if (rendered) { togglePreview(); togglePreview(); }
       }
       const text = view.state.doc.toString();
-      const from = locateQuote(text, saved, sameRevision);
+      const from = pulse && !sameRevision ? -1 : locateQuote(text, saved, sameRevision);
       if (from < 0) {
         currentStatus().textContent = "Original location unavailable. Saved excerpt: " + saved.quote;
-        return;
+        return false;
       }
       currentStatus().textContent = rendered ? previewHint : editHint;
       if (rendered) {
         const range = previewRange(rendered, {...saved, from, to:from + saved.quote.length});
         if (range) {
           rendered.focus({preventScroll:true});
-          const selection = window.getSelection()!;
-          selection.removeAllRanges(); selection.addRange(range);
+          if (pulse) pulseRange(range);
+          else {
+            const selection = window.getSelection()!;
+            selection.removeAllRanges(); selection.addRange(range);
+          }
           const start = range.startContainer;
           (start instanceof Element ? start : start.parentElement)?.scrollIntoView({block:"center"});
-          return;
+          return true;
         }
         togglePreview();
       }
+      if (pulse) {
+        view.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
+        view.focus();
+        await new Promise(requestAnimationFrame);
+        if (view.state.doc.toString().slice(from, from + saved.quote.length) !== saved.quote) return false;
+        const start = view.domAtPos(from), end = view.domAtPos(from + saved.quote.length);
+        const range = document.createRange();
+        range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);
+        if (range.collapsed) return false;
+        pulseRange(range);
+        return true;
+      }
       view.dispatch({ selection: { anchor: from, head: from + saved.quote.length }, scrollIntoView: true });
       view.focus();
+      return true;
     },
     dispose() {
       releasePreviewKeys?.();

@@ -1,34 +1,70 @@
-import { visiblePassageText, type ChatRecordV1, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
+import { visiblePassageText, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
+import type { ChatSummary } from "../../shared/chat-summary";
 import { chatTitle, type ForestSession } from "../chat/conversation";
 import { button, element } from "./elements";
+import { contextKey } from "./context-menu";
+
+export type ExplorerTarget = DeletionTarget | { kind: "file"; path: string; id?: string } | { kind: "folder"; path: string; folder: HTMLDetailsElement };
 
 interface ExplorerActions {
   open(id: string): void;
   edit(note: NoteRecordV1): void;
   jump(anchor: PassageAnchorV1): void;
-  context(event: MouseEvent, target: DeletionTarget): void;
+  unsupportedFile(path: string): void;
+  context(event: MouseEvent, target: ExplorerTarget): void;
+}
+
+function bindContext(node: HTMLElement, open: (event: MouseEvent) => void) {
+  node.addEventListener("contextmenu", open);
+  node.addEventListener("keydown", event => {
+    if (!contextKey(event) || event.defaultPrevented) return;
+    event.preventDefault();
+    node.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
 }
 
 export function drawForestTree(tree: HTMLElement, session: ForestSession, items: Map<string, HTMLButtonElement>, actions: ExplorerActions) {
   const collapsed = new Set(Array.from(tree.querySelectorAll<HTMLElement>("[data-path]")).filter(node =>
     node instanceof HTMLDetailsElement ? !node.open : node.hidden).map(node => node.dataset.path));
   const focused = Array.from(items).find(([, item]) => item === document.activeElement)?.[0];
-  tree.replaceChildren(element("h2", "wb-tree-title", session.name));
+  const title = element("header", "wb-tree-title");
+  title.append(element("h2", undefined, session.name), element("span", "wb-tree-directory", session.directory));
+  tree.replaceChildren(title);
   items.clear();
   const folders = new Map<string, HTMLElement>([["", tree]]);
   const available = new Set(session.availableResourceIds);
-  function row(id: string, name: string, badge: string, action: () => void, target?: DeletionTarget) {
+  function folderFor(path: string): HTMLElement {
+    const existing = folders.get(path);
+    if (existing) return existing;
+    const segments = path.split("/");
+    const part = segments.pop()!;
+    const parent = folderFor(segments.join("/"));
+    const folder = element("details", "wb-folder");
+    folder.dataset.path = folder.dataset.folderPath = path;
+    folder.open = !collapsed.has(path);
+    const summary = element("summary");
+    summary.draggable = true;
+    summary.dataset.movePath = path;
+    summary.dataset.moveKind = "folder";
+    bindContext(summary, event => actions.context(event, { kind: "folder", path, folder }));
+    summary.append(element("span", "wb-folder-label", part));
+    folder.append(summary); parent.append(folder); folders.set(path, folder);
+    return folder;
+  }
+  for (const path of session.folders ?? []) folderFor(path);
+  function row(id: string, name: string, badge: string, action: () => void, target: ExplorerTarget) {
     const item = button(name, action, "wb-tree-item");
     item.setAttribute("aria-label", name);
     item.prepend(element("span", "wb-kind", badge));
-    if (target) item.addEventListener("contextmenu", event => actions.context(event, target));
+    bindContext(item, event => actions.context(event, target));
     items.set(id, item);
     return item;
   }
   function append(parent: HTMLElement, id: string, item: HTMLButtonElement, children: HTMLElement) {
-    if (!children.childElementCount) { parent.append(item); return; }
-    const group = element("div", "wb-tree-node");
     const head = element("div", "wb-node-head");
+    head.append(item);
+    if (!children.childElementCount) { parent.append(head); return; }
+    const group = element("div", "wb-tree-node");
     const toggle = button("", () => { children.hidden = !children.hidden; updateToggle(); }, "wb-node-toggle");
     function updateToggle() {
       toggle.setAttribute("aria-expanded", String(!children.hidden));
@@ -39,16 +75,13 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     children.dataset.path = id;
     children.hidden = collapsed.has(id);
     updateToggle();
-    head.append(toggle, item); group.append(head, children); parent.append(group);
+    head.prepend(toggle); group.append(head, children); parent.append(group);
   }
-  const attached = new Map<string, ChatRecordV1[]>();
-  const roots = new Map(session.forest.trees.map(t => [t.id, t.root]));
-  const standalone: ChatRecordV1[] = [];
+  const attached = new Map<string, ChatSummary[]>();
+  const standalone: ChatSummary[] = [];
   for (const chat of session.chats) {
-    const root = roots.get(chat.treeId);
-    const owner = chat.parent?.kind === "branch" ? chat.parent.anchor.chatId : chat.parent?.kind === "source"
-      ? chat.parent.anchor.source.resourceId : root && root.kind !== "chat" ? root.resourceId : undefined;
-    if (!owner) { standalone.push(chat); continue; }
+    if (chat.location.kind === "standalone") { standalone.push(chat); continue; }
+    const owner = chat.location.kind === "branch" ? chat.location.chatId : chat.location.resourceId;
     const entries = attached.get(owner) ?? [];
     entries.push(chat); attached.set(owner, entries);
   }
@@ -75,38 +108,105 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
   function childrenOf(id: string) {
     const container = element("div");
     for (const child of attached.get(id) ?? []) addChat(container, child);
-    container.append(...annotations.get(id) ?? []);
+    for (const annotation of annotations.get(id) ?? []) {
+      const head = element("div", "wb-node-head");
+      head.append(annotation);
+      container.append(head);
+    }
     return container;
   }
-  function addChat(parent: HTMLElement, chat: ChatRecordV1) {
+  function addChat(parent: HTMLElement, chat: ChatSummary) {
     if (seen.has(chat.id)) return;
     seen.add(chat.id);
-    const badge = chat.parent ? "anchored" : roots.get(chat.treeId)?.kind === "chat" ? "chat" : "source";
+    const badge = chat.parent ? "anchored" : chat.location.kind === "standalone" ? "chat" : "source";
     const item = row(chat.id, chatTitle(chat), badge, () => actions.open(chat.id), {kind:"conversation", id:chat.id});
     const type = badge === "chat" ? "Standalone conversation" : badge === "source" ? "Source conversation" : "Anchored conversation";
     item.dataset.description = chat.bookmarked ? type + ". Bookmarked." : type + ".";
+    if (chat.location.kind === "standalone") {
+      item.draggable = true;
+      item.dataset.moveKind = "chat";
+      item.dataset.movePath = chat.id;
+      item.dataset.moveFolder = chat.location.folder;
+    }
     if (chat.bookmarked) item.append(element("span", "wb-tree-bookmark", "★"));
     append(parent, chat.id, item, childrenOf(chat.id));
   }
   for (const file of session.forest.resources.toSorted((a,b) => a.relativePath.localeCompare(b.relativePath))) {
-    let parent = tree, path = "";
     const parts = file.relativePath.split("/");
-    for (const part of parts.slice(0,-1)) {
-      path += "/" + part;
-      if (!folders.has(path)) {
-        const folder = element("details", "wb-folder");
-        folder.dataset.path = path; folder.open = !collapsed.has(path);
-        folder.append(element("summary", undefined, part)); parent.append(folder); folders.set(path, folder);
-      }
-      parent = folders.get(path)!;
-    }
-    const item = row(file.resourceId, parts.at(-1)!, file.kind === "pdf" ? "PDF" : "MD", () => actions.open(file.resourceId));
+    const parent = folderFor(parts.slice(0, -1).join("/"));
+    const item = row(file.resourceId, parts.at(-1)!, file.kind === "pdf" ? "PDF" : "MD", () => actions.open(file.resourceId),
+      { kind: "file", id: file.resourceId, path: file.relativePath });
     item.classList.add("wb-" + file.kind);
     item.disabled = !available.has(file.resourceId);
+    if (!item.disabled) {
+      item.draggable = true;
+      item.dataset.movePath = file.relativePath;
+      item.dataset.moveKind = "file";
+    }
     item.title = file.relativePath + (item.disabled ? " (missing)" : "");
     append(parent, file.resourceId, item, childrenOf(file.resourceId));
   }
-  for (const chat of standalone) addChat(tree, chat);
+  for (const path of session.otherFiles ?? []) {
+    const parts = path.split("/");
+    const name = parts.pop()!;
+    const id = "file:" + path;
+    const item = row(id, name, "File", () => actions.unsupportedFile(path), { kind: "file", path });
+    item.draggable = true;
+    item.dataset.movePath = path;
+    item.dataset.moveKind = "file";
+    item.title = path;
+    append(folderFor(parts.join("/")), id, item, element("div"));
+  }
+  for (const chat of standalone) {
+    if (chat.location.kind === "standalone") addChat(folders.get(chat.location.folder) ?? tree, chat);
+  }
   for (const chat of session.chats) if (!seen.has(chat.id)) addChat(tree, chat);
   if (focused) items.get(focused)?.focus();
+}
+
+type MoveKind = "file" | "folder" | "chat";
+
+export function explorerMoves(explorer: HTMLElement, move: (path: string, folder: string, kind: MoveKind) => void) {
+  let drag: { path: string; kind: MoveKind; parent: string } | undefined;
+  let highlighted: HTMLElement | undefined;
+  function highlight(target?: HTMLElement) {
+    highlighted?.removeAttribute("data-drop-target");
+    highlighted = target;
+    highlighted?.setAttribute("data-drop-target", "");
+  }
+  function destination(event: DragEvent) {
+    if (!drag || !(event.target instanceof Element)) return;
+    const target = event.target.closest<HTMLElement>("[data-folder-path]") ?? explorer;
+    const path = target.dataset.folderPath ?? "";
+    const source = drag.path.toLowerCase();
+    const folder = path.toLowerCase();
+    if (drag.parent.toLowerCase() === folder || drag.kind === "folder" && (folder === source || folder.startsWith(source + "/"))) return;
+    return { target, path };
+  }
+  explorer.addEventListener("dragstart", event => {
+    const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-move-kind]") : null;
+    const kind = row?.dataset.moveKind, path = row?.dataset.movePath;
+    if (!path || (kind !== "file" && kind !== "folder" && kind !== "chat") || !event.dataTransfer) return;
+    drag = { path, kind, parent: kind === "chat" ? row?.dataset.moveFolder ?? "" : path.split("/").slice(0, -1).join("/") };
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-drawbridge-explorer-item", path);
+  });
+  explorer.addEventListener("dragover", event => {
+    const candidate = destination(event);
+    highlight(candidate?.target);
+    if (!candidate || !event.dataTransfer) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  });
+  explorer.addEventListener("dragleave", event => {
+    if (!(event.relatedTarget instanceof Node) || !explorer.contains(event.relatedTarget)) highlight();
+  });
+  explorer.addEventListener("drop", event => {
+    const candidate = destination(event);
+    if (drag) event.preventDefault();
+    if (drag && candidate) move(drag.path, candidate.path, drag.kind);
+    drag = undefined;
+    highlight();
+  });
+  explorer.addEventListener("dragend", () => { drag = undefined; highlight(); });
 }

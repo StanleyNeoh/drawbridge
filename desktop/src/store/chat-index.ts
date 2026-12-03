@@ -1,0 +1,87 @@
+import { createHash } from "node:crypto";
+import { summarizeChat, type ChatSummary } from "../shared/chat-summary";
+import { parseUuid, type ChatRecordV1, type ForestManifestV1 } from "../shared/forest-contracts";
+import { ForestFiles, missing } from "./files";
+
+const indexPath = ".meta/chat-index.json";
+const recordPath = (id: string) => `.chats/${id}.json`;
+type Entry = { stamp: string; summary: ChatSummary | null };
+type Index = { version: 1; roots: string; entries: Record<string, Entry> };
+const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const rootsOf = (forest: ForestManifestV1) => hash(forest.trees.map(({ id, root }) => [id, root.kind === "chat" ? root.chatId : root.resourceId]));
+
+export class ChatIndex {
+  private cache?: Index;
+
+  constructor(private files: ForestFiles, private readChat: (id: string) => Promise<ChatRecordV1>) {}
+
+  private async stamp(id: string) {
+    try {
+      const stat = await this.files.stat(recordPath(id));
+      return `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    } catch (error) {
+      if (missing(error)) return;
+      return "unreadable";
+    }
+  }
+
+  private async load(): Promise<Index | undefined> {
+    try {
+      const file = await this.files.read(indexPath);
+      const { checksum, ...index } = JSON.parse(file.toString("utf8")) as Index & { checksum: string };
+      if (index.version === 1 && typeof index.roots === "string" && index.entries && checksum === hash(index)) return index;
+    } catch { /* The records can rebuild the index. */ }
+  }
+
+  private async save(index: Index) {
+    this.cache = index;
+    try { await this.files.write(indexPath, JSON.stringify({ ...index, checksum: hash(index) })); }
+    catch { /* The authoritative records already succeeded. Recover from them on reopen. */ }
+  }
+
+  async list(forest: ForestManifestV1, warnings: string[] = []) {
+    const entries = await this.files.entries(".chats");
+    const ids = entries.flatMap(entry => {
+      if (!entry.name.endsWith(".json")) return [];
+      try { return [parseUuid(entry.name.slice(0, -5))]; }
+      catch { warnings.push(`Unable to read .chats/${entry.name}`); return []; }
+    }).sort();
+    const roots = rootsOf(forest);
+    const saved = this.cache ?? await this.load();
+    const previous = saved?.roots === roots ? saved.entries : {};
+    const treeRoots = new Map(forest.trees.map(tree => [tree.id, tree.root]));
+    const index: Index = { version: 1, roots, entries: {} };
+    let changed = saved?.roots !== roots || Object.keys(previous).length !== ids.length;
+    const summaries: ChatSummary[] = [];
+    for (const id of ids) {
+      const stamp = await this.stamp(id);
+      if (stamp === undefined) { changed = true; continue; }
+      let entry = previous[id];
+      if (entry?.stamp !== stamp) {
+        let summary: ChatSummary | null = null;
+        try {
+          const record = await this.readChat(id);
+          summary = summarizeChat(record, treeRoots.get(record.treeId));
+        } catch { /* Keep unreadable transcripts independent of their healthy siblings. */ }
+        entry = { stamp, summary };
+        changed = true;
+      }
+      index.entries[id] = entry;
+      if (entry.summary) summaries.push(entry.summary);
+      else warnings.push(`Unable to read ${recordPath(id)}`);
+    }
+    if (changed || !saved) await this.save(index);
+    else this.cache = saved;
+    return summaries;
+  }
+
+  async updated(forest: ForestManifestV1, chat: ChatRecordV1) {
+    const roots = rootsOf(forest);
+    const index = this.cache ?? await this.load();
+    if (!index || index.roots !== roots) { await this.list(forest); return; }
+    const stamp = await this.stamp(chat.id);
+    if (!stamp) return;
+    const root = forest.trees.find(tree => tree.id === chat.treeId)?.root;
+    await this.save({ ...index, entries: { ...index.entries, [chat.id]: { stamp, summary: summarizeChat(chat, root) } } });
+  }
+}
