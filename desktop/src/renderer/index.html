@@ -6,6 +6,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
     <title>Drawbridge</title>
     <link rel="stylesheet" href="./katex.min.css">
+    <link rel="stylesheet" href="./assistant-ui.css">
     <link rel="stylesheet" href="./main.css">
     <script type="module" src="./main.js"></script>
   </head>
@@ -32,6 +33,14 @@
           <small>DeepSeek receives your question, branch history, and permitted evidence. Flash also accepts selected page images. Edit requests include the active Markdown file.</small>
           <button type="submit">Save model</button>
           <output id="model-status"></output>
+        </form>
+        <form id="research-settings" hidden>
+          <strong>Source context</strong>
+          <label>Pages before <input name="before" type="number" min="0" step="1" value="0" required></label>
+          <label>Pages after <input name="after" type="number" min="0" step="1" value="0" required></label>
+          <small>Zero includes the current page. Settings apply to this forest.</small>
+          <button type="submit">Save source context</button>
+          <output role="status"></output>
         </form>
       </div>
     </header>

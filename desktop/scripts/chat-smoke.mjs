@@ -31,6 +31,7 @@ async function launch() {
   });
   const page = await app.firstWindow({ timeout: 15000 });
   page.setDefaultTimeout(10000);
+  await page.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 600));
   return page;
 }
@@ -66,9 +67,18 @@ try {
   await input.press("Enter");
   const claim = page.locator(".wb-history article.md-preview").filter({has:page.getByRole("heading",{name:"Reading the claim",exact:true})});
   await claim.waitFor();
-  await page.getByRole("button",{name:"Request body",exact:true}).click();
-  const mockInspector = page.getByRole("dialog",{name:"Request body",exact:true});
+  await page.getByRole("button",{name:"Question options",exact:true}).click();
+  await page.getByRole("menuitem",{name:"View raw",exact:true}).click();
+  const mockInspector = page.getByRole("dialog",{name:"Raw request",exact:true});
   await mockInspector.getByText("Local mock input",{exact:true}).waitFor();
+  const requestTree = mockInspector.getByRole("tree", { name: "Payload JSON" });
+  await requestTree.getByRole("button", { expanded: false }).first().click();
+  await requestTree.getByRole("button", { expanded: false }).first().click();
+  await requestTree.getByText(question).waitFor();
+  await requestTree.getByRole("button", { expanded: true }).last().click();
+  await requestTree.getByText(question).waitFor({ state: "hidden" });
+  await mockInspector.getByText("JSON source", { exact: true }).click();
+  await mockInspector.locator("pre").waitFor();
   assert.equal(JSON.parse(await mockInspector.locator("pre").textContent()).messages.at(-1).text,question);
   await mockInspector.getByRole("button",{name:"Close",exact:true}).click();
   assert.equal(await claim.locator("ol li").count(),3);
@@ -129,28 +139,56 @@ try {
   await details.getByRole("button",{name:"Save",exact:true}).click();
   await details.waitFor({state:"hidden"});
   assert.equal(await rich.locator("li").count(),2);
-  assert.equal(await rich.locator("pre code").textContent(),"x < y");
+  assert.equal((await rich.locator("pre code").textContent()).trimEnd(),"x < y");
   assert.equal(await rich.locator("math").count(),2);
   assert.equal(await rich.locator("math[display=block]").count(),1);
+
+  const history = page.locator(".wb-history:visible");
+  await history.evaluate(node => { node.scrollTop = 0; });
+  const latest = page.getByRole("button", { name: "Scroll to bottom", exact: true });
+  await latest.click();
+  await latest.waitFor({ state: "hidden" });
+  assert.ok(await history.evaluate(node => node.scrollTop > 0 && node.scrollHeight - node.scrollTop - node.clientHeight < 2));
+
+  // Capture the copied data without replacing the reader's system clipboard.
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async text => { globalThis.copiedReply = text; };
+  });
+  const reply = page.getByRole("log", { name: "Conversation history" })
+    .getByRole("group", { name: "Assistant", exact: true })
+    .filter({ has: page.getByRole("heading", { name: "Results", exact: true }) });
+  await reply.locator(".aui-assistant-action-bar-root").getByRole("button", { name: "Copy", exact: true }).click();
+  await reply.locator('button[data-copied="true"]').waitFor();
+  assert.equal(await page.evaluate(() => globalThis.copiedReply), richText);
+
   await rich.evaluate(node => {
     const range = document.createRange();
-    range.setStart(node.querySelector("strong").firstChild,0);
-    range.setEnd(node.querySelector("em").firstChild,6);
+    range.setStart(document.createTreeWalker(node.querySelector("strong"), NodeFilter.SHOW_TEXT).nextNode(),0);
+    range.setEnd(document.createTreeWalker(node.querySelector("em"), NodeFilter.SHOW_TEXT).nextNode(),6);
     getSelection().removeAllRanges(); getSelection().addRange(range);
   });
   const childQuestion = "Which reading comes first?";
   await annotate(page,"Explain this",childQuestion);
   await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("heading",{name:"Results"}).waitFor();
   const branchPane = page.getByRole("tabpanel",{name:childQuestion,exact:true});
-  await branchPane.getByRole("button",{name:"Request body",exact:true}).click();
-  const inspector = page.getByRole("dialog",{name:"Request body",exact:true});
+  await branchPane.getByRole("button",{name:"Question options",exact:true}).click();
+  await page.getByRole("menuitem",{name:"View raw",exact:true}).click();
+  const inspector = page.getByRole("dialog",{name:"Raw request",exact:true});
   const displayedBody = JSON.parse(await inspector.locator("pre").textContent());
   assert.deepEqual(displayedBody, await app.evaluate(()=>globalThis.testRequestBody));
   const prompts = displayedBody.messages.filter(m=>m.role==="user").map(m=>m.content);
   assert.deepEqual(prompts.slice(0,-1), [question,followUp,"Compare\nr"]);
-  assert.equal(prompts.at(-1), childQuestion + "\n\nSelected passage:\nfirst and second");
+  assert.equal(prompts.at(-1), childQuestion);
   await inspector.getByRole("button",{name:"Close",exact:true}).click();
-  assert.equal(await branchPane.locator(".wb-sent-passage").textContent(),prompts.at(-1).slice(childQuestion.length).trimStart());
+  assert.ok(displayedBody.messages.some(message => message.role === "assistant" && message.content.includes("<focus>first** and *second</focus>")));
+  const branchReply = branchPane.getByRole("group", { name: "Assistant" }).last();
+  await branchReply.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "View raw", exact: true }).click();
+  const rawReply = page.getByRole("dialog", { name: "Raw response" });
+  const responseTree = rawReply.getByRole("tree", { name: "Payload JSON" });
+  await responseTree.getByText(/choices.*:/).waitFor();
+  assert.equal(JSON.parse(JSON.parse(await rawReply.locator("pre").textContent()).choices[0].message.content).text, richText);
+  await rawReply.getByRole("button", { name: "Close" }).click();
   const renamedParent = "Comparison readings";
   const explorer = page.getByRole("navigation",{name:"Research forest"});
   await explorer.getByRole("button",{name:question,exact:true}).click({button:"right"});
@@ -165,8 +203,9 @@ try {
   const restoredParent = page.getByRole("navigation",{name:"Research forest"}).getByRole("button",{name:renamedParent,exact:true});
   await restoredParent.waitFor();
   assert.match(await restoredParent.getAttribute("aria-description"),/Bookmarked/);
-  await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("button",{name:"Request body"}).click();
-  assert.deepEqual(JSON.parse(await page.getByRole("dialog",{name:"Request body"}).locator("pre").textContent()),displayedBody);
+  await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("button",{name:"Question options"}).click();
+  await page.getByRole("menuitem",{name:"View raw",exact:true}).click();
+  assert.deepEqual(JSON.parse(await page.getByRole("dialog",{name:"Raw request"}).locator("pre").textContent()),displayedBody);
   await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"Parent conversation",exact:true}).click();
   assert.equal(await page.evaluate(()=>getSelection().toString()),"first and second");
@@ -198,7 +237,21 @@ try {
   await page.locator('#resume-forest').click();
   assert.equal(await page.getByRole("button",{name:childQuestion,exact:true}).count(),0);
   await page.getByRole("tabpanel",{name:renamedParent,exact:true}).getByRole("heading",{name:"Results"}).waitFor();
-  console.log("Formatted Flash fixture, inline and display math, Shift+Enter, restored cross-format branch, hover, click-away, keyboard deletion and surviving parent passed.");
+  await app.evaluate(() => {
+    globalThis.fetch = async () => new Response("Plain text from the model endpoint", { status: 503 });
+  });
+  input = await checkComposer(page, true);
+  await input.fill("Check a plain response body");
+  await input.press("Enter");
+  const failedReply = page.getByRole("group", { name: "Assistant", exact: true }).filter({ hasText: "Failed (unavailable)" });
+  await failedReply.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "View raw", exact: true }).click();
+  const plain = page.getByRole("dialog", { name: "Raw response" });
+  await plain.getByText("Plain text from the model endpoint", { exact: true }).waitFor();
+  assert.equal(await plain.getByRole("tree").count(), 0);
+  await plain.getByRole("button", { name: "Close" }).click();
+  console.log("Request and response JSON trees, exact source text, and a plain response passed.");
+  console.log("Formatted Flash fixture, inline and display math, copy reply, jump to latest, Shift+Enter, restored cross-format branch, hover, click-away, keyboard deletion and surviving parent passed.");
 } finally {
   await app?.close();
   const target = await realpath(scratch);

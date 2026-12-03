@@ -133,7 +133,7 @@ try {
   await selectText(repeated.last(), 0, 32);
   await annotate(page,"Explain this","Explain this PDF passage");
   const chat = page.locator(".wb-chat-panel:visible");
-  const answer = chat.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").first();
+  const answer = chat.locator("article[data-passage-message]").first();
   const answerQuote = await selectText(answer,0,11);
   await annotate(page,"Explain this","Explain the branch");
   const branchPane=page.getByRole("tabpanel",{name:"Explain the branch",exact:true});
@@ -251,7 +251,7 @@ try {
   await passage.getByLabel("Note or question").fill("Which experiment is this?");
   await button(passage,"Explain this").click();
   const savedChat=page.getByRole("tabpanel",{name:"Which experiment is this?",exact:true});
-  await savedChat.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").first().waitFor();
+  await savedChat.locator("article[data-passage-message]").first().waitFor();
   const changed="# Added preface\n\n"+mdContents;
   writeFileSync(mdPath,changed);
   await button(savedChat,"notes/z-links.md").click();

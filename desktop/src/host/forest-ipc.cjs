@@ -1,13 +1,13 @@
-const { dialog, ipcMain } = require("electron");
+const { dialog, ipcMain, safeStorage } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
 const { createHash, randomUUID } = require("node:crypto");
-const { ForestStore, ForestJobs, MockProvider, DiscoveryService } = require("../../host-dist/forest-services.cjs");
+const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings } = require("../../host-dist/forest-services.cjs");
 
 function registerForestHandlers(profile, getWindow, trusted) {
   const recentFile = path.join(profile, "recent-forest.json");
-  const model = require("./model.cjs").modelSettings(profile, new MockProvider());
+  const model = modelSettings(profile, new MockProvider(), safeStorage);
   let active;
   let opening = false;
   const handle = (name, action) => ipcMain.handle("forest:" + name, (event, ...args) => {
@@ -132,7 +132,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   bound("ask", (current, id, question, chatId, scope) => current.jobs.ask(id, question, chatId, scope));
   bound("decide", (current, prompt, decision) => current.jobs.decide(prompt, decision));
   bound("research-settings", (current, tree, patch, revoke) => {
-    if (!patch || typeof patch !== "object" || Object.keys(patch).some(key => !["webSearch", "otherResources", "exclusions"].includes(key))) throw new Error("Invalid research settings");
+    if (!patch || typeof patch !== "object" || (tree !== null || Object.keys(patch).some(key => key !== "pageWindow"))) throw new Error("Invalid research settings");
     return current.store.updateResearchSettings(tree, patch, revoke === true);
   });
   bound("open-evidence", async (current, chat, attempt, id) => {

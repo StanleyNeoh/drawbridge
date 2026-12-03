@@ -48,13 +48,6 @@ async function submit(question) {
   await panel.getByRole("textbox", { name: "Question", exact: true }).fill(question);
   await panel.getByRole("button", { name: "Send question", exact: true }).click();
 }
-async function forestPermissions(chat) {
-  await chat.getByText("Research scope", { exact: true }).click();
-  await chat.getByRole("button", { name: "Search permissions", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Search permissions", exact: true });
-  await dialog.getByLabel("Settings apply to").selectOption("Forest");
-  return dialog;
-}
 async function visitNote(text) {
   const explorer = page.getByRole("navigation", { name: "Research forest" });
   await explorer.getByRole("button", { name: "Note · " + text, exact: true }).click();
@@ -76,7 +69,7 @@ try {
   await annotate(page, "Add note", paperNote);
   await button("Ask about source").click();
   await submit("What mechanism does the paper use?");
-  const answer = page.locator(".wb-chat-panel:visible .wb-chat-message [data-message-id]").filter({ hasText: /Mock response/ }).first();
+  const answer = page.locator(".wb-chat-panel:visible article[data-passage-message]").filter({ hasText: /Mock response/ }).first();
   await answer.waitFor();
   await select(answer, "Mock response");
   await annotate(page,"Explain this","What should the cheatsheet cover?");
@@ -149,11 +142,10 @@ try {
   await annotate(page, "Explain this", scanQuestion, chart);
   const scanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
   await scanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
-  const permissions = await forestPermissions(scanChat);
-  await permissions.getByLabel("Other resources", { exact: true }).selectOption("deny");
-  await permissions.getByRole("button", { name: "Save permissions", exact: true }).click();
-  await permissions.waitFor({ state: "hidden" });
   await button("Appearance settings").click();
+  await page.getByLabel("Pages after").fill("1");
+  await button("Save source context").click();
+  await page.getByText("Source context saved.", { exact: true }).waitFor();
   await page.getByLabel("Color theme").selectOption("dark");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
@@ -173,7 +165,7 @@ try {
   }
   const manifest = JSON.parse(await readFile(path.join(moved, ".meta/forest.json"), "utf8"));
   assert.equal(manifest.trees.filter(tree => tree.root.kind === "markdown").length, 1);
-  assert.equal(manifest.settings.otherResources, "deny");
+  assert.deepEqual(manifest.settings.pageWindow, { before: 0, after: 1 });
   assert.match(await readFile(path.join(moved, sheet), "utf8"), /^# Attention summary/);
   await launch("Second clean profile"); await choose(moved);
   assert.deepEqual(await page.evaluate(() => window.drawbridge.getModel()), { model: "mock", hasKey: false });
@@ -193,10 +185,10 @@ try {
   const movedScanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
   await movedScanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
   assert.equal(await page.evaluate(() => getSelection().toString()), scanQuestion);
-  const movedPermissions = await forestPermissions(movedScanChat);
-  assert.equal(await movedPermissions.getByLabel("Other resources", { exact: true }).inputValue(), "deny");
-  await movedPermissions.getByRole("button", { name: "Close", exact: true }).click();
-  console.log(`Copied forest passed on one Windows installation: notes and exact search jump, ${images.length} byte-identical PNG(s), portable permissions and separate app profile.`);
+  await button("Appearance settings").click();
+  assert.equal(await page.getByLabel("Pages after").inputValue(), "1");
+  await page.keyboard.press("Escape");
+  console.log(`Copied forest passed on one Windows installation: notes and exact search jump, ${images.length} byte-identical PNG(s), portable source context and separate app profile.`);
   if (process.argv.includes("--export-forest")) {
     const release = path.join(desktop, "release");
     await mkdir(release, { recursive: true });

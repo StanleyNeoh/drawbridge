@@ -154,6 +154,7 @@ export interface ResearchScope {
   maximumSourceContext: ContextLimit;
   resourceIds: UUID[];
   requestWebSearch: boolean;
+  sourcePage?: number;
 }
 
 export interface ResearchPrompt {
@@ -179,6 +180,7 @@ export interface ChatRequestSnapshot {
   provider: "deepseek" | "mock";
   prompt: string;
   body: Record<string, unknown>;
+  response?: string;
 }
 
 export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; requests?: ChatRequestSnapshot[] } & (
@@ -195,7 +197,7 @@ export interface ChatRecordV1 {
   parent: ChatParentV1 | null;
   label?: string;
   bookmarked?: boolean;
-  turns: Array<{ question: ChatMessage; attempt: ChatAttemptV1; scope?: ResearchScope }>;
+  turns: Array<{ question: ChatMessage; attempt: ChatAttemptV1; sourcePage?: number; scope?: ResearchScope }>;
 }
 
 export interface NoteRecordV1 {
@@ -211,7 +213,10 @@ export interface SearchExclusions {
   directories: ForestRelativePath[];
 }
 
+export interface PageWindow { before: number; after: number }
+
 export interface ForestSettings {
+  pageWindow?: PageWindow;
   webSearch: "ask" | "automatic";
   otherResources: "ask" | "allow" | "deny";
   exclusions: SearchExclusions;

@@ -133,8 +133,14 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
-    session.defaultSession.setPermissionCheckHandler(() => false);
+    const allowsClipboardWrite = (contents, permission, details) => permission === "clipboard-sanitized-write" &&
+      details.isMainFrame && contents === window?.webContents && contents?.getURL() === appUrl;
+    session.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) => {
+      respond(allowsClipboardWrite(contents, permission, details));
+    });
+    session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
+      return allowsClipboardWrite(contents, permission, details);
+    });
     registerAppProtocol();
     registerLayoutHandlers();
     await createWindow();

@@ -10,7 +10,7 @@ Extract the entire ZIP to a writable local folder and open `Drawbridge.exe` from
 
 Choose **Open forest** and select a local folder containing Markdown files or PDFs. Use **Open example paper** to try the workbench with a bundled PDF in its own forest. Home lists the most recent forest and lets you resume it. Click **Drawbridge** in the title bar to return to Home.
 
-To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and `.chats`. Use **Open forest** to open the copy, then check source links and saved conversations. The copied forest carries notes, screenshots, conversations, and forest search permissions. Drawbridge stores its window layout, recent forest, appearance, and DeepSeek settings in your Windows profile. Set up the provider again when opening the forest under a fresh profile.
+To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and `.chats`. Use **Open forest** to open the copy, then check source links and saved conversations. The copied forest carries notes, screenshots, conversations, and source context settings. Drawbridge stores its window layout, recent forest, appearance, and DeepSeek settings in your Windows profile. Set up the provider again when opening the forest under a fresh profile.
 
 ## Workbench controls
 
@@ -34,13 +34,26 @@ In Markdown Edit mode, select text, right-click it, and choose **Add task**. **S
 
 The default **Local mock** supplies synthetic answers in the app. For hosted answers, open **Appearance settings** (the gear), enter a **DeepSeek API key**, select **DeepSeek Flash** or **DeepSeek V4 Pro**, and choose **Save model**. Check the active model in the toolbar. Windows encryption protects the saved key in your Windows profile. Select **Local mock** and save to return to local answers. [Electron credential storage](https://www.electronjs.org/docs/latest/api/safe-storage)
 
-DeepSeek chat requests include your question, relevant branch history, and the excerpts allowed by your research scope. Flash can receive the selected image crop. Markdown task requests send the active document and your edit instruction. Inline suggestions send up to 800 preceding characters. When you request web search, Drawbridge uses your forest permissions to determine whether to send the query to English Wikipedia. [DeepSeek chat API](https://api-docs.deepseek.com/)
+In the gear menu, set **Pages before** and **Pages after** under **Source context**. A value of zero includes the current PDF page. Drawbridge numbers the pages and marks selected text inside the source. The model can request a search of English Wikipedia when it needs web evidence. Flash can also receive a selected image crop. Markdown task requests send the active document and your edit instruction. [DeepSeek chat API](https://api-docs.deepseek.com/)
 
-Use **Request body** beside a new chat prompt to inspect the messages and evidence captured for that turn. Hosted requests omit authentication headers and replace image bytes with a marker. Local mock inputs are labeled separately. The forest retains these snapshots when you copy it.
+Choose **View raw** from a question?s or reply?s three-dot menu to inspect the captured request or response. Request captures omit authentication headers and replace image bytes with a marker. The forest retains these captures when you copy it.
 
 ## Recover work
 
 After an interrupted request, reopen its chat and choose **Retry**. If a source becomes unavailable, restore the original file or locate a unique moved copy in the forest. Drawbridge retains saved excerpts for missing or ambiguous sources. If an external editor changes a Markdown file during editing, Drawbridge keeps the external version and saves a sibling file with `.recovered-` in its name. Review both copies before merging your changes.
+
+## Source layout
+
+| Folder | Responsibility |
+| --- | --- |
+| `src/host/` | Electron startup, preload, IPC, and model settings |
+| `src/research/` | Conversation jobs, prompt builders, source context, citations, discovery, and web search |
+| `src/providers/` | DeepSeek transport and local mock |
+| `src/renderer/` | Workbench, assistant-ui chat, PDF reader, Markdown editor, and settings |
+| `src/shared/` | IPC and portable record contracts |
+| `src/store/` | Forest files and saved conversations |
+
+Edit the model instructions in [src/research/prompts](src/research/prompts). Conversation jobs assemble questions, branch history, and evidence. The provider formats and sends the model request. The forest's `.chats/` directory holds saved turns and the captures shown in **View raw**.
 
 ## Build and verify from source
 
@@ -66,7 +79,7 @@ bun test
 bun run smoke
 bun run smoke:reader
 bun run smoke:discovery
-bun src/evidence/smoke.mjs
+bun scripts/research-smoke.mjs
 bun run package:windows --zip
 bun run smoke:release 'C:\path\to\Drawbridge.exe'
 ```

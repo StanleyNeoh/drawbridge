@@ -1,4 +1,5 @@
-import { mountForestWorkbench } from "../workbench/real";
+import { mountForestWorkbench } from "./workbench/real";
+import { mountSettings } from "./settings";
 import "./shell.css";
 
 type Session = Parameters<typeof mountForestWorkbench>[1];
@@ -47,24 +48,6 @@ declare global {
 }
 
 const workbenchPanel = document.querySelector<HTMLElement>("#workbench-panel")!;
-const theme = document.querySelector<HTMLSelectElement>("#theme")!;
-const themeStatus = document.querySelector<HTMLElement>("#theme-status")!;
-const themeKey = "drawbridge.appearance.theme";
-try {
-  theme.value = localStorage.getItem(themeKey) === "dark" ? "dark" : "light";
-} catch {
-  theme.value = "light";
-}
-document.documentElement.dataset.theme = theme.value;
-theme.addEventListener("change", () => {
-  document.documentElement.dataset.theme = theme.value;
-  try {
-    localStorage.setItem(themeKey, theme.value);
-    themeStatus.textContent = "";
-  } catch {
-    themeStatus.textContent = "Theme applied for this session. Saving the preference failed.";
-  }
-});
 const welcome = document.querySelector<HTMLElement>("#welcome")!;
 const example = document.querySelector<HTMLButtonElement>("#example")!;
 let workbench: { dispose(): void; flush?(): Promise<void> } | undefined;
@@ -75,33 +58,8 @@ const resume = document.querySelector<HTMLButtonElement>("#resume-forest")!;
 const home = document.querySelector<HTMLButtonElement>("#home")!;
 const forestStatus = document.querySelector<HTMLElement>("#forest-status")!;
 const host = window.drawbridge;
+const showForestSettings = mountSettings(host);
 host.onFlush(async () => { await workbench?.flush?.(); });
-const modelForm = document.querySelector<HTMLFormElement>("#model-settings")!;
-const modelSelect = document.querySelector<HTMLSelectElement>("#chat-model")!;
-const keyInput = document.querySelector<HTMLInputElement>("#model-key")!;
-const modelStatus = document.querySelector<HTMLOutputElement>("#model-status")!;
-const activeModel = document.querySelector<HTMLElement>("#active-model")!;
-function displayModel(settings: { model: string; hasKey: boolean }) {
-  modelSelect.value = settings.model;
-  activeModel.textContent = modelSelect.selectedOptions[0]?.textContent ?? settings.model;
-  activeModel.parentElement!.title = "Appearance and chat model · " + activeModel.textContent;
-  keyInput.placeholder = settings.hasKey ? "Saved on this device" : "";
-}
-void host.getModel().then(displayModel).catch(() => { modelStatus.value = "Could not read model settings."; });
-keyInput.addEventListener("input", () => {
-  if (keyInput.value.trim() && modelSelect.value === "mock") {
-    modelSelect.value = "deepseek-flash";
-    modelStatus.value = "Save to use DeepSeek Flash.";
-  }
-});
-modelSelect.addEventListener("change", () => { modelStatus.value = ""; });
-modelForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const key = keyInput.value;
-  keyInput.value = "";
-  try { displayModel(await host.setModel(modelSelect.value, key)); modelStatus.value = activeModel.textContent + " is active."; }
-  catch (error) { modelStatus.value = String(error); }
-});
 async function openWorkspace(action: "restore" | "choose" | "example") {
   openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = true;
   try {
@@ -109,6 +67,7 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     const session = await (action === "restore" ? host.restoreForest() : action === "example" ? host.openExample() : host.chooseForest());
     if (!session) return;
     const id = session.sessionId;
+    showForestSettings(id, session.forest.settings.pageWindow);
     workbench?.dispose();
     workbenchPanel.replaceChildren();
     welcome.hidden = true;

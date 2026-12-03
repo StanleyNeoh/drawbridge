@@ -14,7 +14,7 @@ const checks: Record<string, string> = {
   "--smoke": "smoke.mjs",
   "--release-smoke": "release-smoke.mjs",
   "--reader-smoke": "research-loop-smoke.mjs",
-  "--discovery-smoke": "../src/discovery/smoke.mjs",
+  "--discovery-smoke": "./discovery-smoke.mjs",
 };
 if (Object.hasOwn(checks, args[0])) {
   const script = checks[args.shift()!];

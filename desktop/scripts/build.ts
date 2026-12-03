@@ -28,6 +28,13 @@ export async function buildDesktop(output = desktop) {
   });
   if (!result.success) throw new AggregateError(result.logs, "Could not build the Drawbridge renderer");
 
+  const tailwind = path.join(desktop, "node_modules/@tailwindcss/cli/dist/index.mjs");
+  const theme = path.join(desktop, "src/renderer/components/assistant-ui/theme.css");
+  const styles = Bun.spawn([process.execPath, tailwind, "--input", theme, "--output", path.join(dist, "assistant-ui.css"), "--minify"], {
+    cwd: desktop, stdout: "inherit", stderr: "inherit",
+  });
+  if (await styles.exited !== 0) throw new Error("Could not build the assistant-ui stylesheet");
+
   const mathAssets = path.join(desktop, "node_modules/katex/dist");
   await cp(path.join(mathAssets, "katex.min.css"), path.join(dist, "katex.min.css"));
   await cp(path.join(mathAssets, "fonts"), path.join(dist, "fonts"), { recursive: true });

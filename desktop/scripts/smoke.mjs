@@ -109,7 +109,7 @@ try {
   await selectPassage();
   await annotate(fallback,"Explain this",passageQuestion);
   const fromPreview = fallback.getByRole("tabpanel",{name:passageQuestion,exact:true});
-  await fromPreview.locator(".wb-chat-message:not(.wb-chat-question) [data-message-id]").first().waitFor();
+  await fromPreview.locator("article[data-passage-message]").first().waitFor();
   const recordFile = readdirSync(path.join(firstForest,".chats")).find(name=>name.endsWith(".json"));
   const record = JSON.parse(readFileSync(path.join(firstForest,".chats",recordFile),"utf8"));
   const stored = record.parent.anchor.text;
@@ -118,13 +118,12 @@ try {
   assert.equal(stored.from,gardenText.indexOf(rawPassage));
   assert.equal(gardenText.slice(stored.from,stored.to),rawPassage);
   assert.equal(record.turns[0].question.text,passageQuestion);
-  const sentPassage = "Selected passage:\n" + previewPassage;
-  assert.equal(await fromPreview.locator(".wb-sent-passage").textContent(),sentPassage);
-  await fromPreview.getByRole("button",{name:"Request body"}).click();
-  const inspector = fallback.getByRole("dialog",{name:"Request body"});
+  await fromPreview.getByRole("button",{name:"Question options"}).click();
+  await fallback.getByRole("menuitem",{name:"View raw",exact:true}).click();
+  const inspector = fallback.getByRole("dialog",{name:"Raw request"});
   const payload = JSON.parse(await inspector.locator("pre").textContent());
-  assert.equal(payload.messages.at(-1).text,passageQuestion + "\n\n" + sentPassage);
-  assert.deepEqual(payload.evidence.map(item=>item.text),[previewPassage]);
+  assert.equal(payload.messages.at(-1).text,passageQuestion);
+  assert.deepEqual(payload.evidence.map(item=>item.text),[gardenText.replace(rawPassage, "<focus>" + rawPassage + "</focus>")]);
   await inspector.getByRole("button",{name:"Close"}).click();
   await fromPreview.getByRole("button",{name:"readings/field-notes.md",exact:true}).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);

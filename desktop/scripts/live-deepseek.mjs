@@ -98,8 +98,8 @@ try {
     passage = await selectScannedChart(page, fixtureReader);
   }
   await annotate(page, "Explain this", question, passage);
-  const answer = page.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").first();
-  const failure = page.locator(".wb-chat-message:not(.wb-chat-question)").getByText(/^Failed \(/).first();
+  const answer = page.locator(".wb-history article[data-passage-message]").first();
+  const failure = page.locator(".wb-history .wb-reply-status").filter({ hasText: /^Failed \(/ }).first();
   await answer.or(failure).first().waitFor({ timeout: 70000 }).catch(() => {});
   const reached = await answer.isVisible();
   const content = reached ? await answer.textContent() : "";
@@ -108,13 +108,14 @@ try {
     const input = page.getByRole("textbox",{name:"Question",exact:true});
     await input.fill(paperTest ? "Restate the mechanism in one short sentence." : "Restate the median return time in seconds in one short sentence.");
     await input.press("Enter");
-    const next = page.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").nth(1);
+    const next = page.locator(".wb-history article[data-passage-message]").nth(1);
     await next.waitFor({timeout:70000});
     const second = await app.evaluate(()=>globalThis.liveResult);
     console.log(JSON.stringify({followUp:true, ...second}));
     if (second.requests !== 2 || second.status !== 200 || !answersQuestion(await next.textContent())) process.exitCode = 1;
   }
-  const evidence = page.locator(".wb-chat-message details").filter({has:page.getByText("Evidence and search history",{exact:true})}).first();
+  const evidence = page.getByRole("log", { name: "Conversation history" }).locator("details")
+    .filter({has:page.getByText("Evidence and search history",{exact:true})}).first();
   const citation = evidence.locator("p button").first();
   let returned = false;
   if (await citation.count()) {
@@ -164,7 +165,7 @@ try {
     await reopened.locator("#resume-forest").click();
     await reopened.getByRole("navigation", { name: "Research forest" }).getByRole("button", { name: title, exact: true }).click();
     const conversation = reopened.getByRole("tabpanel", { name: title, exact: true });
-    const saved = conversation.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").first();
+    const saved = conversation.locator("article[data-passage-message]").first();
     assert.equal(await saved.textContent(), content);
     await conversation.getByRole("button", { name: source, exact: true }).click();
     const reader = reopened.getByRole("region", { name: source, exact: true });

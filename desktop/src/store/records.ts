@@ -20,6 +20,12 @@ function versioned(value: unknown): asserts value is Record<string, unknown> {
 
 function settings(value: unknown, partial = false) {
   object(value);
+  if ("pageWindow" in value) {
+    object(value.pageWindow);
+    for (const count of [value.pageWindow.before, value.pageWindow.after]) {
+      check(typeof count === "number" && Number.isSafeInteger(count) && count >= 0);
+    }
+  }
   if (!partial || "webSearch" in value) check(value.webSearch === "ask" || value.webSearch === "automatic");
   if (!partial || "otherResources" in value) check(value.otherResources === "ask" || value.otherResources === "allow" || value.otherResources === "deny");
   if (!partial || "model" in value) {
@@ -138,6 +144,7 @@ export function chat(value: unknown): ChatRecordV1 {
   for (const turn of value.turns) {
     object(turn);
     message(turn.question);
+    if (turn.sourcePage !== undefined) check(typeof turn.sourcePage === "number" && Number.isSafeInteger(turn.sourcePage) && turn.sourcePage >= 0);
     object(turn.attempt);
     const attempt = turn.attempt;
     parseUuid(attempt.id);
@@ -148,6 +155,7 @@ export function chat(value: unknown): ChatRecordV1 {
         object(snapshot);
         check((snapshot.provider === "deepseek" || snapshot.provider === "mock") && typeof snapshot.prompt === "string");
         object(snapshot.body);
+        if (snapshot.response !== undefined) check(typeof snapshot.response === "string");
       }
     }
     if (attempt.status === "queued" || attempt.status === "running") continue;

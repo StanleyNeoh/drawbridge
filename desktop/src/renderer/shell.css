@@ -106,9 +106,10 @@ button { color: inherit; }
   color: var(--ink); background: var(--surface); border: 1px solid var(--line);
 }
 #appearance select { margin-inline-start: 12px; }
-#model-settings { display: grid; gap: 6px; width: 230px; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+#research-settings, #model-settings { display: grid; gap: 6px; width: 230px; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
 #model-settings select { margin: 0; }
-#model-settings small { color: var(--muted); }
+#research-settings input { width: 5em; }
+#research-settings small, #model-settings small { color: var(--muted); }
 .app-settings.model-switch { width: auto; display: inline-flex; align-items: center; gap: 6px; padding-inline: 5px; }
 #active-model { font-size: 12px; color: var(--muted); }
 #theme-status:not(:empty) { display: block; max-width: 220px; margin-top: 8px; }

@@ -1,4 +1,5 @@
 export { ForestStore } from "../store/forest-store";
-export { ForestJobs } from "../jobs/forest-jobs";
-export { MockProvider } from "../jobs/mock-provider";
-export { DiscoveryService } from "../discovery/service";
+export { ForestJobs } from "../research/conversation/forest-jobs";
+export { MockProvider } from "../providers/mock-provider";
+export { DiscoveryService } from "../research/discovery/service";
+export { modelSettings } from "./model";

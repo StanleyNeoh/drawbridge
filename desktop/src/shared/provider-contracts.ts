@@ -7,7 +7,7 @@ export interface ProviderMessage {
 
 export type ProviderEvidence = { id: string } & (
   | { kind: "text"; text: string }
-  | { kind: "image"; mimeType: "image/png"; bytes: Uint8Array }
+  | { kind: "image"; mimeType: "image/png"; page?: number; bytes: Uint8Array }
 );
 
 // The trusted host supplies the authorized conversation and evidence using local request IDs.
@@ -46,6 +46,6 @@ export type ProviderReply<Answer> =
   | { status: "canceled" };
 
 export interface ModelProvider {
-  answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>>;
+  answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>>;
   propose(request: MarkdownProviderRequest, signal: AbortSignal): Promise<ProviderReply<MarkdownProviderAnswer>>;
 }
