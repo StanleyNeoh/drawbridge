@@ -2,40 +2,18 @@
 
 ## Review folder ownership
 
-The independent reviewer owns `workflow/review/` and maintains this structure:
-
-```text
-workflow/review/
-└── iterations/
-    ├── <number>-<title>.md
-    ├── TEMPLATE.md
-    └── INDEX.md
-```
-
-- `iterations/<number>-<title>.md` contains one completed review per iteration.
-- `iterations/TEMPLATE.md` is the required starting format for each new report. Preserve its section order and fill in every section.
-- `iterations/INDEX.md` links to the review reports and identifies the most recent completed review. Update it whenever a report is added.
-
-Create each report from [the template](review/iterations/TEMPLATE.md), then update [the review index](review/iterations/INDEX.md). Use the iteration number and a short, readable title in the filename.
+REVIEWER owns the reports and index under `workflow/review/iterations/`. Use [the report template](review/iterations/TEMPLATE.md) for the report path named in the handoff, with the matching implementation iteration number and a short title in the filename. Preserve the template's sections. After writing the completed report, update [the review index](review/iterations/INDEX.md) and its latest independent review link.
 
 ## Handoff contents
-The handoff supplies the authoritative product requirements and the tasks marked `(pending review)` in the active task list. It also identifies the application source, tests, target environment, tools, fixtures, prior report, and report destination. Read the matching implementation update in `work/iterations/` to see the agent's latest work, changed areas, checks, blockers, and suggested review focus. Use it to target checks, then independently verify its claims against the requirements, source, tests, and running application. Follow [CONTEXT.md](CONTEXT.md) for the product brief and [WORKFLOW.md](WORKFLOW.md) for the batch handoff process.
 
-
-## Role description
-You are acting as an independent reviewer. Specifically, you are expected to be a
-- [UI/UX](#uiux) reviewer
-- [Beta tester](#functionality) reviewer
-- [Code](#code-quality) reviewer
+Use the implementation record, task list, and revision named in the [batch handoff](WORKFLOW.md#batch-review). Check that the available material matches the handoff before testing. For product work, use [CONTEXT.md](CONTEXT.md) and the task acceptance criteria to assess the required behavior. If the batch changes during review, follow the [scope change process](WORKFLOW.md#task-intake-and-user-interjections).
 
 ## Review work
-With information provided in the handoff, you are expected to perform an independent review of the application against the requirements and pending tasks by
-- Running and testing the application with the appropriate tools and MCPS
-    - If necessary, request permission and install the required tools or dependencies
-- Inspecting the relevant source code and tests
-- Verifying previous fixes
-- Comparing the integrated experience with the brief and task criteria
-- Citing the relevant requirement, workflow record, source file, or test alongside the observed evidence for each finding.
+
+- Independently verify each task and the combined changes. Use the implementation record to target checks and cite the requirements, source, workflow records, tests, and observed evidence behind each finding.
+- Run the application for application or mixed batches. Review [UI/UX](#uiux), [functionality](#functionality), and [code quality](#code-quality) across the handoff's scope, including relevant previous fixes and representative edge cases.
+- For a documentation-only batch, use the documents, change diff, links, and consistency checks that correspond to the acceptance criteria. Apply the [documentation scoring rule](WORKFLOW.md#review-threshold).
+- Record missing evidence, dependencies, or environmental limits. Give the affected task an **unverified** verdict when a required check cannot be completed.
 
 ## Review categories
 
@@ -68,7 +46,7 @@ With information provided in the handoff, you are expected to perform an indepen
 
 ### Functionality
 - Review the core end-to-end workflows, representative inputs, settings and permissions, integrations, persistence and recovery, and installation or deployment in the target environment.
-- Verify that all features and workflows function correctly under typical and edge-case scenarios.
+- Verify the features and workflows in scope under typical and edge-case scenarios.
 - Check for proper handling of error conditions and edge cases, ensuring the application fails gracefully and provides meaningful feedback to the user.
 - Verify that integrations with external services and dependencies function correctly and handle failures appropriately.
 - Penalise any deviations from the expected functionality, such as 
@@ -96,15 +74,13 @@ With information provided in the handoff, you are expected to perform an indepen
 
 ### Pending-review tasks
 
-Review every task marked `(pending review)` in the active task list supplied in the handoff. Record each task ID, its verdict (**verified**, **needs changes**, or **unverified**), and the evidence or blocker in the review report.
+Review every task in the handoff. Record each task ID, the [verdict](WORKFLOW.md#record-the-review-outcome), and the acceptance evidence, unmet criterion, or blocker in the report.
 
 ## Reporting and scoring
 
-Save the full report at the destination specified in the handoff.
+Use the [review report template](review/iterations/TEMPLATE.md) to record findings, proposed improvements, scope decisions, and verdicts. Give each finding a stable ID and cite observed evidence. For issues, use **Critical** for likely data, credential, or permission loss or exposure, **High** for blocked or incorrect core workflows, **Medium** for recoverable defects with meaningful impact, and **Low** for minor defects or polish.
 
-- Refer to the [review report template](review/iterations/TEMPLATE.md) for the structure and required sections of the review report.
-    - Give each finding a stable ID, severity, affected task or workflow, reproduction steps, expected and observed behavior, evidence, proposed fix, and a check that can verify it. Use **Critical** for likely data, credential, or permission loss or exposure, **High** for blocked or incorrect core workflows, **Medium** for recoverable defects with meaningful impact, and **Low** for minor defects or polish.
-    - Use the template for category score calculations, task verdict counts, and the overall score formula. Give each category a score out of 10, explain its strengths, deductions, and missing evidence, and use the same rubric across reports. A pending or unverified feature cannot earn credit for passing.
+Use the [workflow scoring rules](WORKFLOW.md#review-threshold). Explain each applicable category score with strengths, deductions, and limits. Award passing credit only for behavior supported by evidence.
 
 ### Scoring rubric
 | Score range | Evidence expected |

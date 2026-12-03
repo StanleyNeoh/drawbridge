@@ -1,10 +1,13 @@
-# Iteration <number> · <title>
+# Iteration [number] · [Title]
 
 ## Review details
 
 - Date:
 - Reviewer:
+- Implementation record:
 - Build or revision:
+- Reviewed task IDs:
+- Scope: application / documentation / mixed
 - Target environment:
 - Display or device settings:
 - Launch and test commands:
@@ -13,79 +16,90 @@
 - Limitations:
 - Prior review:
 
+List each strength with its finding ID and evidence. For each issue, record the finding ID, severity, affected task or workflow, reproduction steps, expected and observed result, impact, and evidence. Link the proposed fix and verification check to the same finding ID under **Improvements**. Use `None observed` or `None identified` for empty lists.
+
 ## UI/UX
 
 ### Pros
 
-- <One strength per point, with its finding ID and evidence. Write “None observed” if there are no strengths.>
+- [Strength and evidence]
 
 ### Cons
 
-- <One issue per point, with its finding ID, user impact, and evidence. Write “None observed” if there are no issues.>
+- [Issue and evidence]
 
 ### Improvements
 
-- <One proposed improvement per point, linked to its finding ID, with a verification check. Write “None identified” if there are none.>
+- [Finding ID, proposed fix, and verification check]
 
-**Score:** <0–10>/10. <Explain strengths, deductions, and missing evidence.>
+**Score** [0–10]/10 or N/A. Explain the score or why this category is inapplicable.
 
 ## Functionality
 
 ### Pros
 
-- <One strength per point, with its finding ID and evidence. Write “None observed” if there are no strengths.>
+- [Strength and evidence]
 
 ### Cons
 
-- <One issue per point, with its finding ID, user impact, and evidence. Write “None observed” if there are no issues.>
+- [Issue and evidence]
 
 ### Improvements
 
-- <One proposed improvement per point, linked to its finding ID, with a verification check. Write “None identified” if there are none.>
+- [Finding ID, proposed fix, and verification check]
 
-**Score:** <0–10>/10. <Explain strengths, deductions, and missing evidence.>
+**Score** [0–10]/10 or N/A. Explain the score or why this category is inapplicable.
 
 ## Code quality
 
 ### Pros
 
-- <One strength per point, with its finding ID and evidence. Write “None observed” if there are no strengths.>
+- [Strength and evidence]
 
 ### Cons
 
-- <One issue per point, with its finding ID, impact, and evidence. Write “None observed” if there are no issues.>
+- [Issue and evidence]
 
 ### Improvements
 
-- <One proposed improvement per point, linked to its finding ID, with a verification check. Write “None identified” if there are none.>
+- [Finding ID, proposed fix, and verification check]
 
-**Score:** <0–10>/10. <Explain strengths, deductions, and missing evidence.>
+**Score** [0–10]/10 or N/A. Explain the score or why this category is inapplicable.
 
 ## Pending-review tasks
 
 ### Pros
 
-- <One verified task per point, with its task ID and acceptance evidence. Write “None verified” if there are none.>
+- [One verified task per point with its ID, verdict, and acceptance evidence. Write “None verified” if there are none.]
 
 ### Cons
 
-- <One unverified or needs-changes task per point, with its task ID, verdict, unmet criterion, or blocker. Write “None” if there are none.>
+- [One unverified or needs-changes task per point with its ID, verdict, and unmet criterion or blocker. Write “None” if there are none.]
 
 ### Improvements
 
-- <One required fix or verification action per point, linked to its task ID. Write “None identified” if there are none.>
+- [One required fix or verification action per point, linked to its task ID.]
 
-**Task verdicts:** <verified count> verified, <unverified count> unverified, <needs changes count> needs changes out of <total> tasks.
+**Task verdicts** [Count] verified, [count] unverified, and [count] needs changes out of [total] tasks.
 
-**Score:** <0–10>/10. Calculate as 10 × verified tasks / total pending-review tasks. <Explain the score.>
+**Score** [0–10]/10 using the [pending-task scoring rule](../../WORKFLOW.md#review-threshold).
+
+## Scope decisions and follow-up
+
+- [Finding ID, scope decision and reason, and existing task ID or proposed follow-up. Write “None” if there are no decisions or follow-ups.]
 
 ## Overall
 
-**Overall score:** <harmonic mean of the four category scores>/10. Show one decimal place and use the unrounded result for the threshold.
+Use the [workflow scoring rules](../../WORKFLOW.md#review-threshold).
+
+- Rubric: four-category harmonic mean / documentation-only
+- Overall score, unrounded: [result or N/A]
+- Overall score, displayed: [result to one decimal place or N/A]
+- Release threshold: pass / fail / N/A
 
 **Summary of findings**
 
-- <Highest-impact finding and outcome>
-- <Highest-priority issue or blocker>
-- <Next action>
-- Previous overall score and change: <score and comparison>
+- [Highest-impact finding and outcome]
+- [Highest-priority issue or blocker]
+- [Next action]
+- Previous overall score and change: [Compare matching rubrics and scope, or record why comparison is unavailable.]

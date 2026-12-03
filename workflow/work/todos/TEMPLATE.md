@@ -1,3 +1,3 @@
-# Wave <number> · <title>
+# Wave [number] · [title]
 
-- [x] **<Task ID> · <task title>.** <Completed work, independent review evidence, and relevant links.>
+- [x] **[Task ID] · [Task title].** [Acceptance evidence]. **Independent verdict** verified in [link to the report and verdict].

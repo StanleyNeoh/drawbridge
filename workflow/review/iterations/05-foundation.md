@@ -1,6 +1,6 @@
 # Iteration 05 · Portable forest foundation
 
-Independent reviewer `foundation_review` tested the Windows working tree over `07170c6` on 2 December 2026. The frozen review package was `desktop/release/Drawbridge-VcpAyX/Drawbridge.exe`. The packaged renderer SHA-256 was `958c4608e66d2468adc92d12d18d24dbf0766f25ef8630dccdc0081102dc1306` and the host services bundle SHA-256 was `a0e8e471de61f26068da73e3e91c7ae5ea11ad69e01cafb44e09f5857212e1c4`. Native runs used Windows x64, Electron 45.6.0, Chromium 156.0.8078.114 and primary display scale 1. [Previous review](04-appearance.md) · [Rubric](../../AGENT-REVIEWER.md#report-and-scoring)
+Independent reviewer `foundation_review` tested the Windows working tree over `07170c6` on 2 December 2026. The frozen review package was `desktop/release/Drawbridge-VcpAyX/Drawbridge.exe`. The packaged renderer SHA-256 was `958c4608e66d2468adc92d12d18d24dbf0766f25ef8630dccdc0081102dc1306` and the host services bundle SHA-256 was `a0e8e471de61f26068da73e3e91c7ae5ea11ad69e01cafb44e09f5857212e1c4`. Native runs used Windows x64, Electron 45.6.0, Chromium 156.0.8078.114 and primary display scale 1. [Previous review](04-appearance.md) · [Current reviewer guide](../../AGENT-REVIEWER.md#reporting-and-scoring)
 
 ## Verified workflows
 

@@ -37,4 +37,4 @@ I used one Windows installation. Physical display and assistive technology testi
 | Code quality | 7.4 | 8.4 | The primary rich-text path supports stored selections. Readable provider text retains a mapping back to the original PDF. Shared deletion handling and targeted regression checks support these interactions. Accessible tag descriptions required an additional review and correction. |
 | Overall | 6.9 | **8.6** | Mean of 8.7, 8.7 and 8.4. |
 
-The iteration 12 findings and QA-13-01 have acceptance evidence across the indicated packages. The score clears the review threshold. The outstanding Windows release checks still gate final sign-off. [Backlog](../../WORKFLOW.md#task-index)
+The iteration 12 findings and QA-13-01 have acceptance evidence across the indicated packages. The score met the rubric in use for this review. The outstanding Windows release checks still gated final sign-off. [Backlog](../../work/ACTIVE.md)

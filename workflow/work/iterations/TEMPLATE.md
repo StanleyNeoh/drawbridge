@@ -1,29 +1,42 @@
-# <number>-<title>
+# [Iteration number] · [Title]
 
 ## Status
 
 - Date updated:
 - Implementation owner:
-- Status: in progress / pending review / reviewed
+- Iteration status: in progress / pending review / reviewed
 - Build or revision:
-- Related wave:
+- Related waves:
+- Scope: application / documentation / mixed
+- Requirements and task snapshot:
+- Prior independent report: None for the first review
+- Review report path:
 
 ## Tasks in this iteration
 
-| Task ID | Owner | Status | Acceptance criteria / work scope |
+| Task ID | Owner | Task state at handoff | Acceptance criteria |
 | --- | --- | --- | --- |
-| <ID> | <owner> | in progress / pending review / blocked / reviewed | <criteria> |
+| [Task ID] | [Owner] | [Active task state] | [Criteria for this revision] |
 
 ## Changes completed
 
-- <Task ID>: <user-visible or technical change and files or areas touched>
+- [Task ID and the changes or files it covers]
 
 ## Verification evidence
 
-- <Task ID>: <commands or manual steps and observed result>
+- [Task ID, criterion, command or manual steps, and observed result]
+- Combined checks: [Steps and results]
+- Environment and fixtures:
 - Checks not run and reason:
+
+## Review outcome
+
+Use `Pending review` before the handoff. After review, link the exact report and give the verdict and evidence or blocker for each task ID.
 
 ## New TODOs from latest review
 
-- <Actionable new TODO and proposed acceptance scope> · Source: <latest review report finding ID and link>
-- Write None if the latest review suggests no new actionable TODOs.
+Use `Pending review` before the handoff and `None` if this iteration's report has no new actionable findings.
+
+| Finding ID and report link | Proposed acceptance criteria | Task ID covering the finding |
+| --- | --- | --- |
+| [Finding] | [Criteria] | [ORCHESTRATOR fills this in] |

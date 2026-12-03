@@ -26,7 +26,7 @@ I connected Electron MCP 0.1.0-rc.6 over stdio to the Windows executables. I use
 
 ## Supporting evidence and limits
 
-The host and renderer supply PDF.js standard font data. The implementation team's packaged evidence test monitors the missing-font warning while preparing a PDF question. The native chat tests supplement my three-generation path with sibling exclusion, later ancestor turns, restored request records and hosted request-body comparison using a transport fixture. I used the offline provider throughout this review. Actual hosted request and citation results remain documented in the [previous provider evaluation](../provider-evaluation.md).
+The host and renderer supply PDF.js standard font data. The implementation team's packaged evidence test monitors the missing-font warning while preparing a PDF question. The native chat tests supplement my three-generation path with sibling exclusion, later ancestor turns, restored request records and hosted request-body comparison using a transport fixture. I used the offline provider throughout this review. Actual hosted request and citation results remain documented in the [historical provider evaluation](INDEX.md#historical-provider-evidence).
 
 The app separates the rendered quote from source offsets for relocation, uses one passage editor across readers and stores the request snapshot against its attempt. The discrepancies in Markdown Preview show why testing the same quote in both a conversation and a real Markdown file matters. [Preview mapping](../../../desktop/src/markdown/preview.ts) · [Conversation](../../../desktop/src/workbench/conversation.ts) · [Host-side PDF retrieval](../../../desktop/src/evidence/research.ts)
 
@@ -62,4 +62,4 @@ All three independent findings passed. The corrected build scored **8.7/10 overa
 | Code quality | 8.5 | The corrections reuse stored source ranges, apply a separate visible quote to model input, and refresh Preview highlights as notes change. The same formatted fixture now exercises prompt generation, hover and source return. Three integration gaps required a correction cycle. |
 | Overall | **8.7** | Arithmetic mean of 8.8, 8.8 and 8.5. |
 
-The remaining release gates are recorded under DB-050, DB-052, DB-053 and DB-054. [Backlog](../../WORKFLOW.md#task-index)
+The remaining release gates are recorded under DB-050, DB-052, DB-053 and DB-054. [Backlog](../../work/ACTIVE.md)

@@ -1,6 +1,8 @@
 # Iteration index
 
-Implementation updates for each work batch. Create each record from [TEMPLATE.md](TEMPLATE.md) and keep task IDs, evidence, review outcomes, and new TODOs from the latest review current.
+Implementation updates for each work batch. Create each record from [TEMPLATE.md](TEMPLATE.md) and record the matching review outcome and follow-ups in it.
+
+Historical package paths identify generated files from the original build workspace. Use the filename and recorded checksum to identify the original artifact.
 
 - [01-Windows host feasibility](01-windows-host-feasibility.md)
 - [02-Recovery and accessibility](02-recovery-and-accessibility.md)

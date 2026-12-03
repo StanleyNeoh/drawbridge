@@ -30,7 +30,7 @@ Review the frozen current application against QA-09-01 through QA-09-09 as a fir
 
 [First-launch beta review](../../review/iterations/10-beta.md) scored UI/UX 4.0, functionality 5.5 and code quality 7.0, for **5.5 overall**. The reviewer reproduced the static first-run Markdown, chat and PDF paths and verified actual saved edits and follow-ups in a separate forest. QA-09-01 through QA-09-09 track the findings and requested fixes.
 
-DB-040, DB-041 and DB-046 passed on the packaged app. Two authorized DeepSeek Flash requests verified a scanned chart answer and a working citation back to the public paper. See [measured latency, usage and cost estimates](../../review/provider-evaluation.md#packaged-live-results-on-2-december-2026).
+DB-040, DB-041 and DB-046 passed on the packaged app. Two authorized DeepSeek Flash requests verified a scanned chart answer and a working citation back to the public paper. See **Packaged live results on 2 December 2026** in the [archived provider evaluation](../../review/iterations/INDEX.md#historical-provider-evidence) for measurements and cost estimates.
 
 ## New TODOs from latest review
 

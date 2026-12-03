@@ -1,6 +1,6 @@
 # Windows verification fixtures
 
-Use this forest for `DB-004` and the Windows workflow checks in `DB-020`, `DB-021`, `DB-024`, `DB-027`, and `DB-031`. Copy [forest](forest/) to a fresh location before opening it in Drawbridge for tests that modify files. The PDFs generated here are synthetic. [Windows desktop backlog](../../../workflow/WORKFLOW.md#task-index)
+Use this forest for `DB-004` and the Windows workflow checks in `DB-020`, `DB-021`, `DB-024`, `DB-027`, and `DB-031`. Copy [forest](forest/) to a fresh location before opening it in Drawbridge for tests that modify files. The PDFs generated here are synthetic. [Windows desktop backlog](../../../workflow/work/ACTIVE.md)
 
 ## Selections
 

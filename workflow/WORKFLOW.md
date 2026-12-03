@@ -4,76 +4,83 @@ This document defines the coordination loop between the ORCHESTRATOR, WORK, and 
 
 ## Shared work records
 
-The agents share the records in `workflow/work/`:
-
-- [Active tasks](work/ACTIVE.md) lists scheduled tasks, owners, waves, dependencies, acceptance criteria, evidence, and status.
+- [Active tasks](work/ACTIVE.md) is the task ledger. It tracks owners, waves, dependencies, acceptance criteria, evidence, and status.
 - [Iteration index](work/iterations/INDEX.md) links implementation records created from [the iteration template](work/iterations/TEMPLATE.md).
-- [Completed-wave index](work/todos/INDEX.md) links verified completed tasks archived in files named `<wave-number>-wave.md`, created from [the completed-wave template](work/todos/TEMPLATE.md).
-- [Review index](review/iterations/INDEX.md) links independent reports and identifies the latest report.
+- [Completed-wave index](work/todos/INDEX.md) links verified tasks archived in files named `<wave-number>-wave.md`, created from [the completed-wave template](work/todos/TEMPLATE.md).
+- [Review index](review/iterations/INDEX.md) lists reviews and identifies the latest completed independent report. REVIEWER owns the reports and this index under `workflow/review/`.
 
-Keep task IDs, statuses, evidence, verdicts, wave assignments, and links consistent across these records. [CONTEXT.md](CONTEXT.md) is the authoritative product requirement source for product work. The reviewer also uses the supplied source code, tests, and application evidence.
+Keep task IDs, states, evidence, verdicts, waves, and links consistent across the records. Use [CONTEXT.md](CONTEXT.md) as the authority for product requirements. When a later task explicitly supersedes an earlier criterion or decision, link both task IDs and preserve the earlier evidence. Review the current behavior against the later requirement.
 
-## User interjections
+## Task intake and user interjections
 
-A user may add a task or change task scope while the coordination loop is running. Treat that as a pause point:
+Record each new task in [ACTIVE.md](work/ACTIVE.md) before work starts. Give it an unchecked checkbox, stable ID, title, and acceptance criteria. ORCHESTRATOR assigns the owner, wave, and dependencies before implementation. A direct request to do the work authorizes this planning and implementation.
 
-1. Record each new task in the canonical [active task list](work/ACTIVE.md), mark it `(awaiting implementation instruction)`, and capture the requested scope and acceptance criteria. The active list is `work/ACTIVE.md`; `work/todos/` stores completed-wave records and does not contain an `ACTIVE.md`.
-2. Pause the coordination loop. Do not start implementation for the new task, schedule it into a wave, or start a reviewer handoff. If review is already running, pause it at a safe checkpoint and preserve the current state and evidence.
-3. When the user says to implement, have ORCHESTRATOR incorporate the waiting task into the wave plan, assign dependencies and ownership, update `ACTIVE.md`, and hand the plan to WORK. Resume the normal coordination loop from wave planning. If the user adds several tasks before authorizing implementation, plan them together for useful concurrency.
+If the user asks to record work for later, mark it `(awaiting implementation instruction)` and pause the loop at a safe checkpoint. Once the user authorizes implementation, plan all waiting tasks that the authorization covers.
+
+For a scope change, update the existing entry under its task ID. Return affected pending tasks to `(open)` and record what evidence needs updating. If a task is added or its scope changes during review, pause the review and preserve its observations. Resume from planning and issue a new handoff when the full active list is ready. Apply verdicts only to the task list, criteria, and revision named in their handoff.
+
+## Task states
+
+Put the state in the task title and keep the task's next action and evidence on its entry.
+
+| State | Checkbox | Meaning |
+| --- | --- | --- |
+| `(awaiting implementation instruction)` | `[ ]` | Recorded for later. Resume when the user authorizes implementation. |
+| `(open)` | `[ ]` | Scheduled or in progress. |
+| `(blocked)` | `[ ]` | Work or a required check is blocked. Record what must become available and the next action. |
+| `(pending review)` | `[ ]` | Implementation and task acceptance checks are complete, with evidence recorded. |
+| `(needs changes)` | `[ ]` | Independent review found an unmet criterion. Record the fix and the check to rerun. |
+| `(unverified)` | `[ ]` | Independent review found insufficient evidence. Record the missing check or blocker. |
+| `(completed)` | `[x]` | Independently verified. The entry is waiting for ORCHESTRATOR to archive it. |
 
 ## Coordination loop
 
-### 1. ORCHESTRATOR plans the work
+### Plan the work
 
-After receiving a handoff from WORK, the ORCHESTRATOR reads `ACTIVE.md`, the latest implementation record, the latest review report, and the **New TODOs from latest review** section. It:
+ORCHESTRATOR can start from a new assignment, resume from the active ledger, or take a handoff from WORK. Read the matching iteration and review records when they exist. Archive any verified entries left from the prior handoff before planning. The lead may carry out the ORCHESTRATOR and WORK roles in sequence. The reviewer must be independent of implementation.
 
-- Archives tasks that WORK marked `[x]` and `(completed)` after an independent **verified** verdict. Create a completed-wave record from `work/todos/TEMPLATE.md`, update `work/todos/INDEX.md`, preserve evidence and report links, and remove the archived entries from `ACTIVE.md`.
-- Converts actionable new TODO suggestions into tasks in `ACTIVE.md` with stable IDs, acceptance criteria, owners, dependencies, and wave assignments. Retain tasks that need changes or more verification, with their evidence and next steps.
-- Groups tasks into waves so independent tasks can proceed concurrently while dependencies and shared-file ownership remain explicit. Assign a single writer to shared schemas, shell composition, and build configuration. Schedule up to three implementation workstreams alongside the lead when capacity allows.
+Arrange the work in waves with explicit owners and dependencies, then hand the schedule to WORK. A task can use a dependency once the required output and supporting checks are available, including when that dependency is pending in the same review batch. Assign one writer per shared file and schedule up to three implementation workstreams alongside the lead when capacity allows.
 
-The ORCHESTRATOR hands WORK the updated active list and wave plan. See [orchestrator instructions](AGENT-ORCHESTRATOR.md).
+### Implement and check
 
-### 2. WORK implements the assigned tasks
+WORK implements the assigned tasks, records progress and blockers, and marks each task `(pending review)` once its acceptance checks pass. When all active tasks are pending, run the required integrated checks for the combined changes. Return affected tasks to `(open)` after a failed check or `(blocked)` when a required check cannot run. Record the result and recheck after addressing it. If a failure falls outside the current tasks, take it back to ORCHESTRATOR for planning before review.
 
-WORK implements the open tasks in the assigned waves, updates `ACTIVE.md` with progress and acceptance evidence, and coordinates integration. A task whose implementation and checks are complete is marked `(pending review)` with its checkbox still unchecked. Blocked or incomplete tasks stay open with the exact blocker or remaining work recorded.
+### Batch review
 
-Do not start a review while any active task is still being implemented or blocked. When every active task is ready and marked `(pending review)`, WORK runs integrated checks and creates or updates an iteration record from `work/iterations/TEMPLATE.md`. The record captures task IDs, changes, verification evidence, checks not run, and actionable suggestions from the latest review under **New TODOs from latest review**. WORK links it in `work/iterations/INDEX.md`.
+Start one independent reviewer only when the active list is nonempty, every entry across all waves is `(pending review)`, and the required integrated checks have passed. Awaiting, blocked, and incomplete tasks delay the whole batch. ORCHESTRATOR archives any completed entries before WORK checks the gate.
 
-WORK then prepares one handoff for the entire pending batch. Include the active task list, iteration record, product context, exact build or revision, launch steps, fixtures, test results, previous report, and anything needed to reproduce the review. See [WORK instructions](AGENT-WORK.md).
+Before starting REVIEWER, WORK writes and indexes an [iteration record](work/iterations/TEMPLATE.md). Use an unused iteration number across both indexes and give the corresponding report the same number. The handoff identifies the implementation record, the complete set of task IDs and criteria, the exact build or revision, the relevant requirements, the source and tests, the steps and environment for reproducing checks, fixtures, test results and limitations, the prior independent report if one exists, and the intended report path. For a working-tree review, include the base revision and the exact changes under review.
 
-### 3. The independent REVIEWER reviews the full batch
+REVIEWER follows the [reviewer guide](AGENT-REVIEWER.md), verifies every handed-off task and the combined changes, and writes and indexes one [review report](review/iterations/TEMPLATE.md) for the iteration. If an independent reviewer is unavailable, WORK records the blocker and keeps the tasks pending until review can run.
 
-Only after every active task is marked `(pending review)` does WORK start one independent reviewer for the batch. The reviewer follows [AGENT-REVIEWER.md](AGENT-REVIEWER.md), evaluates every pending task and the integrated experience, and records evidence and a per-task verdict in a new report under `review/iterations/`. The reviewer updates `review/iterations/INDEX.md` to identify the latest report.
+### Record the review outcome
 
-The reviewer returns one of these verdicts for each pending task:
+WORK reads the report named in the handoff and confirms it matches the revision and task scope. Apply the following verdicts to replace each `(pending review)` marker.
 
-- **Verified**: acceptance criteria passed with evidence.
-- **Needs changes**: implementation does not meet one or more criteria; specify the changes and verification needed.
-- **Unverified**: available evidence is insufficient; specify the missing evidence or blocker.
+- **Verified** means the criteria passed with evidence. Set `[x]` and `(completed)`, link to the verdict, and leave the entry for ORCHESTRATOR.
+- **Needs changes** means a criterion failed. Keep `[ ]`, set `(needs changes)`, and record the fix and required verification.
+- **Unverified** means the evidence was insufficient. Keep `[ ]`, set `(unverified)`, and record the missing evidence or blocker.
 
-### 4. WORK records the review and hands off
+Return a task to `(pending review)` after its fix or missing evidence passes the relevant checks. The same full-batch gate applies to the next review.
 
-WORK reads the latest report and updates the iteration record with review verification evidence, report links, and actionable additional TODO suggestions. Do not duplicate tasks already marked **needs changes** or **unverified** in the active list as new suggestions.
+WORK records the verdicts and report link in the iteration. In **New TODOs from latest review**, list new actionable findings from that report with their finding IDs, links, and proposed acceptance criteria. Link a finding about an existing task to that task in the review outcome. Use `None` when there are no new TODOs. Leave out-of-scope findings and scope decisions in the review report. Hand the updated records to ORCHESTRATOR.
 
-For each **verified** task, WORK checks its box, marks it `(completed)`, and leaves it in `ACTIVE.md` for the ORCHESTRATOR. Tasks marked **needs changes** return to implementation as open unchecked tasks. **Unverified** tasks remain open with the required evidence or blocker recorded. WORK hands the updated iteration record, active list, report, and TODO suggestions to the ORCHESTRATOR.
+### Archive and plan the next cycle
 
-### 5. ORCHESTRATOR begins the next cycle
+ORCHESTRATOR adds each independently verified `(completed)` task to its existing wave file. Create a wave file from the [completed-wave template](work/todos/TEMPLATE.md) only if that wave has no file. Preserve each task's ID, acceptance evidence, verdict, and report link. Check for the task ID in the destination before adding it, update the [completed-wave index](work/todos/INDEX.md), then remove the archived entry from the active list.
 
-The ORCHESTRATOR archives the verified completed tasks, resolves the new TODO suggestions into a wave plan, and updates `ACTIVE.md`. It hands the resulting task schedule back to WORK. The loop repeats until the stop conditions below are satisfied.
-
-## Task and review rules
-
-- Add every task to `ACTIVE.md` before implementation. Use a stable ID, owner, acceptance criteria, dependencies, and wave assignment.
-- Keep an unchecked task open until it is independently verified. Implementation completion alone does not complete a task.
-- Keep completed tasks in `ACTIVE.md` only between WORK's review handoff and ORCHESTRATOR's archive step. The archive preserves the task's ID, acceptance evidence, verdict, and report link.
-- Give every actionable in-scope reviewer finding a task ID and acceptance criteria when ORCHESTRATOR adds it to `ACTIVE.md`. Link it to the report and retain severity and reproduction details. Combine duplicates only if all affected workflows and acceptance conditions remain represented.
-- Keep out-of-scope suggestions and scope decisions in the review report.
-- Request follow-up review only after all active tasks in that batch are ready together. Review all pending tasks in one batch, not task-by-task.
+Check new TODOs against the active list and completed waves before creating tasks. Record the task ID that covers each finding in the iteration record. Preserve severity, reproduction steps, and acceptance conditions when combining duplicates. Carry forward outstanding tasks and plan the next wave.
 
 ## Stop conditions
 
-Stop only when the latest independent review meets the [review threshold](#review-threshold) before rounding and every in-scope task is independently verified and archived. The review report, iteration record, active list, and completed-wave records must agree. An unresolved failure, blocker, or missing verification for an in-scope requirement means work continues. If progress depends on user input or an external change, record the precise blocker and continue other ready work where possible.
+The workflow completes once every in-scope task is independently verified and archived and the records agree. Product release also requires the most recent independent application review for the release candidate to pass the [review threshold](#review-threshold) under the current rubric. If the candidate still needs fixes or verification, plan tasks from the report's findings and evidence gaps even if the previous batch is fully archived.
+
+When progress depends on user input or an external change, record the precise blocker and continue other authorized work that can proceed. An individual assignment can be delivered while it is pending independent review of the full batch.
 
 ## Review threshold
 
-The independent review must score at least **8/10 overall before rounding**. Use the harmonic-mean formula and pending-task scoring defined in [AGENT-REVIEWER.md](AGENT-REVIEWER.md#report-and-scoring).
+Score pending tasks as `10 × verified tasks / total pending tasks in the handoff`. A batch has at least one task.
+
+Application reviews, including mixed batches, score UI/UX, functionality, code quality, and pending tasks out of 10. The overall score is `4 / (1/UI + 1/functionality + 1/code quality + 1/pending tasks)`. If any category is zero, the overall score is zero. Record the category scores, unrounded overall score, and threshold result. Display the overall score to one decimal place. The release threshold is **8/10 before rounding**.
+
+For a documentation-only batch, score the pending tasks and mark the application categories, overall score, and release threshold as `N/A`. Its task verdicts apply to that batch. Use a product review of the release candidate for release sign-off. Compare scores across reports only when the rubric and scope are comparable.
