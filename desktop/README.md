@@ -88,4 +88,4 @@ Add `--export-forest` to the packaged smoke command to retain its populated publ
 
 The smoke test launches native Electron with a temporary profile and loopback debugging. It uses Chromium's forced device scale for the 1.5 DPR run. In a managed Windows AppContainer session, run the native smoke test from an ordinary PowerShell session if the Electron renderer cannot access the runtime directory.
 
-[Implementation backlog](../workflow/work/ACTIVE.md) · [Portable data contracts](src/shared/README.md) · [Windows fixtures and DPI matrix](fixtures/windows/README.md)
+[Task ledger](../workflow/work/TASKS.md) · [Portable data contracts](src/shared/README.md) · [Windows fixtures and DPI matrix](fixtures/windows/README.md)

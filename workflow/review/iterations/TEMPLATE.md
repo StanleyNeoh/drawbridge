@@ -1,39 +1,22 @@
-# Iteration [number] · [Title]
+# Review · [Title]
 
-## Review details
+- Status — Draft
+- Date and reviewer
+- Revision or build
+- Authorized scope and task IDs
+- Environment, fixtures, and coverage limits
 
-- Date and reviewer:
-- Revision or build and task IDs:
-- Scope, coverage, and limits:
-- Environment, fixtures, and checks:
-- Scope decisions and prior report, if applicable:
+## Checks
 
-## UI/UX
+- [Combined checks, affected tasks, results, and evidence.]
 
-- [Evidence and findings.]
-- Score [1–10 or N/A]:
+## Verdicts
 
-## Functionality
+| Task ID | Verdict | Criteria, results, and evidence or next action |
+| --- | --- | --- |
 
-- [Evidence and findings.]
-- Score [1–10 or N/A]:
+## Findings
 
-## Code quality
+- [Finding ID, impact, evidence, and disposition.]
 
-- [Evidence and findings.]
-- Score [1–10 or N/A]:
-
-## Pending-review tasks
-
-- [Task ID, verdict, evidence or missing criterion, and next action.]
-- Verified tasks / total:
-- Score:
-
-## Overall
-
-- Rubric and overall score (unrounded and displayed):
-- Release threshold and sign-off:
-- Loop decision and next action:
-- Prior score comparison, if applicable:
-
-See [findings](../../sections/deep-work/reviewer/finding.md), [scoring](../../sections/deep-work/reviewer/overall-scoring.md), and [stop conditions](../../sections/deep-work/reviewer/stop-conditions.md).
+See the [review report guide](../../sections/deep-work/review-report.md) and [finding guide](../../sections/deep-work/finding.md).

@@ -21,4 +21,4 @@ Start-Process -FilePath 'C:\path\to\Drawbridge.exe' -ArgumentList @(
 Invoke-RestMethod 'http://127.0.0.1:9222/json/version'
 ```
 
-Confirm the MCP tool can enumerate the Electron renderer and read its accessibility snapshot. Continue with [desktop review testing](mcp-testing.md).
+Confirm the MCP tool can enumerate the Electron renderer and read its accessibility snapshot. Continue with [desktop testing](desktop-testing.md).
