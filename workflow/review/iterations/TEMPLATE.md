@@ -4,7 +4,6 @@
 
 - Date:
 - Reviewer:
-- Implementation record:
 - Build or revision:
 - Reviewed task IDs:
 - Scope: application / documentation / mixed
@@ -32,7 +31,7 @@ List each strength with its finding ID and evidence. For each issue, record the 
 
 - [Finding ID, proposed fix, and verification check]
 
-**Score** [0–10]/10 or N/A. Explain the score or why this category is inapplicable.
+**Score** [1–10]/10 or N/A. Explain the score or why this category is inapplicable.
 
 ## Functionality
 
@@ -48,7 +47,7 @@ List each strength with its finding ID and evidence. For each issue, record the 
 
 - [Finding ID, proposed fix, and verification check]
 
-**Score** [0–10]/10 or N/A. Explain the score or why this category is inapplicable.
+**Score** [1–10]/10 or N/A. Explain the score or why this category is inapplicable.
 
 ## Code quality
 
@@ -64,7 +63,7 @@ List each strength with its finding ID and evidence. For each issue, record the 
 
 - [Finding ID, proposed fix, and verification check]
 
-**Score** [0–10]/10 or N/A. Explain the score or why this category is inapplicable.
+**Score** [1–10]/10 or N/A. Explain the score or why this category is inapplicable.
 
 ## Pending-review tasks
 
@@ -82,7 +81,7 @@ List each strength with its finding ID and evidence. For each issue, record the 
 
 **Task verdicts** [Count] verified, [count] unverified, and [count] needs changes out of [total] tasks.
 
-**Score** [0–10]/10 using the [pending-task scoring rule](../../WORKFLOW.md#review-threshold).
+**Score** [1–10]/10 using the [pending-task formula](../../sections/deep-work/reviewer/category-pendingtasks.md#scoring).
 
 ## Scope decisions and follow-up
 
@@ -90,12 +89,13 @@ List each strength with its finding ID and evidence. For each issue, record the 
 
 ## Overall
 
-Use the [workflow scoring rules](../../WORKFLOW.md#review-threshold).
+Use the [workflow scoring rules](../../sections/deep-work/reviewer/overall-scoring.md).
 
 - Rubric: four-category harmonic mean / documentation-only
 - Overall score, unrounded: [result or N/A]
 - Overall score, displayed: [result to one decimal place or N/A]
 - Release threshold: pass / fail / N/A
+- Review loop decision: terminate / continue / pause, with the applicable condition
 
 **Summary of findings**
 

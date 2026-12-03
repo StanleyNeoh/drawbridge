@@ -7,7 +7,7 @@
 - This mixed batch covers DB-078 and DB-079. I used the pinned Windows x64 extraction on Windows 11 Home, build 26300.10075, with disposable profiles and forests. The focused captures used an 800 × 600 viewport at device pixel ratio 1.
 - From `desktop`, `bun scripts/chat-smoke.mjs .\release\Drawbridge-5xOUW9-extracted\Drawbridge.exe`, `bun run smoke:release .\release\Drawbridge-5xOUW9-extracted\Drawbridge.exe`, `bun run check`, and `bun test` passed. The tests used the local mock, local Flash response fixtures, a pinned public PDF, a synthetic scan, and a temporary Markdown file with two distinct phrases. [Chat smoke](../../../desktop/scripts/chat-smoke.mjs) · [Release smoke](../../../desktop/scripts/release-smoke.mjs) · [Windows fixtures](../../../desktop/fixtures/windows/README.md)
 - The focused capture and edit check ran from `desktop` with `bun release/iteration-17-review/capture.mjs`. It saved `chat-light.png`, `chat-dark.png`, and `markdown-dark.png` in `desktop/release/iteration-17-review/screenshots`.
-- Review limits include one Windows installation, fixture provider responses, and representative conversation lengths. DB-050, DB-052, DB-053, and DB-054 retain their release prerequisites in the blocked ledger. [Blocked tasks](../../work/BLOCKED.md) · [Prior review](16-selection-and-context.md)
+- Review limits include one Windows installation, fixture provider responses, and representative conversation lengths. DB-050, DB-052, DB-053, and DB-054 retain their release prerequisites in the blocked ledger. [Blocked tasks](../../work/SHELVED.md) · [Prior review](16-selection-and-context.md)
 
 ## UI/UX
 
@@ -32,7 +32,7 @@
 
 - **QA-17-03 · Conversation persistence and passage navigation.** A newly started conversation reopened with its first two turns, accepted a follow-up, and rendered the local Flash fixture with headings, lists, and inline and display math. A selection spanning bold and italic text produced the exact passage in the inspected request body. Bookmark and rename state survived restart, the parent link restored the exact selection, and deleting the branch preserved its parent. [Chat smoke](../../../desktop/scripts/chat-smoke.mjs)
 - **QA-17-04 · Research and Markdown task controls.** The packaged release smoke opened the public PDF, saved a note, asked from the source, branched from a reply, generated a linked cheatsheet, refined two edits, accepted one and undid it, and canceled a pending Markdown request. It also verified the copied forest’s exact note and search jumps, one byte-identical screenshot, forest permissions, and interruption and retry after restart. [Release smoke](../../../desktop/scripts/release-smoke.mjs)
-- **QA-17-05 · Blocked and immediate tasks.** Each of the four blocked IDs appears once in `BLOCKED.md` under its original wave, with criteria and supporting evidence intact. The active list contains the two handed-off tasks. The gate walkthrough covered that arrangement, an empty active list with only blocked work, a cleared blocker returning as open, an awaiting entry, and failed integrated checks. Both guides describe the same work tree and handoff responsibilities. The immediate-request exception precedes ordinary intake and skips changes to all three task ledgers. All 101 local links and heading fragments across the eight reviewed workflow and handoff files resolved. [Workflow](../../WORKFLOW.md) · [Orchestrator guide](../../AGENT-ORCHESTRATOR.md) · [Work guide](../../AGENT-WORK.md)
+- **QA-17-05 · Blocked and immediate tasks.** Each of the four blocked IDs appears once in `BLOCKED.md` under its original wave, with criteria and supporting evidence intact. The active list contains the two handed-off tasks. The gate walkthrough covered that arrangement, an empty active list with only blocked work, a cleared blocker returning as open, an awaiting entry, and failed integrated checks. Both guides describe the same work tree and handoff responsibilities. The immediate-request exception precedes ordinary intake and skips changes to all three task ledgers. All 101 local links and heading fragments across the eight reviewed workflow and handoff files resolved. [Workflow](../../instruction.md) · [Orchestrator guide](../../sections/deep-work/orchestrator/orchestrator.md) · [Work guide](../../sections/deep-work/worker/worker.md)
 
 ### Cons
 
@@ -78,18 +78,18 @@
 
 **Task verdicts** 2 verified, 0 unverified, and 0 needs changes out of 2 tasks.
 
-**Score** 10/10. Both handed-off tasks met their acceptance criteria. [Pending-task scoring](../../WORKFLOW.md#review-threshold)
+**Score** 10/10. Both handed-off tasks met their acceptance criteria. [Pending-task scoring](../../sections/deep-work/reviewer/category-pendingtasks.md#scoring)
 
 ## Scope decisions and follow-up
 
-- DB-050, DB-052, DB-053, and DB-054 remain in `BLOCKED.md` awaiting their recorded prerequisites. [Release acceptance](../../work/BLOCKED.md)
+- DB-050, DB-052, DB-053, and DB-054 remain in `BLOCKED.md` awaiting their recorded prerequisites. [Release acceptance](../../work/SHELVED.md)
 - New actionable findings for this batch. None.
 
 ## Overall
 
 - Four-category harmonic mean.
 - Overall score is 9.228431024874615 before rounding and **9.2/10** displayed.
-- The batch passes the numerical release threshold. Release sign-off requires the remaining evidence recorded in `BLOCKED.md`. [Stop conditions](../../WORKFLOW.md#stop-conditions) · [Review threshold](../../WORKFLOW.md#review-threshold)
+- The batch passes the numerical release threshold. Release sign-off requires the remaining evidence recorded in `BLOCKED.md`. [Stop conditions](../../sections/deep-work/reviewer/stop-conditions.md) · [Review threshold](../../sections/deep-work/reviewer/overall-scoring.md)
 
 **Summary of findings**
 

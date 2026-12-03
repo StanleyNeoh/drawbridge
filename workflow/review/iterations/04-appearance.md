@@ -1,6 +1,6 @@
 # Iteration 04 · Appearance and compact controls
 
-Reviewed independently by `appearance_qa` on 2 December 2026. The final working tree over `07170c6` produced SHA-256 `5389ab753dc0e2585625eb814f0919c881981a1f9badc3bb3ebf42576a54f1ca` for main.js and `165c25bd1b744cc69f556ffecbb16ba201734fe0414662b507ab95753b949fc9` for main.css. Native runs used Windows 11 26H2 x64, Electron 45.6.0 and Chromium 156.0.8078.114 at 100% Windows scale. The focused keyboard and color checks used an 800 × 600 CSS-pixel viewport and disposable profile. [Iteration 03](03-markdown-edit-integrity.md) · [Current reviewer guide](../../AGENT-REVIEWER.md#reporting-and-scoring)
+Reviewed independently by `appearance_qa` on 2 December 2026. The final working tree over `07170c6` produced SHA-256 `5389ab753dc0e2585625eb814f0919c881981a1f9badc3bb3ebf42576a54f1ca` for main.js and `165c25bd1b744cc69f556ffecbb16ba201734fe0414662b507ab95753b949fc9` for main.css. Native runs used Windows 11 26H2 x64, Electron 45.6.0 and Chromium 156.0.8078.114 at 100% Windows scale. The focused keyboard and color checks used an 800 × 600 CSS-pixel viewport and disposable profile. [Iteration 03](03-markdown-edit-integrity.md) · [Current reviewer guide](../../sections/deep-work/reviewer/reporting.md)
 
 ## Results
 

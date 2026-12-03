@@ -11,3 +11,4 @@ List independently verified and completed tasks by wave in this folder. Create n
 - [Wave 6 · Set up and consolidate the task workflow](6-wave.md)
 - [Wave 7 · Adopt assistant-ui for conversations](7-wave.md)
 - [Wave 8 · Continue review with blocked tasks](8-wave.md)
+- [Wave 9 · Improve payload inspection](9-wave.md)

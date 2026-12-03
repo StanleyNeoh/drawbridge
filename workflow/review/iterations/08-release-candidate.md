@@ -1,6 +1,6 @@
 # Iteration 08 · Keyboard navigation and release recovery
 
-Independent reviewer `release_final` tested the frozen Windows x64 package `desktop/release/Drawbridge-HGZ3ru/Drawbridge.exe` on 2 December 2026, following a first pass on `Drawbridge-FiieKH`. The corrected renderer SHA-256 is `53939B8DC62458CAFB5ACC28EA47613A6FD53DDBA83612E6FFCFFC66FF32DF9A`. The host services bundle SHA-256 is `DD07685FF659D66CD7098287D0F7F07803FC7AC437E91270BBC164558239893E`. Runs used Windows build 26300, Electron 45.6.0, Chromium 156.0.8078.114, hidden native windows on the scale-1 primary display, and separate temporary profiles and forests. [Previous review](07-release.md) · [Current reviewer guide](../../AGENT-REVIEWER.md#reporting-and-scoring)
+Independent reviewer `release_final` tested the frozen Windows x64 package `desktop/release/Drawbridge-HGZ3ru/Drawbridge.exe` on 2 December 2026, following a first pass on `Drawbridge-FiieKH`. The corrected renderer SHA-256 is `53939B8DC62458CAFB5ACC28EA47613A6FD53DDBA83612E6FFCFFC66FF32DF9A`. The host services bundle SHA-256 is `DD07685FF659D66CD7098287D0F7F07803FC7AC437E91270BBC164558239893E`. Runs used Windows build 26300, Electron 45.6.0, Chromium 156.0.8078.114, hidden native windows on the scale-1 primary display, and separate temporary profiles and forests. [Previous review](07-release.md) · [Current reviewer guide](../../sections/deep-work/reviewer/reporting.md)
 
 ## Results
 

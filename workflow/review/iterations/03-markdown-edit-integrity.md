@@ -48,5 +48,5 @@ The proposal block now anchors at the start of the following line. At EOF it anc
 | Code quality | 6.5 | 7.0 | Line-start widget placement, a complete fallback, and exact-document regression assertions close the verified defects with small changes. The test reads internal CodeMirror state from the pinned version. Production write boundaries, authorization, migrations, and end-to-end coverage remain pending. |
 | Overall | **5.5** | **6.0** | Arithmetic mean of 6.5, 4.5, and 7.0. |
 
-Close `QA-02-01`, `QA-02-02`, and `QA-01-04`. The retested Wave 0 interactions passed and this review adds no findings. `QA-01-02` and `QA-01-03` carry forward to their linked implementation tasks. The overall goal stays open. [Backlog](../../work/todos/0-wave.md#review-follow-ups) · [Delivery goal](../../WORKFLOW.md#stop-conditions)
+Close `QA-02-01`, `QA-02-02`, and `QA-01-04`. The retested Wave 0 interactions passed and this review adds no findings. `QA-01-02` and `QA-01-03` carry forward to their linked implementation tasks. The overall goal stays open. [Backlog](../../work/todos/0-wave.md#review-follow-ups) · [Delivery goal](../../sections/deep-work/reviewer/stop-conditions.md)
 

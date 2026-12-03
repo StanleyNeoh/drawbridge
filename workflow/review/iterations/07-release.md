@@ -1,6 +1,6 @@
 # Iteration 07 · Cancellation and draft recovery
 
-Independent reviewer `release_review` tested the frozen Windows x64 package `desktop/release/Drawbridge-vUjLzG/Drawbridge.exe` on 2 December 2026. The working tree was based on `07170c6`. The renderer SHA-256 was `C7E69D445ADC1DA7CAFE449C4B967C554C4C3EBD54F064E540501D9A8B8CCFA2` and host bundle SHA-256 was `DD07685FF659D66CD7098287D0F7F07803FC7AC437E91270BBC164558239893E`. Windows reported build 26300. Tests used Electron 45.6.0, Chromium 156.0.8078.114, the primary display at scale 1, hidden native windows, disposable profiles and disposable forests. [Previous review](06-integrated.md) · [Current reviewer guide](../../AGENT-REVIEWER.md#reporting-and-scoring)
+Independent reviewer `release_review` tested the frozen Windows x64 package `desktop/release/Drawbridge-vUjLzG/Drawbridge.exe` on 2 December 2026. The working tree was based on `07170c6`. The renderer SHA-256 was `C7E69D445ADC1DA7CAFE449C4B967C554C4C3EBD54F064E540501D9A8B8CCFA2` and host bundle SHA-256 was `DD07685FF659D66CD7098287D0F7F07803FC7AC437E91270BBC164558239893E`. Windows reported build 26300. Tests used Electron 45.6.0, Chromium 156.0.8078.114, the primary display at scale 1, hidden native windows, disposable profiles and disposable forests. [Previous review](06-integrated.md) · [Current reviewer guide](../../sections/deep-work/reviewer/reporting.md)
 
 ## Verified workflows
 

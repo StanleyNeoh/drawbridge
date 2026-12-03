@@ -1,3 +1,3 @@
 # Active tasks
 
-Tasks awaiting a prerequisite are listed in [BLOCKED.md](BLOCKED.md).
+Tasks set aside at the user's request are listed in [SHELVED.md](SHELVED.md).
