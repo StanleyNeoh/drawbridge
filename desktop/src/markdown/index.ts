@@ -1,6 +1,7 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import type { ThreadMessageLike } from "@assistant-ui/react";
 import { createMarkdownEditors } from "./editor";
 import { mapTaskEdits, type TaskEdit } from "./model";
 import { proposalDecorations } from "./proposals";
@@ -12,6 +13,7 @@ import { previewRange, researchPreview, selectedPreviewQuote } from "./preview";
 import { locateQuote, markdownPassages, refreshSavedPassages, type SavedMarkdownPassage } from "./passages";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
+import { mountTaskThread } from "./task-thread";
 
 interface OpenDocument {
   removePassage?(anchor: MarkdownAnchorV1): void;
@@ -58,22 +60,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
             <h2 id="md-task-title">Task chat</h2>
             <button id="md-collapse" class="md-icon" type="button" aria-label="Collapse" title="Collapse task chat"><span aria-hidden="true"></span></button>
           </div>
-          <div class="md-task-thread">
-            <figure class="md-context">
-              <figcaption>Selected text</figcaption>
-              <blockquote id="md-excerpt"></blockquote>
-            </figure>
-            <ol class="md-turns" id="md-turns" aria-label="Task conversation"></ol>
-          </div>
-          <form class="md-composer" id="md-form">
-            <label id="md-request-label" for="md-request">Edit request</label>
-            <textarea id="md-request" rows="3" required placeholder="Describe edits anywhere in this file" aria-describedby="md-request-hint"></textarea>
-            <div class="md-composer-actions">
-              <button class="md-send" id="md-send" type="submit">Send</button>
-              <button id="md-cancel" type="button" hidden>Cancel request</button>
-            </div>
-            <div class="md-hint" id="md-request-hint">Ctrl+Enter to send</div>
-          </form>
+          <div id="md-task-thread-host"></div>
         </aside>
       </div>
       <div class="md-status" role="status">
@@ -93,11 +80,6 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   deleteAction.addEventListener("click", () => { menu.hidePopover(); if (menuAnchor) file.removePassage?.(menuAnchor); });
   const splitAction = get<HTMLButtonElement>("md-split");
   const secondaryPane = get("md-secondary-pane");
-  const form = get<HTMLFormElement>("md-form");
-  const input = get<HTMLTextAreaElement>("md-request");
-  const send = get<HTMLButtonElement>("md-send");
-  const cancel = get<HTMLButtonElement>("md-cancel");
-  const turns = get<HTMLOListElement>("md-turns");
   const status = get("md-edit-status");
   const previewStatus = get("md-preview-status");
   const editHint = status.textContent;
@@ -110,6 +92,9 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   root.querySelector(".md-file-actions")!.prepend(ask);
   ask.addEventListener("click", () => void file.ask().catch(error => { currentStatus().textContent = String(error); }));
   let taskEditor: EditorView | undefined;
+  let taskThread: ReturnType<typeof mountTaskThread> | undefined;
+  let taskExcerpt = "";
+  let taskMessages: ThreadMessageLike[] = [];
   let proposals: TaskEdit[] = [];
   let requesting: AbortController | undefined;
   let hasResponse = false;
@@ -302,12 +287,13 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       const selection = view.state.selection.main;
       if (selection.empty) return false;
       taskEditor = view;
-      get("md-excerpt").textContent = view.state.sliceDoc(selection.from, selection.to);
-      input.value = "";
+      taskExcerpt = view.state.sliceDoc(selection.from, selection.to);
+      taskThread = mountTaskThread(get("md-task-thread-host"), submitRequest, cancelRequest);
+      renderTask();
       status.textContent = "Editing available. Send a request to generate suggestions.";
     }
     task.hidden = false;
-    input.focus();
+    taskThread?.focus();
     return true;
   }
 
@@ -322,63 +308,63 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     }
   }
 
-  function appendTurn(speaker: string, message: string) {
-    const turn = document.createElement("li");
-    const label = document.createElement("strong");
-    label.textContent = speaker;
-    const text = document.createElement("p");
-    text.textContent = message;
-    turn.append(label, text);
-    turns.append(turn);
-    turns.parentElement!.scrollTop = turns.parentElement!.scrollHeight;
+  function appendTurn(role: "user" | "assistant", text: string) {
+    taskMessages = [...taskMessages, { id: crypto.randomUUID(), role, content: text }];
+  }
+
+  function renderTask() {
+    taskThread?.render({ excerpt: taskExcerpt, messages: taskMessages, isRunning: !!requesting, refining: hasResponse });
   }
 
   function setRequest(request?: AbortController) {
     requesting = request;
-    const running = Boolean(request);
-    editors.setLocked(running);
-    send.disabled = running;
-    cancel.hidden = !running;
+    editors.setLocked(!!request);
     showProposals();
+    renderTask();
   }
 
-  async function submitRequest() {
-    const prompt = input.value.trim();
-    if (!prompt || requesting) return;
+  async function submitRequest(prompt: string) {
+    if (requesting) return false;
 
     const request = new AbortController();
     const refine = hasResponse;
-    input.value = "";
-    input.focus();
-    appendTurn("You", prompt);
+    appendTurn("user", prompt);
     setRequest(request);
+    taskThread?.focus();
     status.textContent = `${refine ? "Refining" : "Generating"} edits. The document is read-only in all views.`;
 
     try {
-      const result = await file.propose(get("md-excerpt").textContent ?? "", prompt, request.signal);
+      const result = await file.propose(taskExcerpt, prompt, request.signal);
       if (requesting !== request) return;
       proposals = result;
       hasResponse = true;
-      get("md-request-label").textContent = "Refine the edits";
-      send.textContent = "Refine";
       const ready = result.length > 0
         ? `Suggested edits in ${result.map((edit) => edit.section).join(" and ")}.`
         : "The document already contains the proposed wording.";
-      appendTurn("Drawbridge", ready);
+      appendTurn("assistant", ready);
       status.textContent = `${ready} Editing restored.`;
     } catch (error) {
       if (requesting !== request) return;
-      if (!input.value) input.value = prompt;
       const message = error instanceof Error ? error.message : "The request failed. Send it again.";
-      appendTurn("Drawbridge", message);
+      appendTurn("assistant", message);
       status.textContent = "Request failed. Editing restored.";
+      return false;
     } finally {
       if (requesting === request) {
-        const restoreFocus = document.activeElement === cancel;
+        const restoreFocus = taskThread?.cancelFocused();
         setRequest();
-        if (restoreFocus) input.focus();
+        if (restoreFocus) taskThread?.focus();
       }
     }
+  }
+
+  async function cancelRequest() {
+    if (!requesting) return;
+    requesting.abort();
+    appendTurn("assistant", "Request canceled.");
+    setRequest();
+    status.textContent = "Request canceled. Editing restored.";
+    taskThread?.focus();
   }
 
   async function acceptEdit(edit: TaskEdit, view: EditorView) {
@@ -443,25 +429,6 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     event.preventDefault();
     collapseTask();
   });
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void submitRequest();
-  });
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.ctrlKey) {
-      event.preventDefault();
-      form.requestSubmit();
-    }
-  });
-  cancel.addEventListener("click", () => {
-    const request = requesting;
-    if (!request) return;
-    request.abort();
-    setRequest();
-    appendTurn("Drawbridge", "Request canceled.");
-    status.textContent = "Request canceled. Editing restored.";
-    input.focus();
-  });
 
   const suffix = "-" + crypto.randomUUID();
   for (const node of root.querySelectorAll<HTMLElement>("[id]")) {
@@ -515,6 +482,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       releasePreviewKeys?.();
       clearPreviewMarks();
       requesting?.abort(); requesting = undefined;
+      taskThread?.dispose();
       previewPassage.dispose();
       document.removeEventListener("pointerdown", clearSelection, true);
       for (const view of editors.views()) view.destroy();

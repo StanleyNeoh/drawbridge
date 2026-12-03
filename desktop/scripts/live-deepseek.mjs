@@ -1,8 +1,9 @@
-// Run via bun scripts/launch.ts --live-deepseek <packaged exe> [--paper].
-// --follow-up authorizes a second request in the same conversation.
+// Run via bun scripts/launch.ts --live-deepseek <packaged exe> [--paper] [--follow-up] [--edit].
+// --follow-up and --edit each add one request against the public fixtures.
+import assert from "node:assert/strict";
 import { _electron } from "playwright-core";
-import { annotate } from "./selected-passage.mjs";
-import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { annotate, selectScannedChart } from "./selected-passage.mjs";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 const desktop = path.resolve(import.meta.dirname, "..");
@@ -13,12 +14,20 @@ const folder = path.join(scratch, "Public fixtures");
 const profile = path.join(scratch, "profile");
 const paperTest = process.argv.includes("--paper");
 const followUp = process.argv.includes("--follow-up");
+const editTest = process.argv.includes("--edit");
 const source = paperTest ? "attention-is-all-you-need-v7.pdf" : "mixed-scan.pdf";
+const cheatsheet = "attention.md";
+const question = paperTest
+  ? "Which mechanism does the selected passage identify? Give one short answer and cite the supplied excerpt using its evidence ID."
+  : "What is the median return time in seconds in the selected chart? Give the number in digits and cite the chart using its evidence ID.";
+const answersQuestion = paperTest ? text => /attention/i.test(text) : text => /\b21\b/.test(text);
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
 let app;
 async function launch() {
   app = await _electron.launch({ executablePath, args: ["--drawbridge-hidden", "--user-data-dir=" + profile], env });
-  return app.firstWindow();
+  const page = await app.firstWindow();
+  await page.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
+  return page;
 }
 try {
   await mkdir(folder);
@@ -40,17 +49,23 @@ try {
   const page = await launch();
   page.setDefaultTimeout(15000);
   await page.locator("#active-model").filter({hasText:"DeepSeek Flash"}).waitFor();
-  await app.evaluate(({ dialog, BrowserWindow }, {folder, paperTest, followUp}) => {
+  await app.evaluate(({ dialog, BrowserWindow }, { folder, paperTest, followUp, editTest }) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1280,1000);
     dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[folder] });
     const transport = globalThis.fetch;
     globalThis.liveResult = { requests:0 };
+    const chatRequests = 1 + Number(followUp);
     globalThis.fetch = async (url, init) => {
       const result = globalThis.liveResult;
-      if (url !== "https://api.deepseek.com/chat/completions" || result.requests >= (followUp ? 2 : 1)) throw Error("Request outside test scope");
+      if (url !== "https://api.deepseek.com/chat/completions" || result.requests >= chatRequests + Number(editTest)) throw Error("Request outside test scope");
       const body = JSON.parse(init.body);
-      if (init.body.includes("data:image/png;base64,") === paperTest || init.body.includes(JSON.stringify(folder).slice(1,-1)) ||
-        !body.messages.some(m => typeof m.content === "string" && m.content.includes("attention mechanisms"))) throw Error("Unexpected evidence");
+      const image = init.body.includes("data:image/png;base64,");
+      const editing = result.requests === chatRequests;
+      const expectedPhrase = paperTest ? "attention mechanisms" : "median return time";
+      const expectedEvidence = editing
+        ? !image && body.messages.some(m => typeof m.content === "string" && m.content.includes("# Attention summary") && m.content.includes("## Saved source"))
+        : image !== paperTest && body.messages.some(m => typeof m.content === "string" && m.content.includes(expectedPhrase));
+      if (body.model !== "deepseek-flash" || !expectedEvidence || init.body.includes(JSON.stringify(folder).slice(1, -1))) throw Error("Unexpected evidence");
       result.requests++;
       const start = Date.now();
       const response = await transport(url, init);
@@ -60,13 +75,16 @@ try {
       result.usage = Object.fromEntries(Object.entries(data.usage || {}).filter(([,v])=>typeof v === "number"));
       return response;
     };
-  }, {folder, paperTest, followUp});
+  }, { folder, paperTest, followUp, editTest });
   const button = name => page.getByRole("button", {name, exact:true});
   await button("Open forest").click();
-  console.log("Opened the public fixture forest.");
   await button(source).click();
+  console.log("Opened the public fixture forest.");
+  const fixtureReader = page.getByRole("region", { name: source, exact: true });
+  let passage;
   if (paperTest) {
-    const span = page.locator(".wb-text-layer:visible span").filter({hasText:/attention mechanisms/i}).first();
+    await fixtureReader.getByRole("button", { name: "Ask about source", exact: true }).and(fixtureReader.locator(":enabled")).waitFor();
+    const span = fixtureReader.locator(".wb-text-layer span").filter({ hasText: /attention mechanisms/i }).first();
     await span.evaluate(node => {
       const text = node.firstChild;
       const start = text.textContent.toLowerCase().indexOf("attention mechanisms");
@@ -74,33 +92,27 @@ try {
       range.setStart(text,start); range.setEnd(text,start+"attention mechanisms".length);
       getSelection().removeAllRanges(); getSelection().addRange(range);
     });
+    passage = fixtureReader.locator(".wb-active-mark").first();
+    await passage.waitFor();
   } else {
-    const jump = page.getByRole("spinbutton",{name:"Page number"});
-    await jump.fill("2"); await jump.press("Enter");
-    await page.getByText(/This page has no selectable text/).waitFor();
-    await page.getByLabel("Zoom",{exact:true}).selectOption("0.5");
-    await button("Select region").click();
-    const rect = await page.locator(".wb-reader-page:visible").boundingBox();
-    await page.mouse.move(rect.x+36,rect.y+141); await page.mouse.down();
-    await page.mouse.move(rect.x+270,rect.y+258); await page.mouse.up();
-    await page.getByText("Image region selected.").waitFor();
+    passage = await selectScannedChart(page, fixtureReader);
   }
-  await annotate(page,"Explain this",paperTest
-    ? "Which mechanism does the selected passage identify? Give one short answer and cite the supplied excerpt using its evidence ID."
-    : 'Attention Is All You Need describes a model “based solely on attention mechanisms”. Name that mechanism and report the median in seconds from the selected chart. Cite the chart for the median. Be brief.', paperTest ? undefined : page.locator(".wb-active-mark:visible").first());
+  await annotate(page, "Explain this", question, passage);
   const answer = page.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").first();
-  const reached = await answer.waitFor({timeout:70000}).then(()=>true,()=>false);
+  const failure = page.locator(".wb-chat-message:not(.wb-chat-question)").getByText(/^Failed \(/).first();
+  await answer.or(failure).first().waitFor({ timeout: 70000 }).catch(() => {});
+  const reached = await answer.isVisible();
   const content = reached ? await answer.textContent() : "";
   const result = await app.evaluate(()=>globalThis.liveResult);
   if (followUp && reached) {
     const input = page.getByRole("textbox",{name:"Question",exact:true});
-    await input.fill("Restate the mechanism in one short sentence.");
+    await input.fill(paperTest ? "Restate the mechanism in one short sentence." : "Restate the median return time in seconds in one short sentence.");
     await input.press("Enter");
     const next = page.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").nth(1);
     await next.waitFor({timeout:70000});
     const second = await app.evaluate(()=>globalThis.liveResult);
     console.log(JSON.stringify({followUp:true, ...second}));
-    if (second.requests !== 2 || second.status !== 200 || !/attention/i.test(await next.textContent())) process.exitCode = 1;
+    if (second.requests !== 2 || second.status !== 200 || !answersQuestion(await next.textContent())) process.exitCode = 1;
   }
   const evidence = page.locator(".wb-chat-message details").filter({has:page.getByText("Evidence and search history",{exact:true})}).first();
   const citation = evidence.locator("p button").first();
@@ -110,9 +122,56 @@ try {
     await citation.click();
     returned = await page.locator(".wb-active-mark:visible").first().waitFor({timeout:5000}).then(()=>true,()=>false);
   }
-  console.log(JSON.stringify({...result, completed:reached, ...(!paperTest && {correctMedian:/\b21\b/.test(content)}), correctMechanism:/attention/i.test(content), citationReturnedToSelection:returned}));
-  if (!reached || result.status !== 200 || !/attention/i.test(content) ||
-      (paperTest ? !returned : !/\b21\b/.test(content))) process.exitCode = 1;
+  const correct = answersQuestion(content);
+  console.log(JSON.stringify({ ...result, completed: reached, [paperTest ? "correctMechanism" : "correctMedian"]: correct, citationReturnedToSelection: returned }));
+  if (!reached || result.status !== 200 || !correct || !returned) process.exitCode = 1;
+  if (reached) {
+    const title = question.slice(0, 56);
+    if (editTest) {
+      await page.getByRole("navigation", { name: "Research forest" }).getByRole("button", { name: title, exact: true }).click();
+      const composer = page.getByRole("tabpanel", { name: title, exact: true }).getByRole("textbox", { name: "Question", exact: true });
+      await composer.fill("/rasterise Attention summary as " + cheatsheet);
+      await composer.press("Enter");
+      const document = page.getByRole("tabpanel", { name: cheatsheet, exact: true });
+      const editor = document.getByRole("textbox", { name: "Markdown editor", exact: true });
+      await editor.press("Control+Home");
+      await editor.press("Shift+End");
+      await editor.press("Shift+F10");
+      await document.getByRole("menuitem", { name: "Add task", exact: true }).click();
+      const request = document.getByRole("textbox", { name: "Edit request", exact: true });
+      await request.fill('Make two independent edits. Change "Attention summary" to "Research notes" and change "Saved source" to "Source passage". Keep all other text as written.');
+      await request.press("Control+Enter");
+      const first = document.getByRole("button", { name: "Accept edit to Passage 1", exact: true });
+      await first.waitFor({ timeout: 70000 });
+      const second = document.getByRole("button", { name: "Accept edit to Passage 2", exact: true });
+      await second.waitFor();
+      const editResult = await app.evaluate(() => globalThis.liveResult);
+      assert.equal(editResult.status, 200);
+      assert.equal(editResult.requests, followUp ? 3 : 2);
+      await first.click();
+      await second.waitFor();
+      console.log(JSON.stringify({ edit: true, ...editResult }));
+    }
+    await app.close(); app = undefined;
+    if (editTest) {
+      const persisted = await readFile(path.join(folder, cheatsheet), "utf8");
+      assert.match(persisted, /^# Research notes\s*$/m);
+      assert.match(persisted, /^## Saved source\s*$/m);
+      assert.match(persisted, /\(drawbridge:chat\/[a-f0-9-]+\)/);
+      console.log("Saved only the accepted live edit and retained the cheatsheet’s conversation link.");
+    }
+    const reopened = await launch();
+    await reopened.locator("#resume-forest").click();
+    await reopened.getByRole("navigation", { name: "Research forest" }).getByRole("button", { name: title, exact: true }).click();
+    const conversation = reopened.getByRole("tabpanel", { name: title, exact: true });
+    const saved = conversation.locator(".wb-chat-message:not(.wb-chat-question) > [data-message-id]").first();
+    assert.equal(await saved.textContent(), content);
+    await conversation.getByRole("button", { name: source, exact: true }).click();
+    const reader = reopened.getByRole("region", { name: source, exact: true });
+    await reader.locator(".wb-active-mark").first().waitFor();
+    assert.equal(await reader.getByRole("spinbutton", { name: "Page number" }).inputValue(), paperTest ? "1" : "2");
+    console.log("Reopened the saved live reply and returned to its exact source page.");
+  }
 } finally {
   await app?.close();
   const target = await realpath(scratch);

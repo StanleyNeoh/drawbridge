@@ -1,8 +1,11 @@
 import { cp, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { buildDesktop } from "./build";
 
-if (process.platform !== "win32") throw new Error("Build the Windows review package on Windows.");
+if (process.platform !== "win32" || process.arch !== "x64") {
+  throw new Error("Build the Drawbridge package with x64 Bun on Windows.");
+}
 const desktop = path.resolve(import.meta.dir, "..");
 const release = path.join(desktop, "release");
 await mkdir(release, { recursive: true });
@@ -16,14 +19,14 @@ await rename(path.join(destination, path.basename(runtime)), path.join(destinati
 const resources = path.join(destination, "resources");
 await rm(path.join(resources, "default_app.asar"), { force: true });
 const app = path.join(resources, "app");
-for (const relative of ["dist", "host-dist/forest-services.cjs", "host-dist/Returning to a source.pdf", "src/host", "package.json"]) {
+await buildDesktop(app);
+for (const relative of ["src/host", "package.json"]) {
   await cp(path.join(desktop, relative), path.join(app, relative), { recursive: true });
 }
 for (const relative of ["pdfjs-dist/package.json", "pdfjs-dist/standard_fonts", "pdfjs-dist/legacy/build/pdf.mjs",
   "pdfjs-dist/legacy/build/pdf.worker.mjs", "@napi-rs/canvas", "@napi-rs/canvas-win32-x64-msvc"]) {
   await cp(path.join(desktop, "node_modules", relative), path.join(app, "node_modules", relative), { recursive: true });
 }
-console.log(path.join(destination, "Drawbridge.exe"));
 const manifest = await Bun.file(path.join(desktop, "package.json")).json();
 const queue = Object.keys(manifest.dependencies);
 const notices = new Map<string, string>();
@@ -44,9 +47,14 @@ while (queue.length) {
 }
 await writeFile(path.join(resources, "licenses", "packages.txt"), [...notices.values()].sort().join("\n"));
 await cp(path.join(desktop, "README.md"), path.join(destination, "Getting started.md"));
+console.log(path.join(destination, "Drawbridge.exe"));
 if (process.argv.includes("--zip")) {
   const archive = destination + ".zip";
-  const pack = Bun.spawn(["tar.exe", "-a", "-cf", archive, "-C", destination, "."], { stderr: "inherit" });
-  if (await pack.exited !== 0) throw new Error("Could not archive the review build.");
+  const pack = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", path.join(import.meta.dir, "package-zip.ps1"),
+    "-Source", destination, "-Destination", archive], { stderr: "inherit" });
+  if (await pack.exited !== 0) {
+    await rm(archive, { force: true });
+    throw new Error("Could not archive the review build.");
+  }
   console.log(archive);
 }

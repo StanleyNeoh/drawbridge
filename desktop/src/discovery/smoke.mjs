@@ -21,6 +21,9 @@ const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
 let app;
 try {
   await cp(join(desktop, "fixtures/portable-forest"), folder, { recursive: true });
+  const longNames = Array.from({ length: 120 }, (_, index) =>
+    `readings/region-common-weather-observations-shared-district-${index + 1}.md`);
+  await Promise.all(longNames.map((name, index) => writeFile(join(folder, name), `# District ${index + 1}\n`)));
   await writeFile(join(profile, "recent-forest.json"), JSON.stringify(folder));
   const packaged = process.argv[2] && await realpath(process.argv[2]);
   app = await _electron.launch({
@@ -58,6 +61,17 @@ try {
   const navigation = page.getByLabel("Mind map navigation");
   const relation = "Cheatsheet · Zero wealth → cheatsheets/test.md";
   await navigation.getByRole("option",{name:relation, exact:true}).waitFor({state:"attached"});
+  for (const name of longNames.slice(-2)) {
+    await navigation.getByRole("option", { name, exact: true }).waitFor({ state: "attached" });
+  }
+  const zoomHint = page.getByText("Zoom in to read labels.", { exact: true });
+  await zoomHint.waitFor();
+  for (let step = 0; step < 16 && await zoomHint.isVisible(); step++) {
+    await control("Zoom in").press("Enter");
+  }
+  await zoomHint.waitFor({ state: "hidden" });
+  await control("Fit graph").press("Enter");
+  await zoomHint.waitFor();
   assert.match(await navigation.getByRole("option",{ name:"cheatsheets/test.md", exact:true }).getAttribute("aria-description"), /Cheatsheet · Zero wealth/);
   await navigation.selectOption({label:relation});
   await page.getByRole("heading", { name: "cheatsheets/test.md" }).waitFor();
@@ -67,7 +81,7 @@ try {
   await navigation.selectOption({label:"cheatsheets/test.md"});
   await page.getByRole("heading", { name: "cheatsheets/test.md" }).waitFor();
   assert.deepEqual(errors, []);
-  console.log("Discovery UI passed: exact message selection, branch cheatsheet, portable link, library rename/move, graph zoom/filter/navigation.");
+  console.log("Discovery UI passed: exact message selection, branch cheatsheet, portable link, library move, and zoom, fit and named navigation in a large graph.");
 } finally {
   await app?.close();
   const path = await realpath(profile);

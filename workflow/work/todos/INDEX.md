@@ -9,3 +9,5 @@ List independently verified and completed tasks by wave in this folder. Create n
 - [Wave 4 · Add live AI, permissions, and grounding](4-wave.md)
 - [Wave 5 · Validate and package the release](5-wave.md)
 - [Wave 6 · Set up and consolidate the task workflow](6-wave.md)
+- [Wave 7 · Adopt assistant-ui for conversations](7-wave.md)
+- [Wave 8 · Continue review with blocked tasks](8-wave.md)

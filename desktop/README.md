@@ -1,28 +1,18 @@
 # Drawbridge desktop
 
-Drawbridge opens local research folders on Windows x64. A forest contains PDFs, ordinary Markdown files, and saved conversations. On first launch choose a research folder or open the example paper in its own persistent forest. Files opened from a forest use the real editor and save to disk. [Implementation backlog](../workflow/work/ACTIVE.md)
+Drawbridge opens local research folders on Windows x64. A forest contains PDFs, ordinary Markdown files, saved conversations, and notes.
 
-## Start on Windows
+## Install and open Drawbridge
 
-Use Bun 1.3.14 or later. From this directory, run the following commands in PowerShell. The first launch downloads the pinned Electron runtime from its official release.
+Extract the entire ZIP to a writable local folder and open `Drawbridge.exe` from that folder. Keep the files and subfolders together. The archive is a portable installation and includes its runtime. The Windows x64 package was tested on Windows 11 Home 26H2, build 26300.10075. Other Windows versions and ARM64 are unverified.
 
-```powershell
-bun install --frozen-lockfile
-bun run start
-```
+## Open or move a forest
 
-Pass a scratch user-data directory to test layout changes in a disposable profile.
+Choose **Open forest** and select a local folder containing Markdown files or PDFs. Use **Open example paper** to try the workbench with a bundled PDF in its own forest. Home lists the most recent forest and lets you resume it. Click **Drawbridge** in the title bar to return to Home.
 
-```powershell
-$drawbridgeProfile = Join-Path $env:TEMP ("drawbridge-review-" + [guid]::NewGuid())
-bun run start --user-data-dir="$drawbridgeProfile"
-```
+To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and `.chats`. Use **Open forest** to open the copy, then check source links and saved conversations. The copied forest carries notes, screenshots, conversations, and forest search permissions. Drawbridge stores its window layout, recent forest, appearance, and DeepSeek settings in your Windows profile. Set up the provider again when opening the forest under a fresh profile.
 
-## Exercise the build
-
-Choose **Open forest** (folder icon) and select a local folder containing Markdown files or PDFs. For a disposable review, copy `fixtures/portable-forest` to a new directory first. Ask a question beside a source or choose **New chat**. The deterministic mock runs locally. Questions and replies are saved under `.chats`. Copy the whole folder, including `.meta` and `.chats`, to move your research. Home lists the most recent forest. Choose it to resume, or use **Open forest** to select a folder. Click **Drawbridge** in the title bar to return Home. Window layouts are stored in your Windows profile.
-
-To produce a standalone Windows review build, run `bun run package:windows`. Copy the entire generated directory and launch `Drawbridge.exe`. The recipient needs no Bun installation.
+## Workbench controls
 
 Open **Appearance settings** (the gear in the top bar) to choose **Light** or **Dark**. The desktop profile remembers your choice on restart. Press **Escape** to return to the workspace.
 
@@ -32,23 +22,43 @@ Expand a document in Explorer to see its notes, highlights and conversations. **
 
 Press **Enter** to send and **Shift+Enter** for a new line. Assistant replies display Markdown and math. You can branch from selected words in a formatted reply.
 
-## Verification
+## Research in a forest
 
-### Research in a forest
+Open a PDF, select a passage and right-click. Enter a note and choose **Add note**, or leave it blank to save a highlight. Type a question and choose **Explain this** to start an anchored conversation. Select text in an answer to branch. Use the source or parent button to jump back. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to move or rename trees.
 
-Open a PDF, select a passage and right-click. Enter a note and choose **Add note**, or leave it blank to save a highlight. Type a question and choose **Explain this** to start an anchored conversation. On an image-only page, choose **Select region** and drag around the material you want to keep. Drawbridge saves that crop under `.meta/screenshots`. Select text in an answer to branch. Use the source or parent button to jump back. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to move or rename trees.
+On an image-only scan, choose **Select region** and drag around the relevant material. You can save the region with a note or ask about its contents with **DeepSeek Flash**. Drawbridge saves the selected crop as a PNG under `.meta/screenshots`. Whole-source text search and excerpts use the PDF's existing text layer. [DeepSeek Flash image capabilities](https://api-docs.deepseek.com/guides/vision/)
 
 In Markdown Edit mode, select text, right-click it, and choose **Add task**. **Shift+F10** opens the same menu from the keyboard. With the local mock, a request such as `Replace "first phrase" with "replacement" and replace "second phrase" with "revision"` proposes two independently reviewable edits anywhere in the file. Each original phrase must occur once. Choose **Suggest** or press **Alt+/** to request a continuation. **Tab** accepts it and **Escape** dismisses it. **Preview** renders Markdown headings, inline formatting and math. In Preview, right-click a selection to save a note or ask about the passage. **Alt+Enter** follows a forest-relative Markdown link under the cursor.
 
-### Providers and recovery
+## DeepSeek setup and data flow
 
-In the gear menu, entering a key selects **DeepSeek Flash** by default. You can choose **DeepSeek V4 Pro** before saving. The toolbar shows the active model after saving and restarting. Select **Local mock** and save to return to offline answers. Windows encrypts the key for the current user. Chat requests send branch history and permitted source excerpts, and Flash can receive a selected image. Edit requests send the active document. Inline suggestions send up to 800 preceding characters. Search scope and approval controls are in the chat. Web search currently queries English Wikipedia. The local mock reproduces the research workflow with synthetic answers. [DeepSeek chat API](https://api-docs.deepseek.com/) · [Image capabilities](https://api-docs.deepseek.com/guides/vision/)
+The default **Local mock** supplies synthetic answers in the app. For hosted answers, open **Appearance settings** (the gear), enter a **DeepSeek API key**, select **DeepSeek Flash** or **DeepSeek V4 Pro**, and choose **Save model**. Check the active model in the toolbar. Windows encryption protects the saved key in your Windows profile. Select **Local mock** and save to return to local answers. [Electron credential storage](https://www.electronjs.org/docs/latest/api/safe-storage)
+
+DeepSeek chat requests include your question, relevant branch history, and the excerpts allowed by your research scope. Flash can receive the selected image crop. Markdown task requests send the active document and your edit instruction. Inline suggestions send up to 800 preceding characters. When you request web search, Drawbridge uses your forest permissions to determine whether to send the query to English Wikipedia. [DeepSeek chat API](https://api-docs.deepseek.com/)
 
 Use **Request body** beside a new chat prompt to inspect the messages and evidence captured for that turn. Hosted requests omit authentication headers and replace image bytes with a marker. Local mock inputs are labeled separately. The forest retains these snapshots when you copy it.
 
-After an interrupted request, reopen its chat and choose **Retry**. A unique PDF move preserves the source identity. Missing or ambiguous files retain their saved excerpts. If an external editor changes a Markdown file during editing, Drawbridge preserves the external version and saves the current local draft as a sibling file with `.recovered-` in its name. Review the two copies before merging your changes.
+## Recover work
 
-### Run checks
+After an interrupted request, reopen its chat and choose **Retry**. If a source becomes unavailable, restore the original file or locate a unique moved copy in the forest. Drawbridge retains saved excerpts for missing or ambiguous sources. If an external editor changes a Markdown file during editing, Drawbridge keeps the external version and saves a sibling file with `.recovered-` in its name. Review both copies before merging your changes.
+
+## Build and verify from source
+
+In the source checkout, use Bun 1.3.14 on Windows x64 and run these commands from `desktop`. The first use of Electron downloads the version pinned in the lockfile.
+
+```powershell
+bun install --frozen-lockfile
+bun run start
+```
+
+To try changes with a disposable profile, set a scratch Windows profile directory. You can also copy `fixtures/portable-forest` to a fresh directory for use with **Open forest**.
+
+```powershell
+$drawbridgeProfile = Join-Path $env:TEMP ("drawbridge-review-" + [guid]::NewGuid())
+bun run start --user-data-dir="$drawbridgeProfile"
+```
+
+Build a fresh portable directory with `bun run package:windows`. Add `--zip` to generate a ZIP with fixed entry timestamps and ordering. To reproduce the release archive, use the same source, locked dependencies, Bun version and Windows PowerShell compression tooling. The command prints the paths to the executable and archive under `release/`.
 
 ```powershell
 bun run check
@@ -57,11 +67,12 @@ bun run smoke
 bun run smoke:reader
 bun run smoke:discovery
 bun src/evidence/smoke.mjs
-bun run package:windows
-# Supply the executable path printed by the packaging command.
-bun run smoke:release <path-to-Drawbridge.exe>
+bun run package:windows --zip
+bun run smoke:release 'C:\path\to\Drawbridge.exe'
 ```
+
+Add `--export-forest` to the packaged smoke command to retain its populated public-fixture forest under `release/` for the second-machine check.
 
 The smoke test launches native Electron with a temporary profile and loopback debugging. It uses Chromium's forced device scale for the 1.5 DPR run. In a managed Windows AppContainer session, run the native smoke test from an ordinary PowerShell session if the Electron renderer cannot access the runtime directory.
 
-[Portable data contracts and round-trip tests](src/shared/README.md) · [Windows fixture audit and DPI matrix](fixtures/windows/README.md)
+[Implementation backlog](../workflow/work/ACTIVE.md) · [Portable data contracts](src/shared/README.md) · [Windows fixtures and DPI matrix](fixtures/windows/README.md)

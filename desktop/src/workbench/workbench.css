@@ -416,14 +416,17 @@
 .wb-icon-new-chat { border-radius: 3px 3px 3px 0; }
 .wb-icon-new-chat::before { inset: 2px 6px; }
 .wb-icon-new-chat::after { content: ""; position: absolute; inset: 4px 3px; background: currentColor; }
-.wb-history { flex: 1; min-height: 0; overflow: auto; }
+.wb-thread-host { display: contents; }
+.wb-thread { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.wb-history { flex: 1; min-height: 0; padding: clamp(10px, 1.5vw, 18px); overflow: auto; }
+.wb-history > .wb-chat-message + .wb-chat-message { margin-top: 11px; }
 .wb-chat-panel { overflow: hidden; }
 .wb-chat-panel > .wb-panel-bar { max-height: 35%; overflow: auto; }
-.wb-chat-panel > .wb-composer { flex: 0 0 auto; max-height: 60%; overflow: auto; background: var(--surface); }
+.wb-thread > .wb-composer { flex: 0 0 auto; max-height: 60%; overflow: auto; background: var(--surface); }
 .wb-question-label { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
-.wb-history .wb-turn { margin: 0; max-width: none; }
-.wb-turn p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-history p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wb-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; padding: 6px; border-top: 1px solid var(--line); align-items: end; }
+.wb-composer-scope { grid-column: 1 / -1; min-width: 0; }
 .wb-composer textarea { width: 100%; min-width: 0; box-sizing: border-box; resize: vertical; max-height: 140px; padding: 4px 6px; border: 1px solid var(--line); background: var(--canvas); color: var(--ink); font: inherit; }
 .wb-composer textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .wb-action-error { grid-column: 1 / -1; margin: 0; color: var(--wb-warning-ink); }

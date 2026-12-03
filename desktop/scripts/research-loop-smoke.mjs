@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdtempSync, realpathSync, rmSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
-import { annotate } from "./selected-passage.mjs";
+import { annotate, selectScannedChart } from "./selected-passage.mjs";
 
 const temp = realpathSync(tmpdir());
 const profile = mkdtempSync(path.join(temp, "drawbridge-reader-"));
@@ -177,18 +177,8 @@ try {
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(1280,1000));
   await button(page,"mixed-scan.pdf").click();
   const scan=page.getByRole("region",{name:"papers/mixed-scan.pdf",exact:true});
-  await scan.locator("input[max]").waitFor();
-  const jump = scan.getByRole("spinbutton",{name:"Page number"});
-  await jump.fill("2"); await jump.press("Enter");
-  await page.getByText(/This page has no selectable text/).waitFor();
-  await scan.getByLabel("Zoom",{exact:true}).selectOption("0.5");
-  await page.getByText(/This page has no selectable text/).waitFor();
-  await button(scan,"Select region").click();
-  const rect = await scan.locator(".wb-reader-page").boundingBox();
-  await page.mouse.move(rect.x+36,rect.y+141); await page.mouse.down();
-  await page.mouse.move(rect.x+270,rect.y+258); await page.mouse.up();
-  await page.getByText("Image region selected.").waitFor();
-  await annotate(page,"Add note","Chart and median equation.", scan.locator(".wb-active-mark").first());
+  const chart = await selectScannedChart(page, scan);
+  await annotate(page,"Add note","Chart and median equation.", chart);
   await button(scan,"Ask about source").click();
   await page.getByRole("tabpanel",{name:"Source chat",exact:true}).waitFor();
   await send(page,"Describe this scanned detail");

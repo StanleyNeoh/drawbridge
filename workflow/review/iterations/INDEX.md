@@ -1,6 +1,6 @@
 # Review index
 
-Latest completed independent review: [16-selection-and-context](16-selection-and-context.md).
+Latest completed independent review: [17-conversations-and-blocked-tasks](17-conversations-and-blocked-tasks.md).
 
 Iteration 16 reports a three-category arithmetic mean for its historical candidate. Use the [current scoring rules](../../WORKFLOW.md#review-threshold) for release sign-off.
 
@@ -22,6 +22,7 @@ Iteration 16 reports a three-category arithmetic mean for its historical candida
 - [14-conversations-and-passages](14-conversations-and-passages.md)
 - [15-user-selection-and-chat](15-user-selection-and-chat.md)
 - [16-selection-and-context](16-selection-and-context.md)
+- [17-conversations-and-blocked-tasks](17-conversations-and-blocked-tasks.md)
 
 ## Historical provider evidence
 
@@ -31,4 +32,4 @@ The provider evaluation was removed during the workflow migration. Retrieve the 
 git show f1204467abc594e22c16b25e2aadc43595c12aab:research/review/provider-evaluation.md
 ```
 
-These results describe the tested historical builds. The active release tasks carry the outstanding live verification.
+These results describe the tested historical builds. The release records contain the remaining acceptance checks. [Blocked release tasks](../../work/BLOCKED.md)

@@ -22,6 +22,29 @@ function select(label: string, options: [string, string][]) {
   return control;
 }
 
+function placeGraph(graph: Core) {
+  const separate = graph.nodes().filter(node => node.degree() === 0);
+  const connected = graph.elements().not(separate);
+  if (connected.length) {
+    connected.layout({ name: "breadthfirst", directed: true, nodeDimensionsIncludeLabels: true, spacingFactor: 1.15, fit: false }).run();
+  }
+  if (separate.length) {
+    const bounds = connected.boundingBox();
+    const columns = Math.ceil(Math.sqrt(separate.length));
+    const rows = Math.ceil(separate.length / columns);
+    separate.layout({ name: "grid", cols: columns, nodeDimensionsIncludeLabels: true, fit: false, boundingBox: {
+      x1: connected.length ? bounds.x1 : 0, y1: connected.length ? bounds.y2 + 20 : 0,
+      w: columns * 136, h: rows * 58,
+    } }).run();
+  }
+  graph.fit(undefined, 24);
+}
+
+function graphLabel(label: string) {
+  const characters = Array.from(label);
+  return characters.length <= 48 ? label : `${characters.slice(0, 26).join("")}…${characters.slice(-20).join("")}`;
+}
+
 export function mountDiscovery(options: Controls) {
   function show(view: "Search" | "Library" | "Mind map") {
     const dialog = element("dialog", "db-discovery");
@@ -139,7 +162,8 @@ export function mountDiscovery(options: Controls) {
     const canvas = element("div", "discovery-canvas");
     const links = select("Mind map navigation", []);
     controls.append(links);
-    output.append(canvas);
+    const zoomHint = element("p", "discovery-zoom-hint", "Zoom in to read labels.");
+    output.append(canvas, zoomHint);
     let linked: Link[] = [];
     const render = () => {
       const { nodes, edges } = forestGraph(options.session(), linked);
@@ -165,19 +189,35 @@ export function mountDiscovery(options: Controls) {
       };
       graph?.destroy();
       const palette = getComputedStyle(dialog);
-      graph = cytoscape({
-        container: canvas, minZoom: 0.15, maxZoom: 3,
+      const map = graph = cytoscape({
+        container: canvas, minZoom: 0.02, maxZoom: 3,
         elements: [
-          ...visible.map(node => ({ data: { id: node.id, label: node.label.slice(0, 32) }, classes: node.unavailable ? "missing" : node.kind })),
+          ...visible.map(node => ({ data: { id: node.id, label: graphLabel(node.label) }, classes: node.unavailable ? "missing" : node.kind })),
           ...filteredEdges.map((edge, index) => ({ data: { ...edge, id: "edge-" + index } })),
         ],
-        layout: { name: "breadthfirst", directed: true, padding: 24 },
+        layout: { name: "preset" },
         style: [
-          { selector: "node", style: { label: "data(label)", color: palette.color, "font-size": 11, "background-color": palette.getPropertyValue("--accent").trim() || "#477fcb" } },
+          { selector: "node", style: {
+            label: "data(label)", color: palette.color, "font-size": 12, "text-valign": "bottom", "text-margin-y": 4,
+            "text-wrap": "wrap", "text-overflow-wrap": "anywhere", "text-max-width": "112px",
+            "background-color": palette.getPropertyValue("--accent").trim() || "#477fcb",
+          } },
+          { selector: "node.label-hidden", style: { "text-opacity": 0 } },
           { selector: ".missing", style: { opacity: 0.5 } },
           { selector: "edge", style: { width: 1, "target-arrow-shape": "triangle", "curve-style": "bezier", "line-color": "#868c94", "target-arrow-color": "#868c94" } },
         ],
       });
+      placeGraph(map);
+      let labelsVisible: boolean | undefined;
+      const updateLabels = () => {
+        const visible = map.zoom() >= 0.75;
+        if (visible === labelsVisible) return;
+        labelsVisible = visible;
+        map.nodes().toggleClass("label-hidden", !visible);
+        zoomHint.hidden = visible || map.nodes().empty();
+      };
+      updateLabels();
+      map.on("zoom", updateLabels);
       graph.on("tap", "node", event => { if (!event.target.hasClass("missing")) visit(event.target.id()); });
       graph.on("tap", "edge", event => {
         const edge = filteredEdges[Number(event.target.id().slice(5))];

@@ -3,15 +3,20 @@ import { cp, mkdtemp, mkdir, readFile, realpath, rm, readdir, writeFile } from "
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
-import { annotate } from "./selected-passage.mjs";
+import { annotate, selectScannedChart } from "./selected-passage.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "..");
 const executablePath = path.resolve(process.argv[2]);
 const temp = await realpath(tmpdir());
 const scratch = await mkdtemp(path.join(temp, "drawbridge-release-"));
 const forest = path.join(scratch, "Research");
-const moved = path.join(scratch, "Moved");
+const moved = path.join(scratch, "Moved - café");
 const sheet = "attention.md";
+const paper = "attention-is-all-you-need-v7.pdf";
+const scanFile = "mixed-scan.pdf";
+const paperNote = "Selected from the original abstract.";
+const scanNote = "Chart and median equation.";
+const scanQuestion = "Read the scanned chart";
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
 let app, page;
 const button = name => page.getByRole("button", { name, exact: true });
@@ -19,6 +24,7 @@ async function launch(profile) {
   app = await _electron.launch({ executablePath, args: ["--drawbridge-hidden", "--user-data-dir=" + path.join(scratch, profile)], env });
   page = await app.firstWindow();
   page.setDefaultTimeout(10000);
+  await page.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
   await button("Open forest").waitFor();
 }
 async function choose(folder) {
@@ -42,16 +48,32 @@ async function submit(question) {
   await panel.getByRole("textbox", { name: "Question", exact: true }).fill(question);
   await panel.getByRole("button", { name: "Send question", exact: true }).click();
 }
+async function forestPermissions(chat) {
+  await chat.getByText("Research scope", { exact: true }).click();
+  await chat.getByRole("button", { name: "Search permissions", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Search permissions", exact: true });
+  await dialog.getByLabel("Settings apply to").selectOption("Forest");
+  return dialog;
+}
+async function visitNote(text) {
+  const explorer = page.getByRole("navigation", { name: "Research forest" });
+  await explorer.getByRole("button", { name: "Note · " + text, exact: true }).click();
+  const note = page.getByRole("dialog", { name: "Edit note", exact: true });
+  assert.equal(await note.getByLabel("Note body").inputValue(), text);
+  await note.getByRole("button", { name: "Go to passage", exact: true }).click();
+}
 try {
   await mkdir(forest);
-  const paper = "attention-is-all-you-need-v7.pdf";
-  await cp(path.join(desktop, "fixtures/windows/forest/papers", paper), path.join(forest, paper));
+  for (const file of [paper, scanFile]) {
+    await cp(path.join(desktop, "fixtures/windows/forest/papers", file), path.join(forest, file));
+  }
   await launch("Clean profile"); await choose(forest);
+  await button(paper).click();
   const run = page.locator(".wb-text-layer:visible span").filter({ hasText: /attention mechanisms/i }).first();
   await run.waitFor();
   await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(b => b.textContent === "Ask about source" && b.offsetWidth && !b.disabled));
   await select(run, "attention mechanisms");
-  await annotate(page,"Add note","Selected from the original abstract.");
+  await annotate(page, "Add note", paperNote);
   await button("Ask about source").click();
   await submit("What mechanism does the paper use?");
   const answer = page.locator(".wb-chat-panel:visible .wb-chat-message [data-message-id]").filter({ hasText: /Mock response/ }).first();
@@ -81,6 +103,7 @@ try {
   await doc.getByText("Research notes", { exact: true }).waitFor();
   await doc.getByRole("button", { name: "Accept edit to Passage 1" }).click();
   await doc.getByRole("status").getByText(/Accepted the edit/).waitFor();
+  assert.match(await firstLine.textContent(), /^# Research notes$/);
   await editor.press("Control+z");
   await editor.press("Control+End");
   await doc.getByRole("button", { name: "Accept edit to Passage 2" }).waitFor();
@@ -117,18 +140,77 @@ try {
   await doc.getByRole("button", { name: /Ask about (source|selection)/ }).click();
   await submit("Study this cheatsheet independently");
   await page.locator(".wb-chat-panel:visible").getByText(/Mock response to.*independently/).first().waitFor();
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 1000));
+  await button(scanFile).click();
+  const reader = page.getByRole("region", { name: scanFile, exact: true });
+  const chart = await selectScannedChart(page, reader);
+  await annotate(page, "Add note", scanNote, chart);
+  await annotate(page, "Explain this", scanQuestion, chart);
+  const scanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
+  await scanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
+  const permissions = await forestPermissions(scanChat);
+  await permissions.getByLabel("Other resources", { exact: true }).selectOption("deny");
+  await permissions.getByRole("button", { name: "Save permissions", exact: true }).click();
+  await permissions.waitFor({ state: "hidden" });
+  await button("Appearance settings").click();
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  assert.deepEqual(await page.evaluate(() => window.drawbridge.getModel()), { model: "mock", hasKey: true });
   await app.close(); app = undefined;
+
+  const originalProfile = await readdir(path.join(scratch, "Clean profile"));
+  assert.ok(originalProfile.includes("provider.json") && originalProfile.some(file => file.endsWith(".layout.json")));
   await cp(forest, moved, { recursive: true });
+  const transferred = await readdir(moved, { recursive: true });
+  assert.ok(!transferred.some(file => /(?:^|[/\\])(?:provider|recent-forest)\.json$|\.layout\.json$/.test(file)));
+  const screenshots = path.join(".meta", "screenshots");
+  const images = (await readdir(path.join(forest, screenshots))).filter(file => file.endsWith(".png"));
+  assert.ok(images.length > 0);
+  for (const file of images) {
+    assert.deepEqual(await readFile(path.join(moved, screenshots, file)), await readFile(path.join(forest, screenshots, file)));
+  }
   const manifest = JSON.parse(await readFile(path.join(moved, ".meta/forest.json"), "utf8"));
   assert.equal(manifest.trees.filter(tree => tree.root.kind === "markdown").length, 1);
+  assert.equal(manifest.settings.otherResources, "deny");
   assert.match(await readFile(path.join(moved, sheet), "utf8"), /^# Attention summary/);
   await launch("Second clean profile"); await choose(moved);
+  assert.deepEqual(await page.evaluate(() => window.drawbridge.getModel()), { model: "mock", hasKey: false });
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.equal(await page.getByRole("tab", { name: scanQuestion, exact: true }).count(), 0);
+  await visitNote(paperNote);
+  await page.locator(".wb-reader-mark.wb-active-mark:visible").first().waitFor();
+  await visitNote(scanNote);
+  const movedReader = page.getByRole("region", { name: scanFile, exact: true });
+  await movedReader.locator(".wb-active-mark").first().waitFor();
+  assert.equal(await movedReader.getByRole("spinbutton", { name: "Page number" }).inputValue(), "2");
+  await button("Search").click();
+  const search = page.getByRole("dialog", { name: "Search", exact: true });
+  await search.getByLabel("Match type").selectOption("Opening question");
+  await search.getByRole("searchbox").fill(scanQuestion);
+  await search.getByRole("button", { name: "Opening question · " + scanQuestion, exact: true }).click();
+  const movedScanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
+  await movedScanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
+  assert.equal(await page.evaluate(() => getSelection().toString()), scanQuestion);
+  const movedPermissions = await forestPermissions(movedScanChat);
+  assert.equal(await movedPermissions.getByLabel("Other resources", { exact: true }).inputValue(), "deny");
+  await movedPermissions.getByRole("button", { name: "Close", exact: true }).click();
+  console.log(`Copied forest passed on one Windows installation: notes and exact search jump, ${images.length} byte-identical PNG(s), portable permissions and separate app profile.`);
+  if (process.argv.includes("--export-forest")) {
+    const release = path.join(desktop, "release");
+    await mkdir(release, { recursive: true });
+    const transfer = await mkdtemp(path.join(release, "Portable-forest-"));
+    await cp(forest, transfer, { recursive: true });
+    console.log("Exported the public-fixture forest for the second-machine check to " + transfer);
+  }
   await button(sheet).click();
   await page.getByRole("button", { name: /Source chat/ }).click();
   await page.locator(".wb-chat-panel:visible").getByText(/Mock response to.*cheatsheet/).first().waitFor();
   const second = await _electron.launch({ executablePath, args: ["--drawbridge-hidden", "--user-data-dir=" + path.join(scratch, "Concurrent profile")], env });
   try {
     const other = await second.firstWindow();
+    await other.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
     await second.evaluate(({ dialog }, dir) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] }); }, moved);
     await other.getByRole("button", { name: "Open forest" }).click();
     await other.getByText(/already open in another Drawbridge process/).waitFor();

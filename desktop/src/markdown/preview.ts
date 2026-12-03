@@ -25,10 +25,16 @@ const tags: Record<string, string> = {
   TableHeader: "tr", TableRow: "tr", Superscript: "sup", Subscript: "sub",
 };
 
-/** Render only document content. Provider text cannot create HTML, execute links or fetch remote images. */
 export function researchPreview(text: string) {
   const article = document.createElement("article");
   article.className = "md-preview";
+  renderResearchPreview(article, text);
+  return article;
+}
+
+/** Render only document content. Provider text cannot create HTML, execute links or fetch remote images. */
+export function renderResearchPreview(article: HTMLElement, text: string) {
+  article.replaceChildren();
   const runs: Run[] = [];
   function literal(parent: HTMLElement, from: number, to: number) {
     if (from >= to) return;
@@ -85,7 +91,6 @@ export function researchPreview(text: string) {
   }
   render(markdown.parse(text).topNode, article);
   mappings.set(article, { text, runs });
-  return article;
 }
 
 /** Stored chat offsets refer to the original assistant message, including Markdown delimiters. */

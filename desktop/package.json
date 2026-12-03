@@ -6,7 +6,7 @@
   "type": "module",
   "main": "src/host/main.cjs",
   "scripts": {
-    "package:windows": "bun run build && bun scripts/package.ts",
+    "package:windows": "bun scripts/package.ts",
     "smoke:release": "bun scripts/launch.ts --release-smoke",
     "smoke:reader": "bun run build && bun scripts/launch.ts --reader-smoke",
     "smoke:discovery": "bun run build && bun scripts/launch.ts --discovery-smoke",
@@ -17,6 +17,7 @@
     "smoke": "bun run build && bun scripts/launch.ts --smoke"
   },
   "dependencies": {
+    "@assistant-ui/react": "0.15.38",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-markdown": "6.5.3",
     "@codemirror/language": "6.13.1",
@@ -27,10 +28,14 @@
     "cytoscape": "3.35.0",
     "dockview": "8.11.0",
     "katex": "0.19.1",
-    "pdfjs-dist": "6.5.438"
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/bun": "1.3.14",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "electron": "45.6.0",
     "playwright-core": "1.65.2",
     "typescript": "7.0.2"

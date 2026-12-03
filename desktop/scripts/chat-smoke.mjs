@@ -57,6 +57,11 @@ try {
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   const question = "How can I examine a claim?";
   let input = await checkComposer(page);
+  await input.fill("/rasterise");
+  await input.press("Enter");
+  await page.locator(".wb-chat-panel:visible").getByRole("alert")
+    .getByText("Start the conversation before creating a cheatsheet.", { exact: true }).waitFor();
+  assert.equal(await input.inputValue(), "/rasterise");
   await input.fill(question);
   await input.press("Enter");
   const claim = page.locator(".wb-history article.md-preview").filter({has:page.getByRole("heading",{name:"Reading the claim",exact:true})});
@@ -95,7 +100,7 @@ try {
   assert.equal(files.length, 1);
   const { turns } = JSON.parse(await readFile(path.join(chats, files[0]), "utf8"));
   assert.deepEqual(turns.map(turn => turn.question.text), [question, followUp]);
-  console.log("Chat passed at 800×600: visible composer, keyboard submission, reopened conversation, two distinct fixture replies and both turns in one saved chat.");
+  console.log("Chat passed at 800×600: visible composer, keyboard submission, draft restored after a rejected send, reopened history and two fixture replies.");
   const richText = ["## Results", "", "Compare **first** and *second* readings.",
     "", "- red", "- blue", "", "```text", "x < y", "```", "", "Inline $x_i$ and display", "", "$$x^2=4$$"].join("\n");
   // Exercise the real adapter and UI with a deterministic local transport.

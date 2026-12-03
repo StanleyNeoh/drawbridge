@@ -21,5 +21,6 @@
 .discovery-row:disabled { opacity: .65; }
 .discovery-library-row .discovery-row { flex: 1; }
 .discovery-canvas { width: 100%; height: min(44vh, 380px); border: 1px solid var(--line); }
+.discovery-zoom-hint { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .discovery-graph-links { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 2px; }
 .discovery-error:empty { display: none; }

@@ -18,3 +18,4 @@ Historical package paths identify generated files from the original build worksp
 - [14-Conversations and saved passages](14-conversations-and-saved-passages.md)
 - [15-User review](15-user-review.md)
 - [16-Selection, prompts and forest navigation](16-selection-prompts-and-forest-navigation.md)
+- [17-Conversations and blocked tasks](17-conversations-and-blocked-tasks.md)
