@@ -1,13 +1,11 @@
 # Drawbridge product requirements
 
-**This is the authoritative product requirements document for Drawbridge.** Product scope and acceptance are defined here. The [brainstorm](../brainstorm/brainstorm.md) provides supporting rationale and detail; if it conflicts with this document, this document takes precedence.
+This file defines product scope and acceptance. Use the [brainstorm](../brainstorm/brainstorm.md) for rationale and supporting detail. An accepted override supersedes the earlier requirement for the behavior it covers.
 
 ## Product goal
 
-Deliver a Windows desktop research workspace where readers can open a portable forest, work with PDFs, Markdown, and conversations, take notes, ask questions and branch from passages, create a linked Markdown cheatsheet, refine proposed edits in a Markdown task conversation, and recover relationships after moving the folder.
+Deliver a Windows desktop research workspace. A reader can open a portable forest, read PDFs and Markdown, take notes, ask and branch from passages, create a linked Markdown cheatsheet, refine and accept selected edits in a Markdown task conversation, and reopen the forest after moving it with its relationships intact.
 
-## Product requirements
+## Accepted overrides
 
-The requirements in [brainstorm.md](../brainstorm/brainstorm.md) provide supporting detail for forests and tree nodes, reading and questions, chat review and branching, Markdown writing, workspace layout, and the forest library. They are subordinate to this document.
-
-The Drawbridge MVP targets Windows desktop. Its core acceptance workflow is reading a source, asking and branching from passages, writing and linking a cheatsheet, refining and accepting selected Markdown edits, and reopening the forest with those relationships intact.
+- **Explain this** in the passage overlay starts an anchored conversation or branch. It uses the entered text as the first question and attaches the selected passage as context. [User decision](review/iterations/15-user-selection-and-chat.md#iteration-15--user-review-of-selection-actions-chat-context-and-navigation) · [Independent verification](review/iterations/16-selection-and-context.md#independent-observations)

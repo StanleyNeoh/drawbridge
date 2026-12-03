@@ -1,13 +1,16 @@
 # Task states
 
-Put the state in the task title and keep the task's next action and evidence on its entry.
+Put the state in the title of each live task entry. Use `[ ]` for every state except `(completed)`, which uses `[x]`.
 
-| State | Checkbox | Meaning |
+| State | Ledger | Meaning |
 | --- | --- | --- |
-| `(awaiting implementation instruction)` | `[ ]` | Recorded for later. Resume when the user authorizes implementation. |
-| `(open)` | `[ ]` | Awaiting planning in `NEW.md`, or scheduled or in progress in `ACTIVE.md`. |
-| `(shelved)` | `[ ]` | Explicitly set aside by the user in [SHELVED.md](../../../work/SHELVED.md). Ignore until the user asks to return it to `ACTIVE.md` as open. |
-| `(pending review)` | `[ ]` | Implementation and task acceptance checks are complete, with evidence recorded. |
-| `(needs changes)` | `[ ]` | Independent review found an unmet criterion. Record the fix and the check to rerun. |
-| `(unverified)` | `[ ]` | Independent review found insufficient evidence. Record the missing check or blocker. |
-| `(completed)` | `[x]` | Independently verified. The entry is waiting for ORCHESTRATOR to archive it. |
+| `(awaiting implementation instruction)` | NEW | The user asked to record the task for later. |
+| `(open)` | NEW or ACTIVE | Ready to plan or assigned for work. |
+| `(pending review)` | ACTIVE | Implementation and task acceptance checks passed with evidence. |
+| `(needs changes)` | ACTIVE | Review found a failed criterion. |
+| `(unverified)` | ACTIVE | Review found insufficient evidence. |
+| `(completed)` | ACTIVE until archival | The independent Reviewer verified every criterion. |
+| `(shelved)` | SHELVED | The user set the task aside. |
+| `(blocked)` | SHELVED | A prerequisite prevents required work or verification. |
+
+The [Reviewer](../reviewer/update-completed-tasks.md) records verdicts. During [planning](../orchestrator/plan-the-work.md#rework-and-blockers), the Orchestrator reopens actionable rework or shelves blocked work. Follow the [restore rules](../user/task-shelve.md#restore-a-task) for tasks in SHELVED.

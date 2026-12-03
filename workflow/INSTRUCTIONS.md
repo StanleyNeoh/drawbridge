@@ -1,5 +1,5 @@
-# Instructions
+# Workflow instructions
 
-[CONTEXT.md](CONTEXT.md) is the authoritative source for Drawbridge product requirements.
+Read [mode selection](sections/modes.md) on every prompt. Open the selected mode guide, then follow the links for the current action.
 
-Read [modes.md](sections/modes.md) on every user prompt.
+[CONTEXT.md](CONTEXT.md) owns product requirements and accepted overrides. The guides in `workflow/sections/` own workflow rules. Ledgers track tasks, and reports record evidence and decisions for their review scope.

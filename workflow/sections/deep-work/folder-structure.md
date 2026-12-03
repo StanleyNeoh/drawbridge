@@ -1,13 +1,12 @@
 # Deep work folder structure
 
-- [workflow/CONTEXT.md](../../CONTEXT.md) is the authority for product requirements.
-- `workflow/work/`
-  - [NEW.md](../../work/NEW.md) holds incoming tasks until [ORCHESTRATOR](orchestrator/orchestrator.md) assigns them to a wave.
-  - [ACTIVE.md](../../work/ACTIVE.md) tracks current tasks by wave.
-  - [SHELVED.md](../../work/SHELVED.md) holds tasks the user explicitly set aside.
-  - [todos/](../../work/todos/INDEX.md) indexes independently verified tasks archived in `<wave-number>-wave.md` files created from the [completed-wave template](../../work/todos/TEMPLATE.md).
-- [workflow/review/iterations/](../../review/iterations/INDEX.md) lists independent review reports and identifies the latest completed report. REVIEWER owns the reports and index.
+| Location | What it holds |
+| --- | --- |
+| [CONTEXT.md](../../CONTEXT.md) | Current product requirements and overrides |
+| [NEW.md](../../work/NEW.md) | Intake queue |
+| [ACTIVE.md](../../work/ACTIVE.md) | Scheduled tasks and review states, grouped by wave |
+| [SHELVED.md](../../work/SHELVED.md) | Blocked and user-shelved tasks |
+| [work/todos/](../../work/todos/) | Verified tasks in [completed-wave files](../../work/todos/TEMPLATE.md) |
+| [review/iterations/](../../review/iterations/) | One numbered report per iteration, using the [report template](../../review/iterations/TEMPLATE.md) |
 
-## Related material
-
-- [task.md](tasks/task.md) covers task records, states, and actions.
+Use the [task guide](tasks/task.md) for what each entry means. Historical waves and reports describe the rules, scope, and builds used at the time. Use the linked workflow guides for current rules.

@@ -1,9 +1,7 @@
 # Pending-review tasks
 
-Review every pending-review task identified in [ACTIVE.md](../../../work/ACTIVE.md) against its acceptance criteria. In the report, record each task ID, its [verdict](update-completed-tasks.md), and the acceptance evidence, unmet criterion, or blocker. Mark a task **unverified** when a required check cannot be completed.
-
-Mark a task **needs changes** when a criterion fails. Only **verified** tasks count toward the pending-task score. Include a required fix or verification action for each remaining task.
+Record one entry per task in the [batch](review-batch.md). Include its ID, [verdict](update-completed-tasks.md), acceptance evidence or outstanding criterion, and next action. Cite any finding that already covers the evidence or blocker.
 
 ## Scoring
 
-Score this category from 1 to 10 using `max(1, 10 × verified tasks / total pending tasks in the handoff)`. A review batch has at least one pending task. Record the verified count and the total pending-task count so the score can be reproduced.
+Use `max(1, 10 × verified tasks / tasks in the batch)`. Record both counts. The [batch gate](review-batch.md#gate-and-handoff) requires at least one task.

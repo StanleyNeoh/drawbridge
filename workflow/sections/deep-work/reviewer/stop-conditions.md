@@ -1,17 +1,15 @@
 # Stop conditions
 
-After publishing the report and [updating task states](update-completed-tasks.md), record the review decision.
+Apply these rules to the user's authorized scope. The Reviewer records the decision and reason in the draft report after recording follow-ups and verdicts. When no review can proceed, the Orchestrator applies the rules in the [coordination loop](../coordination-loop/coordination-loop.md).
+
+- **Terminate** when the in-scope tasks are independently verified and any required [release sign-off](release-signoff.md) is approved.
+- **Continue** when required implementation or verification can still proceed.
+- **Pause** when a blocker prevents further progress. Record the affected tasks, missing prerequisites, and what would unblock them.
 
 ## Product release
 
-Use the latest independent application or mixed review for the current release candidate. Record **Terminate** if the [unrounded overall score](overall-scoring.md) is **8/10 or higher**. Record **Continue** if the score is below 8/10 or the current candidate still needs the required product review.
+Use the [release sign-off guide](release-signoff.md) for candidate verification and approval.
 
-## Documentation-only work
+## Blocked work
 
-Record the overall score as `N/A`. Record **Terminate** when the report and task records account for every in-scope task and each task has been verified. Record **Continue** when verification has failed or remains incomplete. If blocked work has no actionable next step, record **Pause**, the blocker, and what would unblock it.
-
-## Record the decision
-
-Include the decision, reviewed revision, score or `N/A`, and the condition that determined the result. On **Continue**, follow the [handoff guide](handoff-to-orchestrator.md). On **Terminate**, skip that handoff. The Orchestrator archives verified tasks using the updated task entries and final indexed report. Preserve remaining task states, blockers, and follow-up work.
-
-Leave tasks in [SHELVED.md](../../../work/SHELVED.md) outside the loop until the user explicitly restores them. An individual assignment can be delivered while its batch is pending independent review.
+A pause can include unavailable independent review. Keep eligible tasks pending review while waiting for a Reviewer. Resume when a check can proceed, a Reviewer becomes available, or the user [restores an eligible task](../user/task-shelve.md#restore-a-task) or authorizes new in-scope work.

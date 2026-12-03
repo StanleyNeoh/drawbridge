@@ -1,5 +1,7 @@
 # Overall scoring
 
-Application reviews, including mixed batches, score UI/UX, functionality, code quality, and pending tasks from 1 to 10. The overall score is `4 / (1/UI + 1/functionality + 1/code quality + 1/pending tasks)`. Record the category scores, unrounded overall score, and threshold result. Display the overall score to one decimal place. 
+For application and mixed batches, use the [rubric](scoring-rubrics.md) for UI/UX, functionality, and code quality, and the [task formula](category-pendingtasks.md#scoring) for pending tasks. Compute `4 / (1/UI + 1/functionality + 1/code quality + 1/pending tasks)`. Record all category scores and the unrounded result. Display the result to one decimal place and use the unrounded result for the [release threshold](release-signoff.md).
 
-For a documentation-only batch, score the pending tasks and mark the application categories, overall score, and release threshold as `N/A`. Its task verdicts apply to that batch. Use a product review of the release candidate for release sign-off. Compare scores across reports only when the rubric and scope are comparable.
+For documentation-only batches, score pending tasks. Record application categories, the overall score, and the release threshold as `N/A`.
+
+Compare scores only when the rubric and scope match.

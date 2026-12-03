@@ -1,7 +1,7 @@
 # Implement and check
 
-Read [ACTIVE.md](../../../work/ACTIVE.md) and complete the scheduled tasks wave by wave. Follow task assignments and dependencies, and use each task's acceptance criteria to guide implementation and verification. Include fixes and missing checks from previous reviews.
+Read assigned tasks in [ACTIVE.md](../../../work/ACTIVE.md). Follow dependencies, acceptance criteria, and any review verdict that calls for a fix or another check.
 
-Spawn subagents where possible for independent tasks within the current wave. Give each subagent its task's acceptance criteria, coordinate work on shared files, and consolidate the results in `ACTIVE.md` before moving to the next wave.
+When subagents are available and permitted, assign independent tasks in the current wave. Give each its acceptance criteria and coordinate edits to shared files. The Worker consolidates results in ACTIVE.
 
-Run each task's acceptance checks and [update its entry in ACTIVE.md](mark-pending-review.md). 
+[Record the checks and update the task](mark-pending-review.md). Continue eligible work while blocked tasks are being shelved.

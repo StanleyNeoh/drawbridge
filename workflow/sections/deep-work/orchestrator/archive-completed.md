@@ -1,5 +1,5 @@
 # Archive completed tasks
 
-1. Read [ACTIVE.md](../../../work/ACTIVE.md) and find every task marked `(completed)`.
-2. Add each task to its `work/todos/<num>-wave.md` file. Use [TEMPLATE.md](../../../work/todos/TEMPLATE.md) to create a missing wave file. Check for the task ID before adding the entry, and preserve its ID, acceptance evidence, verdict, and review report link.
-3. Update the [completed-wave index](../../../work/todos/INDEX.md), then remove the archived entries from the active list.
+1. In [ACTIVE.md](../../../work/ACTIVE.md), find `(completed)` tasks with a verified verdict in a finalized report. Leave entries with draft verdicts in ACTIVE.
+2. Copy each entry to `work/todos/<wave-number>-wave.md`. Use the [wave template](../../../work/todos/TEMPLATE.md) for a new file. Preserve the ID, acceptance evidence, verdict, and report link. If the ID is already there, confirm the archived entry matches before proceeding.
+3. Remove the archived entries from ACTIVE.

@@ -1,7 +1,13 @@
-# Update task states
+# Apply review verdicts
 
-REVIEWER updates [ACTIVE.md](../../../work/ACTIVE.md) after publishing the review report and before deciding whether the loop continues. Confirm the report matches the reviewed revision and task scope. Apply each verdict to the corresponding reviewed task entry and link the entry to its verdict in the report.
+After drafting the report and recording follow-up task IDs, update each reviewed entry in [ACTIVE.md](../../../work/ACTIVE.md). Link its verdict in the report. Use the [task state and checkbox rules](../tasks/task-states.md).
 
-- **Verified** means the criteria passed with evidence. Set `[x]` and `(completed)` for archival.
-- **Needs changes** means a criterion failed. Keep `[ ]`, set `(needs changes)`, and record the fix and required verification.
-- **Unverified** means the evidence was insufficient. Keep `[ ]`, set `(unverified)`, and record the missing evidence or blocker.
+## Verdicts and task states
+
+| Verdict | State | Evidence or next action |
+| --- | --- | --- |
+| Verified | `(completed)` | Every criterion passed with recorded evidence. |
+| Needs changes | `(needs changes)` | A criterion failed. Record the fix and the check to rerun. |
+| Unverified | `(unverified)` | Evidence is insufficient. Record the missing check or prerequisite. |
+
+The Orchestrator [reopens actionable work or shelves blocked entries](../orchestrator/plan-the-work.md#rework-and-blockers).

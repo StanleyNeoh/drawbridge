@@ -1,17 +1,7 @@
-# Reporting and overall scoring
+# Write the review report
 
-REVIEWER owns the reports and index under `workflow/review/iterations/`. Use the [report template](../../../review/iterations/TEMPLATE.md) for the numbered report path named in the handoff. Preserve its sections and record findings, proposed improvements, scope decisions, and verdicts.
+Save a draft at the path assigned in the [batch handoff](review-batch.md). Resume an interrupted review in its existing draft and complete any unwritten verdicts or follow-ups for the same batch. Keep the iteration in one Markdown file. Use the [report template](../../../review/iterations/TEMPLATE.md) to record scope, revision, evidence, scores, verdicts, and the decision.
 
-Give each finding a stable ID and cite observed evidence. Assign issue severity by impact.
+Check that each [finding](finding.md) has a verification action and a follow-up task ID or disposition. Record whole-batch scope decisions in Review details. Keep finding-specific decisions with the finding.
 
-- **Critical** for likely data, credential, or permission loss or exposure.
-- **High** for blocked or incorrect core workflows.
-- **Medium** for recoverable defects with meaningful impact.
-- **Low** for minor defects or polish.
-
-Use the [scoring rubrics](scoring-rubrics.md) for category scores and the [workflow scoring rules](overall-scoring.md) to calculate and record the overall score and threshold result.
-
-After scoring, under **Scope decisions and follow-up**, list every actionable issue and evidence gap across the category checks and task verdicts. Include verification work, recovery checks, and documentation fixes when findings call for them. Reconcile the list with all finding IDs and explain any item left out of scope.
-
-Finish the report and update the [review index](../../../review/iterations/INDEX.md) and its latest independent review link. 
-
+After follow-ups, task states, and the loop decision are recorded, remove the draft marker and save the completed report.

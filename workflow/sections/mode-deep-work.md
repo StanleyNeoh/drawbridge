@@ -1,15 +1,14 @@
 # Deep work mode
 
-Use Deep work for tracked [tasks](deep-work/tasks/task.md).
+Use Deep work for tracked [tasks](deep-work/tasks/task.md). Follow the [coordination loop](deep-work/coordination-loop/coordination-loop.md) for an end-to-end request. Use the [folder guide](deep-work/folder-structure.md) to find ledgers and reports.
 
 ## User actions
 
-- [`request-task`](deep-work/user/task-intake.md) — Add a codebase change request to `NEW.md`.
-- [`shelve-task`](deep-work/user/task-shelve.md) — Set aside an active task until you ask to restore it.
-- [`request-review`](deep-work/worker/batch-review.md) — Request independent review of a batch that meets the review gate.
-- [`implement-tasks`](deep-work/worker/worker.md#workflow) — Ask the Worker to implement and check every wave in `ACTIVE.md`.
-- [`plan-new-tasks`](deep-work/orchestrator/plan-the-work.md) — Ask the Orchestrator to organize incoming tasks into waves.
-- [`continue-loop`](deep-work/coordination-loop/coordination-loop.md) — Resume the coordination loop at the next applicable step.
-- [`switch-mode`](modes.md) — Switch to the mode the user requests.
+Accept these actions in ordinary language. For a request for a specific action, deliver that action’s result or handoff. Run the full loop when the user asks to complete tracked work.
 
-If user's prompt does not match any of the above actions, the system should guide the user to perform one of the listed actions or switch to the appropriate mode.
+- [Request a task](deep-work/user/task-intake.md) to record or start tracked work.
+- [Shelve or restore a task](deep-work/user/task-shelve.md).
+- [Request review](deep-work/reviewer/review-batch.md) for eligible pending tasks.
+- [Implement tasks](deep-work/worker/worker.md#workflow) in the assigned scope.
+- [Plan new tasks](deep-work/orchestrator/plan-the-work.md).
+- [Continue the loop](deep-work/coordination-loop/coordination-loop.md) at the next applicable step.

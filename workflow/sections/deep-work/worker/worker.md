@@ -1,16 +1,8 @@
-# Worker agent instructions
+# Worker
 
-## Ownership and handoff
-
-WORKER owns implementation, task progress, and acceptance evidence. WORKER hands the batch and its evidence to the [Reviewer](../reviewer/reviewer.md) for independent verification. Follow [INSTRUCTIONS.md](../../../INSTRUCTIONS.md) for the lifecycle.
-
-## Folder structure
-
-Use the [folder structure guide](../folder-structure.md) to find task ledgers, archived waves, and review reports.
+The Worker owns implementation, progress updates, and acceptance evidence for assigned tasks.
 
 ## Workflow
 
-1. [Execute all waves](implement-and-check.md) in [ACTIVE.md](../../../work/ACTIVE.md). 
-2. [Hand off the batch to the Reviewer](../reviewer/reviewer.md) once every task is pending review or completed.
-
-Include the pending task IDs, acceptance evidence, exact revision or build, and the numbered review report path in the handoff.
+1. [Implement and check](implement-and-check.md) the assigned work.
+2. Hand off an eligible [review batch](../reviewer/review-batch.md) to the independent Reviewer once the combined checks pass.

@@ -1,6 +1,8 @@
 # Verify the batch
 
-- Independently verify each task and the combined changes. Use the handoff and task acceptance criteria to target checks and cite the requirements, source, workflow records, tests, and observed evidence behind each finding.
-- Run the application for application or mixed batches. Use the [MCP testing guide](mcp-testing.md) for interactive checks. Review [UI/UX](category-uiux.md), [functionality](category-functionality.md), and [code quality](category-codequality.md) across the handoff's scope, including relevant previous fixes and representative edge cases.
-- For a documentation-only batch, use the documents, change diff, links, and consistency checks that correspond to the acceptance criteria. Apply the [documentation scoring rule](overall-scoring.md).
-- Record missing evidence, dependencies, or environmental limits. Give the affected task an **unverified** verdict when a required check cannot be completed.
+Independently check each [pending task](category-pendingtasks.md) against its acceptance criteria. Test how the handed-off changes work together. Cite observed results and evidence for each verdict and finding.
+
+- **Application or mixed**. Run the reviewed build. Check [UI/UX](category-uiux.md), [functionality](category-functionality.md), and [code quality](category-codequality.md) for the workflows in scope. Include representative edge cases and fixes that the changes could affect. Use the [desktop testing guide](mcp-testing.md) for interactive checks.
+- **Documentation only**. Check the affected guides, diff, links, and workflow paths against the task criteria. Use the documentation rule in [overall scoring](overall-scoring.md).
+
+Record missing evidence, dependencies, and environmental limits. Apply the [verdict rules](update-completed-tasks.md).
