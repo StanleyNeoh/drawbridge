@@ -1,6 +1,6 @@
 # Drawbridge desktop
 
-Drawbridge opens local research folders on Windows x64. A forest contains PDFs, ordinary Markdown files, and saved conversations. On first launch choose a research folder or open the example paper in its own persistent forest. Files opened from a forest use the real editor and save to disk. [Implementation backlog](../TODO.md)
+Drawbridge opens local research folders on Windows x64. A forest contains PDFs, ordinary Markdown files, and saved conversations. On first launch choose a research folder or open the example paper in its own persistent forest. Files opened from a forest use the real editor and save to disk. [Implementation backlog](../workflow/WORKFLOW.md#task-index)
 
 ## Start on Windows
 

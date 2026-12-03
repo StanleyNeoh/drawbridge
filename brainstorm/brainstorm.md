@@ -18,7 +18,7 @@ Build an AI research workspace where reading, questioning, and writing can feed 
 
 ## MVP approach
 
-- Target Windows desktop for the first MVP. The VS Code extension is the initial prototype. Evaluate the production host using the Markdown task workflow, movable panels, and the forest mind map. [Desktop implementation research](../research/consultant/desktop-implementation/README.md)
+- Target Windows desktop for the first MVP. The VS Code extension is the initial prototype. Evaluate the production host using the Markdown task workflow, movable panels, and the forest mind map.
 - Build the initial MVP in small increments and test the complete research workflow early.
 - Readers choose the answer model in Drawbridge settings from the models supported by the first version's inference setup.
 - Support user-provided DeepSeek API tokens in Drawbridge settings so readers can use DeepSeek models. Store the token outside the portable forest folder.
@@ -138,9 +138,9 @@ Discuss one question at a time. For each proposal, assess what works and add con
 
 ## Research needed
 
-- Review the chosen desktop layout with readers once the first increment can be tried. Check side-by-side reading space, panel movement, keyboard navigation, and whether the forest mind map helps readers find related work. [VS Code prototype layout research](../research/consultant/vscode-layout/README.md)
-- Evaluate cloud providers, local models, and support for both before deciding how AI runs in the first version. Compare answer quality for PDF questions, setup and hardware requirements, cost, and whether document excerpts leave the device. [AI model and deployment research](../research/consultant/ai-models/README.md)
-- Validate the VS Code extension on Windows. Prototype a custom PDF editor tab, a side chat webview, and a native tree view for branches. Verify PDF text selection and passage restoration across zoom, split views, and reload. Check what control the extension has over chat panel placement and whether it can warn about pending answers before shutdown. Test persisting pending questions and offering **Interrupted** and **Retry** after reopening. [Custom Editor API](https://code.visualstudio.com/api/extension-guides/custom-editors) · [Workbench views](https://code.visualstudio.com/api/ux-guidelines/views) · [Shutdown warning request](https://github.com/microsoft/vscode/issues/314431) · [Windows extension research and prototype](../research/consultant/windows-extension/README.md)
+- Review the chosen desktop layout with readers once the first increment can be tried. Check side-by-side reading space, panel movement, keyboard navigation, and whether the forest mind map helps readers find related work.
+- Evaluate cloud providers, local models, and support for both before deciding how AI runs in the first version. Compare answer quality for PDF questions, setup and hardware requirements, cost, and whether document excerpts leave the device.
+- Validate the VS Code extension on Windows. Prototype a custom PDF editor tab, a side chat webview, and a native tree view for branches. Verify PDF text selection and passage restoration across zoom, split views, and reload. Check what control the extension has over chat panel placement and whether it can warn about pending answers before shutdown. Test persisting pending questions and offering **Interrupted** and **Retry** after reopening. [Custom Editor API](https://code.visualstudio.com/api/extension-guides/custom-editors) · [Workbench views](https://code.visualstudio.com/api/ux-guidelines/views) · [Shutdown warning request](https://github.com/microsoft/vscode/issues/314431)
 - Prototype a cheatsheet round trip from linked chat to an editable Markdown node. Test the right-margin task overlay, the Markdown file's read-only state during generation and refinement, and acceptance of individual diffs. Verify that editing is restored after success, failure, or cancellation and that passage links work after moving sections, accepting an edit, and copying the forest to a different path.
 - Compare OCR and region screenshots on scanned prose, formulas, and figures. Verify that notes and chats return to the same page region after zoom and reload.
 
