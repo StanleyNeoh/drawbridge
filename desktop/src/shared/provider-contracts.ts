@@ -9,6 +9,7 @@ export interface ProviderMessage {
   role: "user" | "assistant";
   text: string;
   messageRef?: string;
+  modelFile?: import("./model-files").ModelFileReference;
 }
 
 export type ProviderEvidence = { id: string } & (
@@ -16,10 +17,10 @@ export type ProviderEvidence = { id: string } & (
   | { kind: "image"; mimeType: "image/png"; page?: number; bytes: Uint8Array }
 );
 
-export interface HostedContinuation {
-  endpoint: "chat/completions" | "responses";
-  items: Record<string, unknown>[];
-}
+export type HostedContinuation = { items: Record<string, unknown>[] } & (
+  | { endpoint: "chat/completions" | "responses"; model?: string }
+  | { endpoint: "anthropic/v1/messages"; model: "deepseek-flash" }
+);
 
 // The trusted host supplies the authorized conversation and evidence using local request IDs.
 export interface ChatProviderRequest {
@@ -29,10 +30,12 @@ export interface ChatProviderRequest {
   hostedHistory?: HostedContinuation[];
   research?: { kind: NodeKind; source: EffectiveSourceContext; conversationContextMode?: Extract<EffectiveSourceContext, { kind: "chat" }>["mode"]; tools: ToolName[] };
   instructions?: string;
+  includeTitle?: boolean;
 }
 
 export interface ChatProviderAnswer {
   text: string;
+  title?: string;
   research?: ResearchResponse;
   hostedContinuation?: HostedContinuation;
   web?: { sources: Extract<EvidenceSource, { kind: "web" }>[]; searches: EvidenceHistory["searches"]; activity: WebActivity[] };
@@ -76,6 +79,7 @@ export type ProviderReply<Answer> =
   | { status: "canceled" };
 
 export interface ModelProvider {
+  readonly titleInAnswer?: boolean;
   generateLabel?(question: string, signal: AbortSignal, conversation?: ModelCallConversation): Promise<string | undefined>;
   answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>,
     conversation?: ModelCallConversation): Promise<ProviderReply<ChatProviderAnswer>>;

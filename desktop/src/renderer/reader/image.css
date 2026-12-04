@@ -1,0 +1,14 @@
+.wb-image-panel {
+  background: var(--canvas);
+}
+.wb-image-toolbar { justify-content: flex-start; }
+.wb-image-viewport { flex: 1; min-width: 0; min-height: 0; padding: 8px; }
+.wb-image-surface { position: relative; display: grid; place-items: center; width: 100%; height: 100%; }
+.wb-image-panel img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.wb-image-panel img[hidden] { display: none; }
+.wb-image-status { margin: 8px; color: var(--muted); text-align: center; }
+.wb-image-region-mode img { cursor: crosshair; user-select: none; touch-action: none; }
+.wb-image-selection { position: absolute; border: 2px solid #ad7400; background: #ffc84842; pointer-events: none; }
+.wb-image-pulse { animation: wb-image-pulse 500ms ease-in-out 6 alternate; }
+@keyframes wb-image-pulse { from { background: #ffc84877; } to { background: #ffc84822; } }
+@media (prefers-reduced-motion: reduce) { .wb-image-pulse { animation: none; } }

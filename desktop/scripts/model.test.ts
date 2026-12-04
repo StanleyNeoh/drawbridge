@@ -21,12 +21,18 @@ test("live transport restricts destinations, separates credentials, and validate
   const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"),
     decryptString: () => "synthetic-test-key" };
   const transport = async (url: string, init: RequestInit) => {
-    expect(url).toBe("https://api.deepseek.com/chat/completions");
+    expect(["https://api.deepseek.com/chat/completions", "https://api.deepseek.com/beta/chat/completions",
+      "https://api.deepseek.com/beta/completions"]).toContain(url);
     expect(init.redirect).toBe("error");
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer synthetic-test-key");
     expect(String(init.body)).not.toContain("synthetic-test-key");
     wireBody = JSON.parse(String(init.body));
-    return Response.json({ choices: [{ finish_reason: finish, message: { content: writingReply ?? JSON.stringify(output) } }] }, { status: code });
+    return Response.json({ choices: [{
+      finish_reason: finish,
+      ...(url.endsWith("/beta/completions") ? { text: writingReply } : { message: {
+        content: writingReply ?? JSON.stringify(output), ...(wireBody.title ? { title: "Disk geometry" } : {}),
+      } }),
+    }] }, { status: code });
   };
   try {
     const settings = modelSettings(dir, new MockProvider(), storage, transport);
@@ -94,20 +100,61 @@ test("live transport restricts destinations, separates credentials, and validate
     writingReply = "circular.";
     expect(await settings.complete("The disk is ")).toBe("circular.");
     expect(wireBody.messages).toMatchObject([
-      { role: "system" },
-      { role: "user", content: expect.stringContaining("Return only the continuation.\nThe disk is ") },
+      { role: "user", content: expect.stringContaining("Return only the continuation.") },
+      { role: "assistant", content: "The disk is ", prefix: true },
     ]);
-    writingReply = "Disk geometry";
-    expect(await settings.provider.generateLabel!("How do I measure a disk?", signal)).toBe("Disk geometry");
-    expect(wireBody.messages).toEqual([
-      { role: "system", content: expect.stringContaining("short descriptive title") },
-      { role: "user", content: "How do I measure a disk?" },
-    ]);
+    writingReply = "circular";
+    expect(await settings.complete("The disk is ", " rather than square.")).toBe("circular");
+    expect(wireBody).toMatchObject({ prompt: "The disk is ", suffix: " rather than square." });
+    expect(settings.history.list().at(0)?.endpoint).toBe("beta/completions");
+    writingReply = undefined;
+    expect(settings.provider.generateLabel).toBeUndefined();
+    expect(settings.provider.titleInAnswer).toBe(true);
+    expect(await settings.provider.answer({ ...request, includeTitle: true }, signal)).toMatchObject({
+      status: "completed", answer: { title: "Disk geometry", text: "The disk is round." },
+    });
+    expect(wireBody.title).toEqual({ enabled: true });
     expect(wireBody.tools).toBeUndefined();
-    expect(wireBody.response_format).toBeUndefined();
+    expect(wireBody.response_format).toEqual({ type: "json_object" });
+    finish = "content_filter";
+    expect(await settings.provider.answer(request, signal)).toEqual({ status: "failed", code: "content-filter" });
+    expect(wireBody.title).toBeUndefined();
+    finish = "stop";
     for (const [status, failure] of [[401, "invalid-key"], [429, "rate-limit"], [503, "unavailable"]] as const) {
       code = status;
       expect(await settings.provider.answer(request, signal)).toEqual({ status: "failed", code: failure });
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("native Responses titles and opt-in safety review recognize refusals without returning partial content", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-safety-"));
+  const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "fixture" };
+  let mode: "title" | "output" | "input" = "title";
+  const transport = async (url: string, init: RequestInit) => {
+    expect(url).toEqual("https://api.deepseek.com/responses");
+    const request = JSON.parse(String(init.body));
+    expect(request.safety_check).toEqual({ level: "high" });
+    if (mode === "input") return Response.json({ error: { message: "Content Exists Risk" } }, { status: 400 });
+    const output = [{ type: "message", role: "assistant", content: [{ type: "output_text",
+      text: 'Final answer.\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' }] }];
+    if (mode === "output") return Response.json({ status: "incomplete", incomplete_details: { reason: "content_filter" }, output });
+    expect(request.title).toEqual({ enabled: true });
+    return Response.json({ status: "completed", title: "Search summary", output });
+  };
+  try {
+    const host = modelSettings(dir, new MockProvider(), storage, transport);
+    expect(host.configure("deepseek-v4-pro", "fixture", true)).toEqual({ model: "deepseek-v4-pro", hasKey: true, safetyCheck: true });
+    const reopened = modelSettings(dir, new MockProvider(), storage, transport);
+    expect(reopened.status().safetyCheck).toBe(true);
+    const signal = new AbortController().signal;
+    const request: ChatProviderRequest = { messages: [{ role: "user", text: "Find an article." }], evidence: [] };
+    expect(await reopened.provider.answerHosted!({ ...request, includeTitle: true }, signal)).toMatchObject({
+      status: "completed", answer: { text: "Final answer.", title: "Search summary" },
+    });
+    for (const issue of ["output", "input"] as const) {
+      mode = issue;
+      expect(await reopened.provider.answerHosted!(request, signal)).toEqual({ status: "failed", code: "content-filter" });
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

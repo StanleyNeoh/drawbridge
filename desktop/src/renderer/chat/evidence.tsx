@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileTextIcon, GlobeIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
 import { visiblePassageText, type EvidenceHistory, type EvidenceSource } from "../../shared/forest-contracts";
 import { element } from "../workbench/elements";
@@ -8,6 +8,7 @@ import "./controls.css";
 
 export interface ResearchControls {
   openSource(source: EvidenceSource, chat: string, attempt: string): Promise<void>;
+  openImage(url: string, chat: string, attempt: string): Promise<void>;
 }
 
 function sourceTitle(source: EvidenceSource) {
@@ -17,6 +18,7 @@ function sourceTitle(source: EvidenceSource) {
 function sourceLocation(source: EvidenceSource) {
   if (source.kind === "local") {
     if (source.anchor.kind === "markdown-text") return source.lines ? "Lines " + source.lines.join("–") : "Markdown";
+    if (source.anchor.kind === "image-region") return "Image region";
     return `Page ${source.anchor.pageIndex + 1}${source.anchor.kind === "pdf-region" ? " · Image region" : ""}`;
   }
   if (source.kind === "web") return source.url;
@@ -48,10 +50,12 @@ function orderedEvidence(history: EvidenceHistory, text: string) {
 
 const statusLabels = { dispatched: "In progress", completed: "Completed", skipped: "Skipped", failed: "Failed" };
 
-export function ResearchActivity({ history }: { history?: EvidenceHistory }) {
+export function ResearchActivity({ history, openImage }: { history?: EvidenceHistory; openImage?: (url: string) => Promise<void> }) {
+  const [error, setError] = useState("");
   if (!history || ![history.webActivity, history.searches, history.skipped, history.toolActivity].some(items => items?.length)) return null;
   const web = history.webActivity?.map(item => item.kind === "search" ? {
-    title: "Web search", detail: item.queries.join(", "), status: item.status, Icon: SearchIcon, hits: item.hits, url: undefined,
+    title: item.imageSearch ? "Image search" : "Web search", detail: item.queries.join(", "),
+    status: item.status, Icon: SearchIcon, hits: item.hits, url: undefined,
   } : {
     title: item.kind === "find" ? "Find in page" : "Open page",
     detail: item.pattern ? item.page.title + " · " + item.pattern : item.page.title,
@@ -82,11 +86,19 @@ export function ResearchActivity({ history }: { history?: EvidenceHistory }) {
           {url && detail !== url && <p className="wb-activity-url">{url}</p>}
           {hits && <details className="wb-activity-hits">
             <summary>{hits.length} {hits.length === 1 ? "result" : "results"}</summary>
-            <ul>{hits.map((hit, hitIndex) => <li key={hitIndex}>{hit.title}</li>)}</ul>
+            <ul>{hits.map((hit, hitIndex) => <li key={hitIndex}>
+              {hit.title}
+              {title === "Image search" && hit.imageUrl && openImage && <button className="wb-source-link" type="button"
+                aria-label={`Open image for ${hit.title}`} onClick={() => {
+                  setError("");
+                  void openImage(hit.imageUrl!).catch(() => setError("Could not open image."));
+                }}>Open image</button>}
+            </li>)}</ul>
           </details>}
         </div>
       </li>)}
     </ul>
+    {error && <p role="status">{error}</p>}
   </details>;
 }
 
@@ -141,9 +153,10 @@ function showEvidence(root: HTMLElement, sources: EvidenceSource[], openSource: 
   return panel.close;
 }
 
-export function AnswerEvidence({ history, text, renderAnswer, openSource }: {
+export function AnswerEvidence({ history, text, renderAnswer, openSource, openImage }: {
   history: EvidenceHistory; text: string; renderAnswer(citations?: InlineCitations): ReactNode;
   openSource(source: EvidenceSource): Promise<void>;
+  openImage(url: string): Promise<void>;
 }) {
   const markers = useMemo(() => orderedEvidence(history, text), [history, text]);
   const inline = useMemo<InlineCitations | undefined>(() => markers.length ? { original: text, ends: markers.map(marker => marker.to),
@@ -189,6 +202,6 @@ export function AnswerEvidence({ history, text, renderAnswer, openSource }: {
       const trigger = event.target instanceof Element ? event.target.closest<HTMLElement>("button[data-citation-index]") : null;
       if (trigger) void activate(Number(trigger.dataset.citationIndex), trigger);
     }}>{renderAnswer(inline)}</div>
-    <ResearchActivity history={history} />
+    <ResearchActivity history={history} openImage={openImage} />
   </div>;
 }

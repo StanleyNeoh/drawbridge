@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
 const { createHash, randomUUID } = require("node:crypto");
-const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings, ModelCallHistory, webUrl,
+const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings, ModelCallHistory, WebResearch, webUrl,
   pdfPageCount, enabledTools, proposeMarkdownEdits, markdownSelection, prepareMarkdownTask } = require("../../host-dist/forest-services.cjs");
 
 function registerForestHandlers(profile, getWindow, trusted) {
@@ -15,6 +15,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   const model = modelSettings(profile, new MockProvider(), safeStorage, undefined, history);
   let active;
   let opening = false;
+  const mediaJobs = new Map();
   const handle = (name, action) => ipcMain.handle("forest:" + name, (event, ...args) => {
     if (!trusted(event)) throw new Error("Unknown workspace caller");
     return action(...args);
@@ -46,7 +47,8 @@ function registerForestHandlers(profile, getWindow, trusted) {
       });
       try {
         const store = await ForestStore.open(root);
-        services = { store, jobs: new ForestJobs(store, model.provider), discovery: new DiscoveryService(store), proposals: new Map(), lock };
+        services = { store, jobs: new ForestJobs(store, model.provider), discovery: new DiscoveryService(store),
+          webResearch: new WebResearch(root, model.webResearch, () => model.filesAccount().revision), proposals: new Map(), lock };
         await services.jobs.recoverInterrupted();
         stores.set(root, services);
       } catch (error) { lock.close(); throw error; }
@@ -54,10 +56,16 @@ function registerForestHandlers(profile, getWindow, trusted) {
     const next = { ...services, root, sessionId: randomUUID(), layout: path.join(profile, layoutKey + ".layout.json") };
     const result = await describe(next);
     writeProfile(recentFile, root);
-    if (active) for (const controller of active.proposals.values()) controller.abort();
+    if (active) {
+      for (const controller of active.proposals.values()) controller.abort();
+      active.webResearch.cancelAll();
+    }
+    if (active) {
+      for (const [key, request] of mediaJobs) if (key.startsWith(active.sessionId + ":")) request.abort();
+    }
     active = next;
     for (const [folder, entry] of stores) {
-      if (folder !== root && !entry.jobs.activeCount && !entry.proposals.size) {
+      if (folder !== root && !entry.jobs.activeCount && !entry.proposals.size && !entry.webResearch.activeCount) {
         entry.lock.close(); stores.delete(folder);
       }
     }
@@ -112,12 +120,79 @@ function registerForestHandlers(profile, getWindow, trusted) {
   handle("model-calls", () => history.list());
   handle("model-call", id => typeof id === "string" ? history.read(id) : undefined);
   handle("clear-model-calls", () => history.clear());
-  handle("set-model", model.configure);
-  handle("clear-model-key", model.clearKey);
-  bound("complete", (_current, prefix) => model.complete(prefix));
+  function updateModel(change) {
+    return (...args) => {
+      const { revision } = model.filesAccount();
+      const result = change(...args);
+      if (revision !== model.filesAccount().revision) {
+        const contents = getWindow()?.webContents;
+        if (contents && !contents.isDestroyed()) contents.send("model-files:account-changed");
+      }
+      return result;
+    };
+  }
+  handle("set-model", updateModel(model.configure));
+  handle("clear-model-key", updateModel(model.clearKey));
+  handle("model-files-account", model.filesAccount);
+  handle("deepseek-account-details", model.accountDetails);
+  const mediaKey = (forest, id) => {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid media request");
+    return forest.sessionId + ":" + id;
+  };
+  bound("deepseek-media", async (current, id, request) => {
+    const key = mediaKey(current, id);
+    if (!request || !["ocr", "transcribe", "speak"].includes(request.kind) || mediaJobs.has(key)) throw new Error("Invalid media request");
+    if (request.kind === "speak" && (typeof request.text !== "string" ||
+        !["stella", "tide"].includes(request.voice) || !["http", "stream"].includes(request.mode))) throw new Error("Invalid speech request");
+    const account = model.filesAccount();
+    if (!account.hasKey) throw new Error("Add a DeepSeek API key in Settings.");
+    const controller = new AbortController();
+    mediaJobs.set(key, controller);
+    try {
+      let source;
+      if (request.kind === "ocr" && request.screenshotId !== undefined) {
+        source = { bytes: await current.store.readScreenshot(request.screenshotId), name: "selected-region.png" };
+      } else if (request.kind !== "speak") {
+        const filters = request.kind === "ocr"
+          ? [{ name: "Documents and images", extensions: ["pdf", "doc", "docx", "ppt", "pptx", "png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff"] }]
+          : [{ name: "Audio", extensions: ["wav", "ogg", "opus"] }];
+        const choice = await dialog.showOpenDialog(getWindow(), {
+          title: request.kind === "ocr" ? "Recognize text with DeepSeek" : "Transcribe audio with DeepSeek",
+          properties: ["openFile"], filters,
+        });
+        if (choice.canceled || !choice.filePaths.length) return null;
+        source = { path: choice.filePaths[0] };
+      }
+      if (active !== current) throw new Error("Forest is no longer active");
+      controller.signal.throwIfAborted();
+      return await model.media(account.revision, request, controller.signal, source);
+    } finally { mediaJobs.delete(key); }
+  });
+  bound("cancel-deepseek-media", (current, id) => mediaJobs.get(mediaKey(current, id))?.abort());
+  bound("save-media-markdown", (current, path, text) => current.store.createMarkdown(path, text));
+  handle("model-files", model.files.list);
+  handle("model-file", model.files.read);
+  handle("delete-model-file", model.files.remove);
+  handle("upload-model-file", (revision, options) => model.files.upload(revision, options, async () => {
+    const choice = await dialog.showOpenDialog(getWindow(), {
+      title: "Upload a file to DeepSeek", buttonLabel: "Upload", properties: ["openFile"],
+    });
+    return choice.canceled ? undefined : choice.filePaths[0];
+  }));
+  bound("complete", (_current, ...args) => model.complete(...args));
   bound("resource", (current, id) => current.store.readResource(id));
+  bound("image", (current, id) => current.store.readImage(id));
   bound("chat", (current, id) => current.store.readChat(id));
   bound("search", (current, ...args) => current.discovery.search(...args));
+  bound("run-web-research", (current, ...args) => current.webResearch.run(...args));
+  bound("cancel-web-research", (current, id) => current.webResearch.cancel(id));
+  bound("web-research-history", current => current.webResearch.list());
+  bound("web-research-record", (current, id) => current.webResearch.read(id));
+  bound("open-web-research-source", async (current, id, url) => {
+    const source = await current.webResearch.source(id, url);
+    if (current.sessionId !== active?.sessionId) throw new Error("Forest is no longer active");
+    await require("electron").shell.openExternal(source);
+  });
   bound("move-entry", (current, ...args) => current.store.moveEntry(...args));
   bound("rename-file", (current, ...args) => current.store.renameFile(...args));
   bound("plan-entry-deletion", (current, ...args) => current.store.planEntryDeletion(...args));
@@ -157,7 +232,10 @@ function registerForestHandlers(profile, getWindow, trusted) {
     } finally { current.proposals.delete(requestId); }
   });
   bound("cancel-proposal", (current, requestId) => current.proposals.get(requestId)?.abort());
-  bound("ask", (current, id, question, chatId, scope) => current.jobs.ask(id, question, chatId, scope));
+  bound("ask", async (current, id, question, chatId, scope, modelFileId) => {
+    const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId);
+    return current.jobs.ask(id, question, chatId, scope, file);
+  });
   bound("research-settings", (current, tree, patch, revoke) => {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Invalid research settings");
     if (tree === null) {
@@ -184,24 +262,32 @@ function registerForestHandlers(profile, getWindow, trusted) {
     if (range.to > count) throw new Error(`End page must be ${count} or lower.`);
     return current.store.updatePdfSourceContext(id, { kind: "pdf", from: range.from, to: range.to }, revision);
   });
-  bound("open-evidence", async (current, chat, attempt, id) => {
+  bound("open-evidence", async (current, chat, attempt, id, kind) => {
     const record = await current.store.readChat(chat);
     const turn = record.turns.find(turn => turn.attempt.id === attempt);
-    const source = turn?.attempt.evidence?.sources?.find(source => source.id === id && source.kind === "web");
-    if (!source || !webUrl(source.url)) throw new Error("Original source unavailable");
-    await require("electron").shell.openExternal(source.url);
+    const evidence = turn?.attempt.evidence;
+    const url = kind === "image-result"
+      ? evidence?.webActivity?.flatMap(item => item.kind === "search" && item.imageSearch ? item.hits : [])
+        .find(hit => hit.imageUrl === id)?.imageUrl
+      : evidence?.sources?.find(source => source.id === id && source.kind === "web")?.url;
+    if (!webUrl(url)) throw new Error("Original source unavailable");
+    await require("electron").shell.openExternal(url);
   });
   bound("cancel", (current, id) => current.jobs.cancel(id));
   bound("retry", (current, ...args) => current.jobs.retry(...args));
-  bound("save-region", (current, id, bytes) => {
+  bound("save-region", (current, id, bytes, anchor) => {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > 32 * 1024 * 1024) throw new Error("Invalid image");
-    return current.store.saveScreenshot(id, bytes);
+    return current.store.saveScreenshot(id, bytes, anchor);
   });
-  bound("save-note", (current, anchor, title, body) =>
-    current.store.saveNote({ version: 1, id: randomUUID(), anchor, title, body }));
+  async function createNote(current, fields, title, body) {
+    const id = randomUUID();
+    await current.store.saveNote({ version: 1, id, ...fields, title, body });
+    return id;
+  }
+  bound("save-note", (current, anchor, title, body) => createNote(current, { anchor }, title, body));
+  bound("save-node-note", (current, parent, title, body) => createNote(current, { parent }, title, body));
   bound("update-chat", (current, ...args) => current.store.updateChatDetails(...args));
   bound("update-note", (current, ...args) => current.store.updateNote(...args));
-  bound("highlight", (current, anchor) => current.store.addHighlight(anchor));
   bound("plan-deletion", (current, anchor) => current.store.planDeletion(anchor));
   bound("confirm-deletion", (current, ...args) => current.store.confirmDeletion(...args));
   bound("load-layout", (current) => {
@@ -216,11 +302,15 @@ function registerForestHandlers(profile, getWindow, trusted) {
     writeProfile(current.layout, layout);
   });
   return {
-    hasActiveJobs: () => Array.from(stores.values()).some(entry => entry.jobs.activeAnswers || entry.proposals.size),
-    cancelAll: () => Promise.all(Array.from(stores.values(), entry => {
+    hasActiveJobs: () => mediaJobs.size > 0 || Array.from(stores.values()).some(entry => entry.jobs.activeAnswers || entry.proposals.size || entry.webResearch.activeCount),
+    cancelAll: () => {
+      for (const request of mediaJobs.values()) request.abort();
+      return Promise.all(Array.from(stores.values(), entry => {
       for (const controller of entry.proposals.values()) controller.abort();
+      entry.webResearch.cancelAll();
       return entry.jobs.cancelAll();
-    })),
+      }));
+    },
   };
 }
 module.exports = { registerForestHandlers };

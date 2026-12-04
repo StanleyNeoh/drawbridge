@@ -6,8 +6,9 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from "re
 import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui";
 import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
+import type { ImageRecord } from "../../shared/image-records";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
-import { visiblePassageText, type DeletionTarget } from "../../shared/forest-contracts";
+import { visiblePassageText, type DeletionTarget, type PdfRegionAnchorV1 } from "../../shared/forest-contracts";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../markdown/preview";
 import { passageHover } from "../workbench/passage-hover";
@@ -36,7 +37,9 @@ export interface ForestSession {
   availableResourceIds: string[];
   folders: string[];
   otherFiles: string[];
+  images?: ImageRecord[];
   notes?: NoteRecordV1[];
+  links?: import("../../shared/forest-contracts").ForestLinks;
   anchors?: Array<{id:string; anchor:PassageAnchorV1}>;
 }
 
@@ -52,26 +55,30 @@ export interface ForestWorkbenchApi {
   organizeTree(treeId: string, title: string, folder: string): Promise<void>;
   cheatsheetLinks(): Promise<{resourceId: string; chatId: string}[]>;
   prepareLibrary(): Promise<void>;
-  complete(prefix: string): Promise<string>;
+  complete(prefix: string, suffix?: string): Promise<string>;
   writeMarkdown(id: string, revision: ResourceRecord["revision"], text: string): Promise<ResourceRecord["revision"]>;
   recoverMarkdown(id: string, text: string): Promise<ResourceRecord>;
   proposeMarkdown(id: string, revision: ResourceRecord["revision"], selection: MarkdownTaskSelection | string, instruction: string, requestId: string): Promise<MarkdownTaskAnswer>;
   cancelProposal(requestId: string): Promise<void>;
   refresh(): Promise<ForestSession>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
-  ask(resourceId: string | null, question: string, chatId?: string, scope?: ResearchScope): Promise<{ chatId: string; attemptId: string }>;
+  readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;
+  ask(resourceId: string | null, question: string, chatId?: string, scope?: ResearchScope, modelFileId?: string): Promise<{ chatId: string; attemptId: string }>;
   researchSettings(tree: string | null, patch: Partial<ForestSettings>, revoke?: boolean): Promise<void>;
-  openWebEvidence(chat: string, attempt: string, source: string): Promise<void>;
+  openWebEvidence(chat: string, attempt: string, source: string, kind?: "image-result"): Promise<void>;
   cancel(attemptId: string): Promise<void>;
   loadLayout(): Promise<unknown>;
   saveLayout(layout: object): Promise<void>;
-  askTarget?(target: HostOperations["chat.ask"]["input"]["target"], question: string, scope?: ResearchScope): Promise<{ chatId: string; attemptId: string }>;
-  saveRegion?(screenshotId: string, png: Uint8Array): Promise<void>;
-  saveNote?(anchor: PassageAnchorV1, title: string, body: string): Promise<unknown>;
+  askTarget?(target: HostOperations["chat.ask"]["input"]["target"], question: string, scope?: ResearchScope, modelFileId?: string): Promise<{ chatId: string; attemptId: string }>;
+  saveRegion?(screenshotId: string, png: Uint8Array, anchor: PdfRegionAnchorV1 | import("../../shared/forest-contracts").ImageRegionAnchorV1): Promise<void>;
+  runMedia?(id: string, request: import("../../shared/model-media").MediaRequest): Promise<import("../../shared/model-media").MediaResult | null>;
+  cancelMedia?(id: string): Promise<void>;
+  saveMediaMarkdown?(path: string, text: string): Promise<unknown>;
+  saveNote?(anchor: PassageAnchorV1, title: string, body: string): Promise<string>;
+  saveNodeNote?(parent: import("../../shared/forest-contracts").ForestNodeRef, title: string, body: string): Promise<string>;
   retry?(chatId: string, questionId: string, expectedAttemptId: string): Promise<unknown>;
   updateChat?(id:string,label?:string,bookmarked?:boolean): Promise<unknown>;
   updateNote?(id:string,title:string,body:string): Promise<unknown>;
-  saveHighlight?(anchor:PassageAnchorV1): Promise<unknown>;
   planDeletion?(target:DeletionTarget): Promise<DeletionPlan>;
   confirmDeletion?(target:DeletionTarget, plan:DeletionPlan): Promise<unknown>;
 }
@@ -104,7 +111,7 @@ interface ConversationOptions {
   branches?(): Array<{chat: ChatSummary; unread:boolean}>;
   marks?(): Array<ChatTextAnchorV1|WholeAnswerAnchorV1>;
   research?: ResearchControls;
-  ask(question: string, scope?: ResearchScope): Promise<void>;
+  ask(question: string, scope?: ResearchScope, modelFileId?: string): Promise<void>;
   cancel(id: string): Promise<void>;
 }
 
@@ -131,6 +138,7 @@ function useConversationTurn() {
 function attemptText(attempt: ChatAttemptV1) {
   if (attempt.status === "completed") return attempt.answer.text;
   if (attempt.statusMessage) return attempt.statusMessage;
+  if (attempt.status === "failed" && attempt.code === "content-filter") return "DeepSeek declined this request.";
   return attempt.status === "failed" ? `Failed (${attempt.code})` : attempt.status;
 }
 
@@ -152,6 +160,7 @@ function ConversationQuestion({ text }: TextMessagePartProps) {
   const attempt = turn?.attempt;
   return <div className="wb-question-row">
     <p className="wb-sent-question" data-passage-message={turn ? "" : undefined} data-message-id={turn?.question.id}>{text}</p>
+    {turn?.question.modelFile && <span className="wb-model-file-reference">Model file · {turn.question.modelFile.filename}</span>}
     {attempt?.requests?.length ? <DropdownMenu.Root>
       <DropdownMenu.Trigger className="wb-raw-trigger" aria-label="Question options" data-icon-tooltip="Question options"><MoreHorizontalIcon size={16} aria-hidden="true" /></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -170,7 +179,8 @@ function ConversationAnswer({ text }: TextMessagePartProps) {
   const { chatId, options } = view;
   if (evidence && chatId && options.research) return <AnswerEvidence history={evidence} text={text}
     renderAnswer={citations => <AnswerText messageId={answer.id} text={text} citations={citations} />}
-    openSource={source => options.research!.openSource(source, chatId, id)} />;
+    openSource={source => options.research!.openSource(source, chatId, id)}
+    openImage={url => options.research!.openImage(url, chatId, id)} />;
   return <AnswerText messageId={answer.id} text={text} />;
 }
 
@@ -341,6 +351,63 @@ export function createConversation(options: ConversationOptions) {
   let sending = false;
   let disposed = false;
   let error: string | undefined;
+  let modelFile: import("../../shared/model-files").ModelFileReference | undefined;
+  let choosingFile = false;
+  let picker: HTMLDialogElement | undefined;
+
+  async function chooseModelFile() {
+    if (choosingFile || disposed) return;
+    choosingFile = true;
+    render();
+    const host = window.drawbridge;
+    try {
+      if ((await host.getModel()).model !== "deepseek-flash") throw new Error("Choose DeepSeek Flash in Settings to attach a model file.");
+      const account = await host.getModelFilesAccount();
+      if (disposed) return;
+      const dialog = element("dialog", "wb-model-file-picker");
+      picker = dialog;
+      dialog.setAttribute("aria-label", "Attach model file");
+      const selection = element("select");
+      selection.setAttribute("aria-label", "DeepSeek file");
+      const status = element("p", undefined, "Loading model files…");
+      status.setAttribute("role", "status");
+      const files = new Map<string, import("../../shared/model-files").ModelFileReference>();
+      const attach = button("Attach selected file", () => {
+        modelFile = files.get(selection.value);
+        dialog.close();
+        render();
+      });
+      attach.disabled = true;
+      dialog.append(selection, status, attach, button("Cancel", () => dialog.close()));
+      dialog.addEventListener("close", () => { dialog.remove(); if (picker === dialog) picker = undefined; }, { once: true });
+      panel.append(dialog);
+      dialog.showModal();
+      const seen = new Set<string>();
+      let after: string | undefined;
+      do {
+        const page = await host.listModelFiles(account.revision, { after, order: "desc", limit: 100 });
+        if (disposed || picker !== dialog) return;
+        for (const file of page.files) {
+          if (files.has(file.id)) continue;
+          files.set(file.id, file);
+          const option = element("option", undefined, file.filename + " · " + file.id);
+          option.value = file.id;
+          selection.append(option);
+        }
+        after = page.nextCursor;
+        if (after && seen.has(after)) throw new Error("The model file list is incomplete.");
+        if (after) seen.add(after);
+      } while (after);
+      status.textContent = files.size ? "" : "No model files are available.";
+      attach.disabled = !files.size;
+    } catch (reason) {
+      picker?.close();
+      showError(reason);
+    } finally {
+      choosingFile = false;
+      if (!disposed) render();
+    }
+  }
 
   function inspect(attempt: ChatAttemptV1, payload: "Request" | "Response") {
     if (disposed || !summary) return;
@@ -358,7 +425,10 @@ export function createConversation(options: ConversationOptions) {
     error = undefined;
     if (!summary) label.textContent = question.trim();
     render();
-    try { await options.ask(question); }
+    try {
+      await options.ask(question, undefined, modelFile?.id);
+      modelFile = undefined;
+    }
     catch (reason) {
       if (disposed) return;
       if (!summary) label.textContent = options.draftTitle;
@@ -398,6 +468,10 @@ export function createConversation(options: ConversationOptions) {
             },
             sendLabel: "Send question",
             footer: <div className="wb-composer">
+              {modelFile ? <div className="wb-model-file-reference">
+                <span>{modelFile.filename}</span>
+                <button type="button" disabled={sending} onClick={() => { modelFile = undefined; render(); }}>Remove attachment</button>
+              </div> : <button className="wb-button" type="button" disabled={sending || choosingFile} onClick={() => void chooseModelFile()}>Attach model file</button>}
               <p className="wb-action-error" role="alert" hidden={error === undefined}>{error}</p>
             </div>,
           }} />
@@ -554,6 +628,7 @@ export function createConversation(options: ConversationOptions) {
       if (source) source.disabled = !available;
       sourceStatus.hidden = available;
     }, dispose() {
+    picker?.close();
     disposed = true;
     renderObserver.disconnect();
     cancelAnimationFrame(pendingHighlights);

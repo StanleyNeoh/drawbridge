@@ -4,7 +4,8 @@ import { chatTitle, type ForestSession } from "../chat/conversation";
 import { button, element, labelIconButton } from "./elements";
 import { contextKey } from "./context-menu";
 
-export type ExplorerTarget = DeletionTarget | { kind: "file"; path: string; id?: string } | { kind: "folder"; path: string; folder: HTMLDetailsElement };
+export type ExplorerTarget = DeletionTarget | { kind: "file"; path: string; id?: string; note?: NoteRecordV1; anchor?: PassageAnchorV1 }
+  | { kind: "folder"; path: string; folder: HTMLDetailsElement };
 
 interface ExplorerActions {
   open(id: string): void;
@@ -13,6 +14,8 @@ interface ExplorerActions {
   unsupportedFile(path: string): void;
   context(event: MouseEvent, target: ExplorerTarget): void;
 }
+
+const visiblePath = (path: string) => path.split("/").every(part => !part.startsWith("_"));
 
 function bindContext(node: HTMLElement, open: (event: MouseEvent) => void) {
   node.addEventListener("contextmenu", open);
@@ -53,7 +56,7 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     folder.append(summary); parent.append(folder); folders.set(path, folder);
     return folder;
   }
-  for (const path of session.folders ?? []) folderFor(path);
+  for (const path of session.folders ?? []) if (visiblePath(path)) folderFor(path);
   function row(id: string, name: string, badge: string, action: () => void, target: ExplorerTarget) {
     const item = button(name, action, "wb-tree-item");
     item.setAttribute("aria-label", name);
@@ -80,41 +83,59 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     head.prepend(toggle); group.append(head, children); parent.append(group);
   }
   const attached = new Map<string, ChatSummary[]>();
+  const indexedParents = new Map<string, string>();
+  for (const [parent, children] of Object.entries(session.links ?? {})) {
+    for (const child of children) indexedParents.set(child.id, parent);
+  }
   const standalone: ChatSummary[] = [];
   for (const chat of session.chats) {
     if (chat.location.kind === "standalone") { standalone.push(chat); continue; }
-    const owner = chat.location.kind === "branch" ? chat.location.chatId : chat.location.resourceId;
+    const owner = indexedParents.get(chat.id) ?? (chat.location.kind === "branch" ? chat.location.chatId : chat.location.resourceId);
     const entries = attached.get(owner) ?? [];
     entries.push(chat); attached.set(owner, entries);
   }
-  const annotations = new Map<string, HTMLButtonElement[]>();
-  function addAnnotation(anchor: PassageAnchorV1, item: HTMLButtonElement) {
-    const owner = "source" in anchor ? anchor.source.resourceId : anchor.chatId;
+  type Annotation = { id: string; item: HTMLButtonElement; linkedNote?: true };
+  const annotations = new Map<string, Annotation[]>();
+  const linkedNotes = new Map<string, Annotation>();
+  function addAnnotation(owner: string, annotation: Annotation) {
     const entries = annotations.get(owner) ?? [];
-    entries.push(item); annotations.set(owner, entries);
+    entries.push(annotation); annotations.set(owner, entries);
   }
   for (const note of session.notes ?? []) {
     const label = note.title || note.body;
-    const item = row(note.id, label, "note", () => actions.edit(note), {kind:"note", id:note.id});
+    const item = note.relativePath
+      ? row(note.id, label, "MD", () => actions.open(note.id), { kind: "file", id: note.id, path: note.relativePath, note })
+      : row(note.id, label, "note", () => actions.edit(note), { kind: "note", id: note.id });
     item.setAttribute("aria-label", "Note · " + label);
-    addAnnotation(note.anchor, item);
+    const annotation: Annotation = { id: note.id, item };
+    if (note.relativePath) {
+      item.disabled = !available.has(note.id);
+      item.title = note.relativePath + (item.disabled ? " (missing)" : "");
+      annotation.linkedNote = true;
+      linkedNotes.set(note.id, annotation);
+    }
+    const owner = indexedParents.get(note.id) ?? note.parent?.id ??
+      (note.anchor && ("source" in note.anchor ? note.anchor.source.resourceId : note.anchor.chatId));
+    if (owner) addAnnotation(owner, annotation);
   }
   for (const mark of session.anchors ?? []) {
     const anchor = mark.anchor;
     const label = "text" in anchor ? visiblePassageText(anchor.text) : anchor.kind === "pdf-region" ? "Page " + (anchor.pageIndex+1) + " region" : "Whole answer";
     const item = row(mark.id, label, "highlight", () => actions.jump(anchor), {kind:"highlight", id:mark.id});
     item.setAttribute("aria-label", "Highlight · " + label);
-    addAnnotation(anchor, item);
+    addAnnotation("source" in anchor ? anchor.source.resourceId : anchor.chatId, { id: mark.id, item });
   }
   const seen = new Set<string>();
+  function appendAnnotation(parent: HTMLElement, { id, item, linkedNote }: Annotation) {
+    if (!linkedNote) { append(parent, id, item, element("div")); return; }
+    if (seen.has(id)) return;
+    seen.add(id);
+    append(parent, id, item, childrenOf(id));
+  }
   function childrenOf(id: string) {
     const container = element("div");
     for (const child of attached.get(id) ?? []) addChat(container, child);
-    for (const annotation of annotations.get(id) ?? []) {
-      const head = element("div", "wb-node-head");
-      head.append(annotation);
-      container.append(head);
-    }
+    for (const annotation of annotations.get(id) ?? []) appendAnnotation(container, annotation);
     return container;
   }
   function addChat(parent: HTMLElement, chat: ChatSummary) {
@@ -133,17 +154,26 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     if (chat.bookmarked) item.append(element("span", "wb-tree-bookmark", "★"));
     append(parent, chat.id, item, childrenOf(chat.id));
   }
+  const rootRows: { folder: string; row: Annotation }[] = [];
+  const linkedFiles: Annotation[] = [];
+  function addFile(id: string, relativePath: string, item: HTMLButtonElement, declaredParent?: string) {
+    const owner = indexedParents.get(id) ?? declaredParent;
+    const row = { id, item, linkedNote: true as const };
+    if (owner) {
+      addAnnotation(owner, row);
+      linkedFiles.push(row);
+    } else rootRows.push({ folder: relativePath.split("/").slice(0, -1).join("/"), row });
+  }
   for (const file of session.forest.resources.toSorted((a,b) => a.relativePath.localeCompare(b.relativePath))) {
+    if (linkedNotes.has(file.resourceId)) continue;
     if (file.deleted) {
-      for (const annotation of annotations.get(file.resourceId) ?? []) {
-        append(tree, annotation.id, annotation, element("div"));
-      }
+      for (const annotation of annotations.get(file.resourceId) ?? []) appendAnnotation(tree, annotation);
       continue;
     }
+    if (!visiblePath(file.relativePath) && !indexedParents.has(file.resourceId)) continue;
     const parts = file.relativePath.split("/");
-    const parent = folderFor(parts.slice(0, -1).join("/"));
-    const item = row(file.resourceId, parts.at(-1)!, file.kind === "pdf" ? "PDF" : "MD", () => actions.open(file.resourceId),
-      { kind: "file", id: file.resourceId, path: file.relativePath });
+    const item = row(file.resourceId, file.title || parts.at(-1)!, file.kind === "pdf" ? "PDF" : "MD", () => actions.open(file.resourceId),
+      { kind: "file", id: file.resourceId, path: file.relativePath, anchor: file.anchor });
     item.classList.add("wb-" + file.kind);
     item.disabled = !available.has(file.resourceId);
     if (!item.disabled) {
@@ -152,9 +182,25 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
       item.dataset.moveKind = "file";
     }
     item.title = file.relativePath + (item.disabled ? " (missing)" : "");
-    append(parent, file.resourceId, item, childrenOf(file.resourceId));
+    addFile(file.resourceId, file.relativePath, item, file.parent?.id);
   }
+  const userImages = (session.images ?? []).filter(file => file.storage === "user");
+  const imagePaths = new Set(userImages.map(file => file.relativePath.toLowerCase()));
+  for (const file of userImages.sort((a, b) => a.relativePath.localeCompare(b.relativePath))) {
+    if (!visiblePath(file.relativePath) && !indexedParents.has(file.id)) continue;
+    const parts = file.relativePath.split("/");
+    const name = parts.pop()!;
+    const item = row(file.id, file.title || name, "Image", () => actions.open(file.id),
+      { kind: "file", id: file.id, path: file.relativePath, anchor: file.anchor });
+    item.draggable = true;
+    item.dataset.movePath = file.relativePath;
+    item.dataset.moveKind = "file";
+    item.title = file.relativePath;
+    addFile(file.id, file.relativePath, item, file.parent?.id);
+  }
+  for (const { folder, row } of rootRows) appendAnnotation(folderFor(folder), row);
   for (const path of session.otherFiles ?? []) {
+    if (!visiblePath(path) || imagePaths.has(path.toLowerCase())) continue;
     const parts = path.split("/");
     const name = parts.pop()!;
     const id = "file:" + path;
@@ -171,6 +217,8 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     if (chat.location.kind === "standalone") addChat(folders.get(chat.location.folder) ?? tree, chat);
   }
   for (const chat of session.chats) if (!seen.has(chat.id)) addChat(tree, chat);
+  for (const note of linkedNotes.values()) appendAnnotation(tree, note);
+  for (const file of linkedFiles) appendAnnotation(tree, file);
   if (focused) items.get(focused)?.focus();
 }
 

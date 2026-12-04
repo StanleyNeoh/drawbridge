@@ -208,8 +208,8 @@ try {
       [...document.fonts].some(font => font.family === "KaTeX_Math" && font.status === "loaded");
   }),true);
   await checkComposer(page, true);
-  const chats = path.join(folder, ".chats");
-  const files = (await readdir(chats)).filter(name => name.endsWith(".json"));
+  const chats = path.join(folder, ".meta", "chat");
+  const files = (await readdir(chats)).filter(name => name.endsWith(".json") && name !== "index.json");
   assert.equal(files.length, 1);
   const { turns } = JSON.parse(await readFile(path.join(chats, files[0]), "utf8"));
   assert.deepEqual(turns.map(turn => turn.question.text), [question, followUp]);

@@ -84,8 +84,8 @@ export function focusWorkbenchPanel(panel: IDockviewPanel, content: HTMLElement)
 }
 
 export function workbenchPanel(trigger: HTMLElement,
-  { title, className, placement, onShow, onClose }:
-  { title: string; className?: string; placement?: "tab"; onShow?(): void; onClose?(): void }) {
+  { title, className, placement, relativeTo, onShow, onClose }:
+  { title: string; className?: string; placement?: "tab" | "right"; relativeTo?: { id: string }; onShow?(): void; onClose?(): void }) {
   const workspace = trigger.closest(".db-workbench")!;
   const { dock, windows, tools, report } = workbenches.get(workspace)!;
   const content = element("div", "wb-tool-panel" + (className ? " " + className : ""));
@@ -100,7 +100,7 @@ export function workbenchPanel(trigger: HTMLElement,
     if (owner.fullscreenElement) void owner.exitFullscreen();
     else close();
   });
-  return { content, close, show() {
+  return { id, content, close, show() {
     const existing = dock.getPanel(id);
     if (existing) {
       windows.expand(existing.group);
@@ -115,13 +115,14 @@ export function workbenchPanel(trigger: HTMLElement,
       onClose?.();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     } });
-    const active = dock.activePanel;
+    const active = (relativeTo && dock.getPanel(relativeTo.id)) || dock.activePanel;
     const reference = active?.group.api.location.type === "grid" ? active : dock.panels.find(panel => panel.group.api.location.type === "grid");
     const panel = dock.addPanel({
       id, component: toolPanelComponent, title, minimumWidth: 120, minimumHeight: 80,
-      initialWidth: 360, position: placement === "tab" && reference ? { referencePanel: reference.id } : { direction: "right" },
+      initialWidth: 360, position: placement === "tab" && reference ? { referencePanel: reference.id }
+        : placement === "right" && reference ? { direction: "right", referencePanel: reference.id } : { direction: "right" },
     });
-    if (placement === "tab") {
+    if (placement) {
       windows.expand(panel.group);
       focusWorkbenchPanel(panel, content);
       onShow?.();

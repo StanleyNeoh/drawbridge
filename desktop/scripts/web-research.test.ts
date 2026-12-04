@@ -1,0 +1,97 @@
+import { expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { WebResearch } from "../src/host/web-research";
+import { deepSeekWebResearch } from "../src/providers/deepseek-web-research";
+
+const page = "https://example.com/paper";
+const hit = { url: page, title: "Paper", snippet: "A published result", summary: "A longer result", site_name: "Example" };
+
+test("explicit search and fetch are fixed-origin, portable, and keep result provenance", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "drawbridge-web-research-"));
+  try {
+    await mkdir(path.join(root, ".meta"));
+    const requests: { url: string; body: unknown }[] = [];
+    const provider = deepSeekWebResearch(async (url, init) => {
+      expect(init.method).toBe("POST");
+      expect(init.redirect).toBe("error");
+      expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture");
+      requests.push({ url, body: JSON.parse(String(init.body)) });
+      return url.endsWith("/search") ? Response.json({ results: [hit] }) : Response.json({ title: "Paper", content: "# Evidence\n" });
+    }, () => ({ key: "fixture", signal: new AbortController().signal }));
+    const research = new WebResearch(root, provider, () => 3);
+    const searchId = randomUUID();
+    const fetchId = randomUUID();
+    expect(await research.list()).toEqual([]);
+    const found = await research.run(3, searchId, { kind: "search", query: "  research site:example.com  ", count: 5 });
+    expect(found).toMatchObject({
+      id: searchId, kind: "search", query: "research site:example.com",
+      hits: [{ url: page, title: "Paper", snippet: hit.snippet, summary: hit.summary, site: "Example" }],
+    });
+    await expect(research.run(3, searchId, { kind: "search", query: "Same request ID" })).rejects.toThrow("already completed");
+    await expect(research.run(3, randomUUID(), { kind: "fetch", url: "https://example.com/other", searchId }))
+      .rejects.toThrow("not in the selected search");
+    const fetched = await research.run(3, fetchId, { kind: "fetch", url: page, searchId });
+    expect(fetched).toMatchObject({ kind: "fetch", url: page, markdown: "# Evidence\n", search: { id: searchId, query: "research site:example.com" } });
+    expect(requests).toEqual([
+      { url: "https://api.deepseek.com/v1/tools/search", body: { query: "research site:example.com", count: 5, need_content: false } },
+      { url: "https://api.deepseek.com/v1/tools/fetch", body: { url: page } },
+    ]);
+    expect(await readFile(path.join(root, ".meta/web-research", fetchId + ".json"), "utf8")).not.toContain("Bearer");
+    const reopened = new WebResearch(root, provider, () => 3);
+    expect(await reopened.read(fetchId)).toEqual(fetched);
+    expect(await reopened.source(searchId, page)).toBe(page);
+    expect(await reopened.source(fetchId, page)).toBe(page);
+    await expect(reopened.source(fetchId, "file:///not-in-record")).rejects.toThrow("URL is unavailable");
+    expect((await reopened.list()).map(item => item.id).sort()).toEqual([searchId, fetchId].sort());
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("invalid inputs, provider errors, cancellations, and credential changes publish no research record", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "drawbridge-web-research-cancel-"));
+  try {
+    await mkdir(path.join(root, ".meta"));
+    let revision = 0;
+    let incoming: (answer: Response) => void = () => {};
+    let notify: () => void = () => {};
+    let requests = 0;
+    let lastSignal: AbortSignal | null | undefined;
+    let credential = new AbortController();
+    const provider = deepSeekWebResearch(async (_url, init) => {
+      requests += 1;
+      lastSignal = init.signal;
+      return new Promise(resolve => { incoming = resolve; notify(); });
+    }, () => ({ key: "fixture", signal: credential.signal }));
+    const research = new WebResearch(root, provider, () => revision);
+    await expect(research.run(0, randomUUID(), { kind: "fetch", url: "https://test:secret@example.com" })).rejects.toThrow("valid query or HTTP");
+    await expect(research.run(0, randomUUID(), { kind: "search", query: "x".repeat(129) })).rejects.toThrow("valid query");
+    expect(requests).toBe(0);
+    const failures = [
+      { label: "rate limit", reason: "file request", response: () => new Response("hidden raw error", { status: 429 }) },
+      { label: "cancel", reason: "canceled", response: () => Response.json({ results: [hit] }) },
+      { label: "rotation", reason: "credential changed", response: () => Response.json({ results: [hit] }) },
+    ];
+    for (const failure of failures) {
+      const started = new Promise<void>(resolve => { notify = resolve; });
+      const id = randomUUID();
+      const result = Promise.allSettled([research.run(revision, id, { kind: "search", query: "test" })]);
+      await started;
+      if (failure.label === "cancel") research.cancel(id);
+      if (failure.label === "rotation") {
+        credential.abort(new Error("The DeepSeek credential changed."));
+        credential = new AbortController();
+        revision += 1;
+      }
+      if (failure.label !== "rate limit") expect(lastSignal?.aborted).toBe(true);
+      incoming(failure.response());
+      const resultMessage = failure.label === "rate limit" ? "web request limit" : failure.reason;
+      expect(await result).toEqual([
+        { status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining(resultMessage) }) },
+      ]);
+      expect(await research.list()).toEqual([]);
+    }
+    expect(research.activeCount).toBe(0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

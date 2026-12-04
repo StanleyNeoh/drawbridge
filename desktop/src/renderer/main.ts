@@ -6,9 +6,14 @@ import { mountWorkbenchDock } from "./workbench/workbench-panel";
 import { element, setButtonIcon } from "./workbench/elements";
 import { mountHeaderMenu } from "./views";
 import { closeModelCalls, showModelCalls } from "./chat/model-calls";
+import { showModelFiles } from "./model-files";
+import { closeWebResearch, showWebResearch } from "./web-research";
+import type { ModelFilesApi } from "../shared/model-files";
+import type { WebResearchApi } from "../shared/web-research";
+import type { DeepSeekAccountDetails } from "../shared/model-account";
 import type { ModelCall, ModelCallSummary } from "../shared/model-calls";
 import type { RootSourceContext } from "../shared/nodes";
-import type { ModelProviderId, ModelStatus } from "../shared/model-catalog";
+import type { ModelProtocol, ModelProviderId, ModelStatus } from "../shared/model-catalog";
 import type { ToolName } from "../shared/tools";
 import "./shell.css";
 
@@ -25,8 +30,9 @@ declare global {
       clearModelCalls(): Promise<void>;
       onModelCallsChanged(listener: () => void): () => void;
       getModel(): Promise<ModelStatus>;
+      getDeepSeekAccountDetails(): Promise<DeepSeekAccountDetails>;
       complete: Scoped<ForestApi["complete"]>;
-      setModel(model: string, key: string): Promise<ModelStatus>;
+      setModel(model: string, key: string, safetyCheck?: boolean, protocol?: ModelProtocol, clientContext?: boolean): Promise<ModelStatus>;
       clearModelKey(provider: ModelProviderId): Promise<ModelStatus>;
       openExample(): Promise<Session | null>;
       chooseForest(): Promise<Session | null>;
@@ -34,6 +40,7 @@ declare global {
       recentForest(): Promise<string | null>;
       refreshForest: Scoped<ForestApi["refresh"]>;
       readResource: Scoped<ForestApi["readResource"]>;
+      readForestImage: Scoped<NonNullable<ForestApi["readImage"]>>;
       readChat: Scoped<ForestApi["readChat"]>;
       search: Scoped<ForestApi["search"]>;
       moveEntry: Scoped<ForestApi["moveEntry"]>;
@@ -51,11 +58,14 @@ declare global {
       retry: Scoped<NonNullable<ForestApi["retry"]>>;
       updateChat: Scoped<NonNullable<ForestApi["updateChat"]>>;
       updateNote: Scoped<NonNullable<ForestApi["updateNote"]>>;
-      saveHighlight: Scoped<NonNullable<ForestApi["saveHighlight"]>>;
       planDeletion: Scoped<NonNullable<ForestApi["planDeletion"]>>;
       confirmDeletion: Scoped<NonNullable<ForestApi["confirmDeletion"]>>;
       saveNote: Scoped<NonNullable<ForestApi["saveNote"]>>;
+      saveNodeNote: Scoped<NonNullable<ForestApi["saveNodeNote"]>>;
       saveRegion: Scoped<NonNullable<ForestApi["saveRegion"]>>;
+      runDeepSeekMedia: Scoped<NonNullable<ForestApi["runMedia"]>>;
+      cancelDeepSeekMedia: Scoped<NonNullable<ForestApi["cancelMedia"]>>;
+      saveMediaMarkdown: Scoped<NonNullable<ForestApi["saveMediaMarkdown"]>>;
       writeMarkdown: Scoped<ForestApi["writeMarkdown"]>;
       recoverMarkdown: Scoped<ForestApi["recoverMarkdown"]>;
       onFlush(handler: () => Promise<void>): void;
@@ -67,7 +77,7 @@ declare global {
       cancel: Scoped<ForestApi["cancel"]>;
       loadForestLayout: Scoped<ForestApi["loadLayout"]>;
       saveForestLayout: Scoped<ForestApi["saveLayout"]>;
-    };
+    } & ModelFilesApi & WebResearchApi;
   }
 }
 
@@ -85,6 +95,7 @@ homeDockBody.append(homeRail, homeViewport);
 homeWorkbench.append(homeDockBody);
 const example = document.querySelector<HTMLButtonElement>("#example")!;
 let workbench: ReturnType<typeof mountForestWorkbench> | undefined;
+let forestSession: string | undefined;
 let workspaceOpening: Promise<void> | undefined;
 const openForest = document.querySelector<HTMLButtonElement>("#open-forest")!;
 const chooseFolder = document.querySelector<HTMLButtonElement>("#choose-folder")!;
@@ -129,6 +140,16 @@ function closeHomeWindows() {
 setButtonIcon(documentationButton, "info");
 documentationButton.addEventListener("click", () => showDocumentation());
 views.register({ label: "Documentation", show: () => showDocumentation() });
+views.register({ label: "Model files", show: () => showWorkbenchTool(showModelFiles) });
+views.register({ label: "Document and speech tools", available: () => !!workbench && !workbenchPanel.hidden,
+  show: () => workbench?.showMediaTools() });
+views.register({
+  label: "Web research",
+  available: () => !!forestSession && !workbenchPanel.hidden,
+  show: () => showWorkbenchTool((owner, inForest) => {
+    if (inForest && forestSession) showWebResearch(owner, forestSession);
+  }),
+});
 const settings = mountSettings(host, showDocumentation);
 async function showWorkbenchTool(show: (owner: HTMLElement, inForest: boolean) => void) {
   if (workspaceOpening) await workspaceOpening;
@@ -144,6 +165,7 @@ const settingsButton = document.querySelector<HTMLButtonElement>("#settings")!;
 setButtonIcon(settingsButton, "settings");
 settingsButton.addEventListener("click", showSettings);
 views.register({ label: "Settings", show: showSettings });
+views.register({ label: "Model calls", show: () => showWorkbenchTool(owner => showModelCalls(owner, undefined, "right")) });
 setButtonIcon(home, "home");
 setButtonIcon(openForest, "folder-open");
 host.onFlush(async () => { await workbench?.flush?.(); });
@@ -155,6 +177,7 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     if (!session) return;
     const id = session.sessionId;
     workbench?.dispose();
+    forestSession = id;
     workbenchPanel.replaceChildren();
     closeHomeWindows();
     settings.setSession(session);
@@ -171,8 +194,9 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       deleteEntry: (...args) => host.deleteEntry(id, ...args),
       moveChat: (...args) => host.moveChat(id, ...args),
       createEntry: (...args) => host.createEntry(id, ...args),
-      complete: prefix => host.complete(id, prefix),
+      complete: (...args) => host.complete(id, ...args),
       readResource: (...args) => host.readResource(id, ...args),
+      readImage: imageId => host.readForestImage(id, imageId),
       readChat: (...args) => host.readChat(id, ...args),
       search: (...args) => host.search(id, ...args),
       ask: (...args) => host.ask(id, ...args),
@@ -182,11 +206,14 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       retry: (...args) => host.retry(id, ...args),
       updateChat: (...args) => host.updateChat(id, ...args),
       updateNote: (...args) => host.updateNote(id, ...args),
-      saveHighlight: (...args) => host.saveHighlight(id, ...args),
       planDeletion: (...args) => host.planDeletion(id, ...args),
       confirmDeletion: (...args) => host.confirmDeletion(id, ...args),
       saveNote: (...args) => host.saveNote(id, ...args),
+      saveNodeNote: (...args) => host.saveNodeNote(id, ...args),
       saveRegion: (...args) => host.saveRegion(id, ...args),
+      runMedia: (...args) => host.runDeepSeekMedia(id, ...args),
+      cancelMedia: (...args) => host.cancelDeepSeekMedia(id, ...args),
+      saveMediaMarkdown: (...args) => host.saveMediaMarkdown(id, ...args),
       writeMarkdown: (...args) => host.writeMarkdown(id, ...args),
       recoverMarkdown: (...args) => host.recoverMarkdown(id, ...args),
       proposeMarkdown: (...args) => host.proposeMarkdown(id, ...args),
@@ -215,6 +242,7 @@ home.addEventListener("click", () => {
   if (workspace) {
     closeDocumentation(workspace);
     closeModelCalls(workspace);
+    closeWebResearch(workspace);
   }
   settings.close();
   workbenchPanel.hidden = openForest.hidden = true;

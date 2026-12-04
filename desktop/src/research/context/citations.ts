@@ -79,7 +79,7 @@ async function evidenceFor(item: LocalCitation["evidence"][number], claim: strin
   const reference = [resourceId, anchor.revision, "pageIndex" in anchor ? anchor.pageIndex : null];
   if (available && !await available(anchor)) return { id: evidenceId([...reference, item.quote]), kind: "unavailable", title: relativePath,
     excerpt: item.quote ?? "Saved image region", resourceId, revision: anchor.revision };
-  if (anchor.kind === "pdf-region") {
+  if (anchor.kind === "pdf-region" || anchor.kind === "image-region") {
     if (item.quote !== null) return;
     return { id: evidenceId([...reference, anchor.region]), kind: "local", anchor };
   }

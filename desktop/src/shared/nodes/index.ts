@@ -1,12 +1,13 @@
 import { conversation } from "./conversation";
 import { markdown } from "./markdown";
+import { image } from "./image";
 import { pdf } from "./pdf";
 import type { NodeDefinition, NodeKind, ToolPreferences } from "./types";
 import type { ToolName } from "../tools";
 
 export type { EffectiveSourceContext, NodeKind, RootSourceContext, ToolPreferences } from "./types";
 
-export const nodeDefinitions = { chat: conversation, markdown, pdf } satisfies Record<NodeKind, NodeDefinition>;
+export const nodeDefinitions = { chat: conversation, markdown, pdf, image } satisfies Record<NodeKind, NodeDefinition>;
 
 // Existing forests have no preferences. Each supported tool is available by default.
 export function enabledTools(kind: NodeKind, preferences?: ToolPreferences) {

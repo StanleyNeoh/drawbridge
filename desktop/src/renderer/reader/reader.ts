@@ -31,6 +31,7 @@ interface ReaderOptions {
   ask(selection?: Selection): Promise<void>;
   explain(selection: Selection, question: string): Promise<void>;
   note(selection: Selection, body: string): Promise<void>;
+  recognize?(selection: Selection): void;
   marks(): ReaderMark[];
   previewText?(anchor: PdfAnchor): string;
   removePassage?(anchor:PdfAnchor):void;
@@ -135,7 +136,11 @@ export function createReader(options: ReaderOptions) {
     passageActions(panel, keyboard ? active[0]?.left ?? 0 : event.clientX, keyboard ? active[0]?.bottom ?? 0 : event.clientY, {
       note: body => options.note(target, body),
       explain: question => options.explain(target, question),
-      more: saved && options.removePassage ? [{label:"Delete passage",run:()=>options.removePassage!(saved)}] : [],
+      more: [
+        ...(target.anchor.kind === "pdf-region" && options.recognize
+          ? [{ label: "Recognize text with DeepSeek", run: () => options.recognize!(target) }] : []),
+        ...(saved && options.removePassage ? [{label:"Delete passage",run:()=>options.removePassage!(saved)}] : []),
+      ],
     });
   });
   panel.addEventListener("keydown", event => {

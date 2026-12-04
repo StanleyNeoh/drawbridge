@@ -58,14 +58,19 @@ function openPassageForm(panel: HTMLElement, point: { x: number; y: number }, la
   const status = element("p");
   status.setAttribute("role","alert");
   const confirm = button(label, () => void submit());
-  if (label === "Add note") confirm.title = "Leave the field empty to save a highlight";
   controls.append(confirm);
   box.append(input, controls, status);
   panel.append(box);
   async function submit() {
     if (confirm.disabled) return;
+    const text = input.value.trim();
+    if (label === "Add note" && !text) {
+      status.textContent = "Enter a note before saving.";
+      input.focus();
+      return;
+    }
     confirm.disabled = true;
-    try { await action(input.value.trim()); box.hidePopover(); }
+    try { await action(text); box.hidePopover(); }
     catch (reason) { status.textContent = reason instanceof Error ? reason.message : String(reason); }
     finally { confirm.disabled = false; }
   }

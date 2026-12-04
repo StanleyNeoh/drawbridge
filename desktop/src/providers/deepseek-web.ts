@@ -19,7 +19,8 @@ function page(value: unknown, fallback?: unknown): WebPage | undefined {
   const url = fields.url ?? fallback;
   if (!webUrl(url)) return;
   const snippet = string(fields.snippet);
-  return { url, title: string(fields.title) ?? url, ...(snippet ? { snippet } : {}) };
+  return { url, title: string(fields.title) ?? url, ...(snippet ? { snippet } : {}),
+    ...(webUrl(fields.image_url) && { imageUrl: fields.image_url }) };
 }
 
 function status(value: unknown): WebToolStatus {
@@ -37,7 +38,8 @@ function readActivity(items: unknown[]): WebActivity[] {
     if (action.type === "search") {
       const queries = [...new Set([...array(action.queries).map(string), string(action.query)].filter((query): query is string => !!query))];
       const hits = array(call.sources ?? action.sources).map(hit => page(hit)).filter((hit): hit is WebPage => !!hit);
-      activity.push({ kind: "search", status: state, queries, hits });
+      activity.push({ kind: "search", status: state, queries, hits,
+        ...((call.kind === "image_search" || call.kind === "deep_image_search") && { imageSearch: true }) });
     } else if (action.type === "open_page" || action.type === "read_link" || action.type === "find_in_page") {
       const opened = page(call.page, action.url);
       if (!opened) continue;
@@ -48,18 +50,39 @@ function readActivity(items: unknown[]): WebActivity[] {
   return activity;
 }
 
-export function hostedAnswer(data: unknown, endpoint: ReturnType<typeof hostedConfiguration>["endpoint"]) {
+type OpenAIHostedEndpoint = ReturnType<typeof hostedConfiguration>["endpoint"];
+type HostedPart = { text: unknown; citations: Obj[] };
+
+function responsesTextParts(output: Obj[]) {
+  return output.filter(item => item.type === "message" && item.role === "assistant")
+    .flatMap(item => array(item.content).map(object)).filter(item => item.type === "output_text");
+}
+
+export function responsesAnswerText(data: unknown) {
+  const body = object(data);
+  if (body.status !== "completed") throw new Error("Incomplete Responses answer");
+  return responsesTextParts(array(body.output).map(object)).map(part => part.text).filter((text): text is string => typeof text === "string").join("");
+}
+
+export function hostedAnswer(data: unknown, endpoint: OpenAIHostedEndpoint) {
   const body = object(data);
   const output = array(body.output).map(object);
   const choice = object(array(body.choices)[0]);
   const message = object(choice.message);
   const responses = endpoint === "responses";
   if (responses ? body.status !== "completed" : choice.finish_reason !== "stop") throw new Error("Incomplete hosted answer");
-  const parts = responses ? output.filter(item => item.type === "message" && item.role === "assistant")
-    .flatMap(item => array(item.content).map(object)).filter(item => item.type === "output_text")
+  const wireParts = responses ? responsesTextParts(output)
     : [{ text: message.content, annotations: message.annotations }];
+  const parts = wireParts.map(part => ({
+    text: part.text, citations: array(part.annotations).map(object).filter(item => item.type === "url_citation")
+      .map(item => responses ? item : object(item.url_citation)),
+  }));
   const activity = readActivity(responses ? output.filter(item => item.type === "web_search_call")
     : array(message.server_tool_calls).flatMap(step => array(object(step).calls)));
+  return summarize(parts, activity);
+}
+
+function summarize(parts: HostedPart[], activity: WebActivity[]) {
   const pages = new Map<string, WebPage>();
   for (const item of activity) {
     if (item.kind === "search") for (const hit of item.hits) pages.set(hit.url, hit);
@@ -75,9 +98,7 @@ export function hostedAnswer(data: unknown, endpoint: ReturnType<typeof hostedCo
     const offsets = [0];
     for (const point of part.text) offsets.push(offsets.at(-1)! + point.length);
     text += part.text;
-    for (const item of array(part.annotations).map(object)) {
-      if (item.type !== "url_citation") continue;
-      const citation = responses ? item : object(item.url_citation);
+    for (const citation of part.citations) {
       if (!webUrl(citation.url)) continue;
       const url = citation.url;
       const match = pages.get(url);
@@ -102,22 +123,77 @@ export function hostedAnswer(data: unknown, endpoint: ReturnType<typeof hostedCo
   return { text, citations, web: { sources, searches, activity } };
 }
 
-export function hostedResearchAnswer(data: unknown, endpoint: HostedContinuation["endpoint"], imageIds: ReadonlySet<string>, tools?: readonly ToolName[]) {
-  const answer = hostedAnswer(data, endpoint);
+function parseResearch(answer: ReturnType<typeof summarize>, imageIds: ReadonlySet<string>, tools?: readonly ToolName[]) {
   const research = parseHostedResearchResponse(answer.text, imageIds, tools);
   const text = research.answerMarkdown;
   const citations = answer.citations.filter(item => item.claim.to <= text.length);
   const ids = new Set(citations.flatMap(item => item.evidenceIds));
   const sources = answer.web.sources.filter(source => ids.has(source.id));
+  return { text, citations, research, web: { ...answer.web, sources } };
+}
+
+export function hostedResearchAnswer(data: unknown, endpoint: OpenAIHostedEndpoint, model: string,
+  imageIds: ReadonlySet<string>, tools?: readonly ToolName[]) {
+  const answer = hostedAnswer(data, endpoint);
+  const result = parseResearch(answer, imageIds, tools);
   const body = object(data);
   const message = object(object(array(body.choices)[0]).message);
-  const hostedContinuation = research.toolCalls.length ? {
-    endpoint,
+  const hostedContinuation: HostedContinuation | undefined = result.research.toolCalls.length ? {
+    endpoint, model,
     items: endpoint === "responses" ? array(body.output).map(object) : [{
       role: "assistant",
       content: answer.text,
       ...(Array.isArray(message.server_tool_calls) ? { server_tool_calls: message.server_tool_calls } : {}),
     }],
   } : undefined;
-  return { text, citations, research, hostedContinuation, web: { ...answer.web, sources } };
+  return { ...result, hostedContinuation };
+}
+
+export function messagesWebActivity(blocks: Obj[]) {
+  const results = new Map<string, Obj>();
+  for (const block of blocks) {
+    if ((block.type === "web_search_tool_result" || block.type === "web_fetch_tool_result") &&
+        typeof block.tool_use_id === "string") results.set(block.tool_use_id, block);
+  }
+  return readActivity(blocks.flatMap(call => {
+    if (call.type !== "server_tool_use" || typeof call.id !== "string" ||
+        (call.name !== "deepseek_web_search" && call.name !== "deepseek_read_url")) return [];
+    const input = object(call.input);
+    const action = { type: input.action, queries: input.queries, url: input.url, pattern: input.pattern };
+    const activity = { action, kind: call.kind };
+    const result = results.get(call.id);
+    const content = result?.content;
+    if (!result) return [activity];
+    if (action.type === "search" && result.type === "web_search_tool_result") {
+      const sources = array(content).map(object);
+      const failed = sources.some(source => source.type === "web_search_tool_result_error");
+      return [{ ...activity, status: failed ? "failed" : "completed", sources }];
+    }
+    if (result.type === "web_fetch_tool_result") {
+      const fetched = object(content);
+      const document = object(fetched.content);
+      return [{ ...activity, status: fetched.type === "web_fetch_result" ? "completed" : "failed",
+        page: { url: fetched.url, title: document.title } }];
+    }
+    return [];
+  }));
+}
+
+export function messagesResearchAnswer(content: Obj[], imageIds: ReadonlySet<string>, tools?: readonly ToolName[]) {
+  const parts = content.flatMap(block => {
+    const text = block.text;
+    if (block.type !== "text" || typeof text !== "string") return [];
+    const citations = array(block.citations).map(object).flatMap(citation => {
+      const citedText = citation.cited_text;
+      if (citation.type !== "web_search_result_location" || typeof citedText !== "string" ||
+          !citedText.trim() || !text.startsWith(citedText)) return [];
+      return [{ url: citation.url, title: citation.title, start_index: 0, end_index: [...citedText].length }];
+    });
+    return [{ text, citations }];
+  });
+  const answer = parseResearch(summarize(parts, messagesWebActivity(content)), imageIds, tools);
+  const hostedContinuation: HostedContinuation | undefined = answer.research.toolCalls.length ? {
+    endpoint: "anthropic/v1/messages", model: "deepseek-flash", items: [{ role: "assistant", content }],
+  } : undefined;
+  return { ...answer, hostedContinuation };
 }

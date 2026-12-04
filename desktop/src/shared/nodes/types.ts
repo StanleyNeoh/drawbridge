@@ -1,13 +1,14 @@
 import type { ForestSettings, PageWindow } from "../forest-contracts";
 import type { ToolName } from "../tools";
 
-export type NodeKind = "chat" | "markdown" | "pdf";
+export type NodeKind = "chat" | "markdown" | "pdf" | "image";
 
 export type ToolPreferences = Partial<Record<NodeKind, Partial<Record<ToolName, boolean>>>>;
 
 export type RootSourceContext =
   | { kind: "pdf"; from: number; to: number }
   | { kind: "markdown"; mode: "whole-file" }
+  | { kind: "image"; mode: "region" }
   | { kind: "chat"; mode: "selected-message" | "full-history" };
 
 export type EffectiveSourceContext = RootSourceContext

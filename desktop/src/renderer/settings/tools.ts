@@ -80,8 +80,8 @@ export function mountNodeSettings(appearance: HTMLElement, host: Pick<Window["dr
 function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (id: string, patch: SourceSettings) => Promise<void>,
   activeSession: () => string | undefined) {
   section.append(element("h3", undefined, "Source Context"));
-  if (kind === "markdown") {
-    section.append(element("p", undefined, "Whole document"));
+  if (kind === "markdown" || kind === "image") {
+    section.append(element("p", undefined, kind === "markdown" ? "Whole document" : "Selected region"));
     return;
   }
   const form = element("form", "node-source-context");

@@ -95,6 +95,40 @@ test("saved conversation root defaults select the anchored message and explicit 
   });
 });
 
+test("native answer titles settle the active opening turn, preserve manual renames, and clear pending labels on refusal", async () => {
+  await withForest(async (store, dir) => {
+    const mock = new MockProvider(0);
+    const entered = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
+    const requests: ChatProviderRequest[] = [];
+    const jobs = new ForestJobs(store, { titleInAnswer: true, propose: mock.propose.bind(mock), async answer(request) {
+      requests.push(request);
+      const question = request.messages.at(-1)?.text;
+      if (question === "Delayed title") { entered.resolve(); return answer.promise; }
+      if (question === "Refused") return { status: "failed", code: "content-filter" };
+      return { status: "completed", answer: { text: "Answer.", citations: [], title: "  Model\n title   " } };
+    } });
+    const opened = await jobs.ask(null, "Opening question");
+    await idle(jobs);
+    expect(requests[0].includeTitle).toBe(true);
+    expect(await store.readChat(opened.chatId)).toMatchObject({ label: "Model title", labelOrigin: "generated" });
+    await jobs.ask(null, "Second question", opened.chatId);
+    await idle(jobs);
+    expect(requests[1].includeTitle).toBeUndefined();
+    const renamed = await jobs.ask(null, "Delayed title");
+    await entered.promise;
+    await store.updateChatDetails(renamed.chatId, "Manual title", undefined);
+    answer.resolve({ status: "completed", answer: { text: "Answer.", citations: [], title: "Late model title" } });
+    const refused = await jobs.ask(null, "Refused");
+    await idle(jobs);
+    const reopened = await ForestStore.open(dir);
+    expect(await reopened.readChat(renamed.chatId)).toMatchObject({ label: "Manual title", labelOrigin: "manual" });
+    const savedRefusal = await reopened.readChat(refused.chatId);
+    expect(savedRefusal.labelOrigin).toBeUndefined();
+    expect(savedRefusal.turns[0].attempt).toMatchObject({ status: "failed", code: "content-filter" });
+  });
+});
+
 test("question is durable before dispatch and a canceled provider cannot overwrite its retry", async () => {
   await withForest(async (store, dir) => {
     const first = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
@@ -108,7 +142,7 @@ test("question is durable before dispatch and a canceled provider cannot overwri
         if (calls === 1) {
           const { chats } = await store.snapshot();
           const chat = chats.find(item => item.turns.at(-1)?.question.text === "Is this durable?")!;
-          savedAtDispatch = await readFile(join(dir, ".chats", chat.id + ".json"), "utf8");
+          savedAtDispatch = await readFile(join(dir, ".meta", "chat", chat.id + ".json"), "utf8");
           entered.resolve();
           return first.promise;
         }

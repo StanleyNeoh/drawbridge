@@ -1,0 +1,115 @@
+import { expect, test } from "bun:test";
+import { answerDeepSeek, type DeepSeekTransport } from "./deepseek";
+import { latestReminder, openAIStream } from "./deepseek-sse";
+
+function frames(events: Array<Record<string, unknown> | "[DONE]">) {
+  const data = ": keepalive\r\n\r\n" + events.map(event =>
+    "data: " + (event === "[DONE]" ? event : JSON.stringify(event)) + "\r\n\r\n").join("");
+  const bytes = new TextEncoder().encode(data);
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (let offset = 0; offset < bytes.length; offset += 3) controller.enqueue(bytes.subarray(offset, offset + 3));
+      controller.close();
+    },
+  }), { headers: { "Content-Type": "text/event-stream" } });
+}
+
+const signal = () => new AbortController().signal;
+
+test("assembles a fragmented Chat Completions stream with UTF-8, a native title and final usage", async () => {
+  const stream = frames([
+    { choices: [{ delta: { content: "Résumé " } }] },
+    { choices: [{ delta: { content: "🌿" } }] },
+    { choices: [{ delta: { title: "Title" }, finish_reason: "stop" }] },
+    { choices: [], usage: { prompt_tokens: 2, completion_tokens: 5 } },
+    "[DONE]",
+  ]);
+  expect(JSON.parse(await openAIStream(stream, "chat/completions", signal()))).toEqual({
+    choices: [{ message: { content: "Résumé 🌿", title: "Title" }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 2, completion_tokens: 5 },
+  });
+});
+
+test("a streamed refusal preserves status and usage while withholding preceding response text", async () => {
+  const stream = frames([
+    { choices: [{ delta: { content: "Provisional text." } }] },
+    { choices: [{ delta: {}, finish_reason: "content_filter" }] },
+    { choices: [], usage: { total_tokens: 12 } },
+    "[DONE]",
+  ]);
+  expect(JSON.parse(await openAIStream(stream, "chat/completions", signal()))).toEqual({
+    choices: [{ finish_reason: "content_filter", message: { content: "" } }],
+    usage: { total_tokens: 12 },
+  });
+});
+
+test("hosted Flash keeps its final streaming citations, activity and continuation signature", async () => {
+  const url = "https://example.com/paper";
+  const serverCalls = [{ index: 0, reasoning_content: "", calls: [{ index: 0, id: "link", type: "deepseek_read_url",
+    kind: "read_link", status: "completed", action: { type: "read_link", url }, page: { url, title: "Paper" }, signature: "seal" }] }];
+  const request = { messages: [{ role: "user" as const, text: "Summarize the paper" }], evidence: [] };
+  const result = await answerDeepSeek(request, signal(), { model: "deepseek-flash", readKey: () => "fixture-credential",
+    structured: false, hosted: true, transport: async (endpoint, options) => {
+      expect(endpoint).toEndWith("/chat/completions");
+      expect(JSON.parse(String(options.body))).toMatchObject({ stream: true, stream_options: { include_usage: true } });
+      return frames([
+        { choices: [{ server_tool_event: { type: "call_started", step: 0, call: serverCalls[0].calls[0] } }] },
+        { choices: [{ delta: { content: "\u{1f33f} The paper confirms it." } }] },
+        { choices: [{ delta: { content: '\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' } }] },
+        { choices: [{ finish_reason: "stop", delta: { server_tool_calls: serverCalls,
+          annotations: [{ type: "url_citation", url_citation: { url, title: "Paper", start_index: 2, end_index: 23 } }] } }] },
+        { choices: [], usage: { total_tokens: 17 } }, "[DONE]",
+      ]);
+    } });
+  expect(result).toMatchObject({ status: "completed", answer: {
+    text: "\u{1f33f} The paper confirms it.", citations: [{ claim: { from: 3, to: 24 }, evidenceIds: ["web-1"] }],
+    web: { sources: [{ id: "web-1", url, title: "Paper" }], activity: [{ kind: "open", status: "completed", page: { url } }] },
+  } });
+  const completion = JSON.parse(await openAIStream(frames([
+    { choices: [{ delta: { content: "Answer" } }] },
+    { choices: [{ finish_reason: "stop", delta: { server_tool_calls: serverCalls } }] }, "[DONE]",
+  ]), "chat/completions", signal()));
+  expect(completion.choices[0].message.server_tool_calls).toEqual(serverCalls);
+});
+
+test("reads the terminal Responses payload and rejects a truncated stream for either protocol", async () => {
+  const response = { status: "completed", title: "Complete", output: [{ type: "message" }], usage: { total_tokens: 17 } };
+  const delta = { type: "response.output_text.delta", delta: "Preliminary 🌿" };
+  expect(JSON.parse(await openAIStream(frames([delta, { type: "response.completed", response }]), "responses", signal()))).toEqual(response);
+  const incomplete = { status: "incomplete", incomplete_details: { reason: "content_filter" }, output: [] };
+  expect(JSON.parse(await openAIStream(
+    frames([delta, { type: "response.incomplete", response: incomplete }]), "responses", signal(),
+  ))).toEqual(incomplete);
+  await expect(openAIStream(frames([delta]), "responses", signal())).rejects.toThrow("before its final stream frame");
+  await expect(openAIStream(frames([{ choices: [{ finish_reason: "stop" }] }]), "chat/completions", signal()))
+    .rejects.toThrow("before its final stream frame");
+});
+
+test("sends a metadata reminder only when opted in and using Chat Completions", async () => {
+  expect(latestReminder(new Date(2026, 11, 4, 12))).toEqual({ role: "latest_reminder", content: "2026-12-04,Friday,,App,English" });
+  const request = { messages: [{ role: "user" as const, text: "Earlier context" }, { role: "user" as const, text: "Latest question" }],
+    evidence: [] };
+  const requests: Record<string, unknown>[] = [];
+  const transport: DeepSeekTransport = async (url, options) => {
+    requests.push(JSON.parse(String(options.body)));
+    if (url.endsWith("/responses")) {
+      return frames([{ type: "response.completed", response: { status: "completed", output: [{ type: "message",
+        role: "assistant", content: [{ type: "output_text", text: 'Answer.\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' }] }] } }]);
+    }
+    return frames([
+      { choices: [{ delta: { content: "Answer." }, finish_reason: "stop" }] }, "[DONE]",
+    ]);
+  };
+  const options = { model: "deepseek-flash", readKey: () => "fixture-credential", structured: false, transport };
+  expect(await answerDeepSeek(request, signal(), options)).toMatchObject({ status: "completed" });
+  expect(await answerDeepSeek(request, signal(), { ...options, clientContext: true })).toMatchObject({ status: "completed" });
+  expect(await answerDeepSeek(request, signal(), { ...options, clientContext: true, model: "deepseek-v4-pro", hosted: true }))
+    .toMatchObject({ status: "completed" });
+  expect(requests[0].messages).toMatchObject([{ role: "system" }, { role: "user" }, { role: "user" }]);
+  expect(requests[1].messages).toMatchObject([
+    { role: "system" }, { role: "user", content: "Earlier context" },
+    { role: "latest_reminder", content: expect.stringMatching(/^\d{4}-\d{2}-\d{2},\w+,,App,English$/) },
+    { role: "user", content: "Latest question" },
+  ]);
+  expect(requests[2].input).toEqual(request.messages.map(({ role, text }) => ({ role, content: text })));
+});

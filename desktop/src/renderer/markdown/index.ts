@@ -26,7 +26,7 @@ interface OpenDocument {
   savedPassages?(): SavedMarkdownPassage[];
   externalText(): Promise<string | undefined>;
   openLink(href: string): void;
-  complete(prefix: string): Promise<string>;
+  complete(prefix: string, suffix?: string): Promise<string>;
   name: string;
   content: string;
   change(text: string): void;

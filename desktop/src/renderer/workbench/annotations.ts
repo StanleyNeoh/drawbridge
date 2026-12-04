@@ -7,7 +7,7 @@ import { windowHeading } from "./window-heading";
 export function anchorKey(anchor: PassageAnchorV1) {
   const where = "source" in anchor ? anchor.source.resourceId : [anchor.chatId, anchor.messageId];
   const page = "pageIndex" in anchor ? anchor.pageIndex : null;
-  const range = "text" in anchor ? [anchor.text.from, anchor.text.to] : anchor.kind === "pdf-region"
+  const range = "text" in anchor ? [anchor.text.from, anchor.text.to] : "region" in anchor
     ? [anchor.region.x, anchor.region.y, anchor.region.width, anchor.region.height] : null;
   return JSON.stringify([anchor.kind, where, anchor.revision, page, range]);
 }
@@ -54,7 +54,7 @@ export function showAnnotations(root:HTMLElement, session:ForestSession,
     const value = groups.get(key) ?? {anchor,notes:[],chats:[],highlights:0};
     groups.set(key,value); return value;
   }
-  for (const note of session.notes ?? []) group(note.anchor).notes.push(note);
+  for (const note of session.notes ?? []) if (note.anchor) group(note.anchor).notes.push(note);
   for (const chat of session.chats) if (chat.parent) group(chat.parent.anchor).chats.push(chat);
   for (const entry of session.anchors ?? []) group(entry.anchor).highlights++;
   const list = element("div","wb-annotations");
@@ -65,7 +65,7 @@ export function showAnnotations(root:HTMLElement, session:ForestSession,
     const parent = "chatId" in anchor && session.chats.find(chat => chat.id === anchor.chatId);
     const source = "source" in anchor ? anchor.source.relativePath : parent ? chatTitle(parent) : "Missing conversation";
     const detail = "pageIndex" in anchor ? " · p. " + (anchor.pageIndex+1) : "";
-    const text = "text" in anchor ? visiblePassageText(anchor.text) : anchor.kind === "pdf-region" ? "Image region" : "Whole answer";
+    const text = "text" in anchor ? visiblePassageText(anchor.text) : "region" in anchor ? "Image region" : "Whole answer";
     entry.append(button(source + detail, () => { dialog.close(); jump(anchor); }, "wb-source-link"), element("blockquote","wb-chat-excerpt",text));
     for (const note of notes) entry.append(button(note.title || note.body, () => {dialog.close(); edit(note);}));
     for (const chat of chats) entry.append(button(chatTitle(chat), () => {dialog.close(); open(chat.id);}, "wb-source-link"));

@@ -1,0 +1,202 @@
+import { expect, test } from "bun:test";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { modelSettings } from "../src/host/model";
+import { MockProvider } from "../src/providers/mock-provider";
+import { ForestJobs } from "../src/research/conversation/forest-jobs";
+import { ForestStore } from "../src/store/forest-store";
+
+const credentials = new Map([
+  ["fixture-first", "opaque-first"],
+  ["fixture-second", "opaque-second"],
+]);
+const storage = {
+  isEncryptionAvailable: () => true,
+  encryptString: (value: string) => Buffer.from(credentials.get(value)!),
+  decryptString: (value: Buffer) => [...credentials].find(([, token]) => token === value.toString())![0],
+};
+
+const first = {
+  id: "file-api-first", object: "file", filename: "reading notes.md", bytes: 14, created_at: 1_800_000_000, purpose: "user_data",
+};
+const second = {
+  id: "file-api-second", object: "file", filename: "document.pdf", bytes: 16, created_at: 1_800_000_010,
+  purpose: "rich_layout_recognition", expires_at: 1_800_003_610,
+};
+const list = (data: unknown[], lastId?: string, hasMore = false) =>
+  Response.json({ object: "list", data, last_id: lastId, has_more: hasMore });
+
+test("an attached model file survives a portable forest copy and uses the Flash file block", async () => {
+  const scratch = await mkdtemp(path.join(tmpdir(), "drawbridge-file-attachment-"));
+  const profile = path.join(scratch, "profile");
+  const forest = path.join(scratch, "forest");
+  const copy = path.join(scratch, "copy");
+  try {
+    await mkdir(profile);
+    await mkdir(forest);
+    const sent: unknown[] = [];
+    const settings = modelSettings(profile, new MockProvider(), storage, async (url, init) => {
+      if (url.endsWith("/files/" + first.id)) {
+        return new Headers(init.headers).get("Authorization") === "Bearer fixture-first"
+          ? Response.json(first) : Response.json({}, { status: 404 });
+      }
+      expect(url).toBe("https://api.deepseek.com/chat/completions");
+      const body = JSON.parse(String(init.body));
+      if (body.response_format) sent.push(body.messages.at(-1).content);
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: body.response_format
+        ? JSON.stringify({ answerMarkdown: "The file was read.", localCitations: [], toolCalls: [] }) : "File research" } }] });
+    });
+    settings.configure("deepseek-flash", "fixture-first");
+    const store = await ForestStore.open(forest);
+    await store.updateResearchSettings(null, { toolPreferences: { chat: { web_search: false } } });
+    const jobs = new ForestJobs(store, settings.provider);
+    const attached = await settings.attachment(first.id);
+    const receipt = await jobs.ask(null, "Summarise this file.", undefined, undefined, attached);
+    for (let count = 0; jobs.activeCount && count < 200; count++) await Bun.sleep(20);
+    expect((await store.readChat(receipt.chatId)).turns[0].attempt.status).toBe("completed");
+    expect(sent).toContainEqual([{ type: "file", file_id: first.id }, { type: "text", text: "Summarise this file." }]);
+    await cp(forest, copy, { recursive: true });
+    const reopened = await ForestStore.open(copy);
+    expect((await reopened.readChat(receipt.chatId)).turns[0].question.modelFile).toEqual(attached);
+    settings.configure("deepseek-flash", "fixture-second");
+    await expect(settings.attachment(first.id)).rejects.toThrow("another account");
+    settings.configure("deepseek-v4-pro", "");
+    await expect(settings.attachment(first.id)).rejects.toThrow("require DeepSeek Flash");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+test("manages account files with cursor pages and a native-selected multipart upload", async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), "drawbridge-model-files-"));
+  const filename = path.join(profile, second.filename);
+  await writeFile(filename, "%PDF-1.7 fixture");
+  const requests: string[] = [];
+  const settings = modelSettings(profile, new MockProvider(), storage, async (url, init) => {
+    const endpoint = new URL(url);
+    expect(endpoint.origin).toBe("https://api.deepseek.com");
+    expect(init.redirect).toBe("error");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer fixture-first");
+    requests.push(init.method + " " + endpoint.pathname + endpoint.search);
+    if (init.method === "POST") {
+      const form = init.body as FormData;
+      expect(new Headers(init.headers).has("Content-Type")).toBe(false);
+      expect([...form.keys()]).toEqual(["purpose", "expires_after[anchor]", "expires_after[seconds]", "file"]);
+      expect(form.get("purpose")).toBe("rich_layout_recognition");
+      expect(form.get("expires_after[anchor]")).toBe("created_at");
+      expect(form.get("expires_after[seconds]")).toBe("3600");
+      const uploaded = form.get("file") as File;
+      expect(uploaded.name).toBe(second.filename);
+      expect(await uploaded.text()).toBe("%PDF-1.7 fixture");
+      return Response.json(second);
+    }
+    if (init.method === "DELETE") {
+      return Response.json({ id: second.id, object: "file", deleted: true });
+    }
+    if (endpoint.pathname === "/files/" + second.id) return Response.json(second);
+    if (endpoint.searchParams.has("after")) return list([second], second.id);
+    return list([first], first.id, true);
+  });
+  try {
+    expect(settings.filesAccount()).toEqual({ hasKey: false, revision: 0 });
+    await expect(settings.files.list(0)).rejects.toThrow("Add a DeepSeek API key");
+    settings.configure("mock", "fixture-first");
+    const { revision } = settings.filesAccount();
+    const page = await settings.files.list(revision, { limit: 1, order: "asc" });
+    expect(page).toEqual({
+      files: [{ id: first.id, filename: first.filename, bytes: 14, createdAt: first.created_at, purpose: "user_data" }],
+      nextCursor: first.id,
+    });
+    const next = await settings.files.list(revision, { after: page.nextCursor, limit: 1, order: "asc" });
+    expect(next.files[0]).toMatchObject({ id: second.id, expiresAt: second.expires_at });
+    expect(next.nextCursor).toBeUndefined();
+    expect(await settings.files.read(revision, second.id)).toEqual(next.files[0]);
+    expect(await settings.files.upload(revision, { purpose: "user_data" }, async () => undefined)).toBeNull();
+    const uploaded = await settings.files.upload(revision, {
+      purpose: "rich_layout_recognition", expiresAfterSeconds: 3600,
+    }, async () => filename);
+    expect(uploaded).toEqual(next.files[0]);
+    await settings.files.remove(revision, second.id);
+    expect(requests).toEqual([
+      "GET /files?limit=1&order=asc",
+      "GET /files?after=file-api-first&limit=1&order=asc",
+      "GET /files/file-api-second",
+      "POST /files",
+      "DELETE /files/file-api-second",
+    ]);
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test("a credential change invalidates old cursors, in-flight responses, and open file pickers", async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), "drawbridge-model-files-account-"));
+  let finish: ((response: Response) => void) | undefined;
+  let pendingSignal: AbortSignal | null | undefined;
+  let requests = 0;
+  const settings = modelSettings(profile, new MockProvider(), storage, async (_url, init) => {
+    requests += 1;
+    pendingSignal = init.signal;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  try {
+    settings.configure("deepseek-flash", "fixture-first");
+    const { revision } = settings.filesAccount();
+    settings.configure("deepseek-v4-pro", "");
+    expect(settings.filesAccount().revision).toBe(revision);
+    const staleList = settings.files.list(revision);
+    let pick: ((filename: string) => void) | undefined;
+    const staleUpload = settings.files.upload(revision, { purpose: "user_data" },
+      () => new Promise(resolve => { pick = resolve; }));
+    const failed = Promise.allSettled([staleList, staleUpload]);
+    settings.configure("deepseek-flash", "fixture-second");
+    expect(settings.filesAccount().revision).toBe(revision + 1);
+    expect(pendingSignal?.aborted).toBe(true);
+    finish!(list([first]));
+    pick!("should-never-be-opened.md");
+    expect(await failed).toEqual([
+      { status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining("credential changed") }) },
+      { status: "rejected", reason: expect.objectContaining({ message: expect.stringContaining("credential changed") }) },
+    ]);
+    await expect(settings.files.remove(revision, first.id)).rejects.toThrow("credential changed");
+    expect(requests).toBe(1);
+    settings.clearKey("deepseek");
+    expect(settings.filesAccount()).toEqual({ hasKey: false, revision: revision + 2 });
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test("validates IPC inputs and maps provider failures without leaking response bodies", async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), "drawbridge-model-files-failures-"));
+  let respond = () => new Response("Bearer fixture-first", { status: 401 });
+  let requests = 0;
+  const settings = modelSettings(profile, new MockProvider(), storage, async () => {
+    requests += 1;
+    return respond();
+  });
+  try {
+    settings.configure("mock", "fixture-first");
+    const { revision } = settings.filesAccount();
+    await expect(settings.files.read(revision, "file-api-first/../second")).rejects.toThrow("Invalid DeepSeek file ID");
+    await expect(settings.files.list(revision, { limit: 0 })).rejects.toThrow("Invalid DeepSeek file listing options");
+    await expect(settings.files.upload(revision, { purpose: "user_data", expiresAfterSeconds: 3599 }, async () => {
+      throw new Error("Invalid options opened the picker");
+    })).rejects.toThrow("expiration");
+    expect(requests).toBe(0);
+    await expect(settings.files.list(revision)).rejects.toThrow("did not accept the configured API key");
+    respond = () => new Response("not found", { status: 404 });
+    await expect(settings.files.read(revision, first.id)).rejects.toThrow("deleted, expired, or is unavailable");
+    respond = () => new Response("rate limit", { status: 429 });
+    await expect(settings.files.list(revision)).rejects.toThrow("file request limit");
+    respond = () => list([], "");
+    expect(await settings.files.list(revision)).toEqual({ files: [] });
+    respond = () => list([first], first.id, true);
+    await expect(settings.files.list(revision, { after: first.id })).rejects.toThrow("valid next page cursor");
+    respond = () => Response.json({ id: first.id, object: "file", deleted: false });
+    await expect(settings.files.remove(revision, first.id)).rejects.toThrow("invalid file response");
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});

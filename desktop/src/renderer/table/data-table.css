@@ -1,0 +1,12 @@
+.wb-data-table { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
+.wb-data-table-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wb-data-table-controls > input { flex: 1; min-width: 7rem; }
+.wb-data-table-scroll { flex: 1; min-height: 0; overflow: auto; }
+.wb-data-table table { width: 100%; border-collapse: collapse; text-align: start; font-size: 12px; }
+.wb-data-table thead { position: sticky; top: 0; background: var(--surface); }
+.wb-data-table th, .wb-data-table td { padding: 4px; border-block-end: 1px solid var(--line); text-align: start; }
+.wb-data-table td { overflow-wrap: anywhere; }
+.wb-data-table td input { width: 100%; min-width: 4rem; }
+.wb-data-table tr[data-selected] { background: var(--wb-selected); }
+.db-workbench .wb-data-table-sort { border: 0; background: none; color: inherit; font: inherit; font-weight: 650; white-space: nowrap; }
+.wb-data-table-empty { color: var(--muted); margin: 8px 4px; }

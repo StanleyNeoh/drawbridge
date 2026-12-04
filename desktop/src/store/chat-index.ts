@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { summarizeChat, type ChatSummary } from "../shared/chat-summary";
 import { parseUuid, type ChatRecordV1, type ForestManifestV1 } from "../shared/forest-contracts";
 import { ForestFiles, missing } from "./files";
+import { chatDirectory, chatIndexFilename } from "./layout";
 
-const indexPath = ".meta/chat-index.json";
-const recordPath = (id: string) => `.chats/${id}.json`;
+const indexPath = `${chatDirectory}/${chatIndexFilename}`;
+const recordPath = (id: string) => `${chatDirectory}/${id}.json`;
 type Entry = { stamp: string; summary: ChatSummary | null };
 type Index = { version: 1; roots: string; entries: Record<string, Entry> };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -40,11 +41,11 @@ export class ChatIndex {
   }
 
   async list(forest: ForestManifestV1, warnings: string[] = []) {
-    const entries = await this.files.entries(".chats");
+    const entries = await this.files.entries(chatDirectory);
     const ids = entries.flatMap(entry => {
-      if (!entry.name.endsWith(".json")) return [];
+      if (!entry.name.endsWith(".json") || entry.name === chatIndexFilename) return [];
       try { return [parseUuid(entry.name.slice(0, -5))]; }
-      catch { warnings.push(`Unable to read .chats/${entry.name}`); return []; }
+      catch { warnings.push(`Unable to read ${chatDirectory}/${entry.name}`); return []; }
     }).sort();
     const roots = rootsOf(forest);
     const saved = this.cache ?? await this.load();

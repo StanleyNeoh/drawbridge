@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { _electron } from "playwright-core";
+import { annotate } from "./selected-passage.mjs";
+
+// From desktop, run bun run build and then bun scripts/forest-node-smoke.mjs.
+const desktop = path.resolve(import.meta.dirname, "..");
+const executablePath = createRequire(import.meta.url)("electron");
+if (process.versions.bun) {
+  const run = Bun.spawn([executablePath, process.argv[1]], {
+    cwd: desktop, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdout: "inherit", stderr: "inherit",
+  });
+  process.exit(await run.exited);
+}
+
+const temp = await realpath(tmpdir());
+const scratch = await mkdtemp(path.join(temp, "drawbridge-forest-nodes-"));
+const forest = path.join(scratch, "forest");
+const copied = path.join(scratch, "copied forest");
+const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
+const selectText = "Keep this passage linked.";
+const noteText = "A note saved as a Markdown document.";
+const nestedText = "A second note attached to the first.";
+const imageNoteText = "The upper-left chart area.";
+const imageQuestion = "Describe the selected chart region";
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64");
+const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+let app;
+try {
+  await mkdir(path.join(forest, "figures"), { recursive: true });
+  await mkdir(path.join(forest, "_hidden"), { recursive: true });
+  await writeFile(path.join(forest, "Reading.md"), "# Research\n\n" + selectText + "\n");
+  await writeFile(path.join(forest, "figures", "Chart.png"), png);
+  await writeFile(path.join(forest, "_hidden", "Hidden chart.png"), png);
+  app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
+    "--user-data-dir=" + path.join(scratch, "profile")], env, timeout: 15000 });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10000);
+  await page.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
+  const chartData = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 120;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#0a6621";
+    context.fillRect(0, 0, 160, 120);
+    context.fillStyle = "#efd532";
+    context.fillRect(20, 20, 70, 50);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  await writeFile(path.join(forest, "figures", "Chart.png"), Buffer.from(chartData, "base64"));
+  async function choose(directory, control) {
+    await app.evaluate(({ BrowserWindow, dialog }, directory) => {
+      BrowserWindow.getAllWindows()[0].setContentSize(1100, 700);
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+    }, directory);
+    await button(page, control).click();
+    await page.getByRole("navigation", { name: "Research forest" }).getByRole("heading", { name: path.basename(directory) }).waitFor();
+  }
+  async function getForest() { return await page.evaluate(() => window.drawbridge.restoreForest()); }
+  async function verifyImage(name) {
+    const explorer = page.getByRole("navigation", { name: "Research forest" });
+    await button(explorer, name).click();
+    const pane = page.getByRole("tabpanel", { name, exact: true });
+    const img = pane.getByRole("img", { name, exact: true });
+    await img.waitFor();
+    assert.equal(await img.evaluate(node => node.naturalWidth), 160);
+    assert.match(await img.getAttribute("src"), /^blob:drawbridge:\/\/app/);
+    return { pane, img };
+  }
+
+  await choose(forest, "Open forest");
+  await verifyImage("Chart.png");
+  const explorer = page.getByRole("navigation", { name: "Research forest" });
+  assert.equal(await button(explorer, "Hidden chart.png").count(), 0);
+  const original = (await getForest()).images.find(file => file.relativePath === "figures/Chart.png");
+  assert.ok(original);
+  await button(explorer, "Chart.png").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename file", exact: true }).click();
+  const rename = page.getByRole("dialog", { name: "Rename file", exact: true });
+  await rename.getByLabel("File name").fill("Renamed.png");
+  await button(rename, "Rename file").click();
+  await verifyImage("Renamed.png");
+  assert.equal((await getForest()).images.find(file => file.relativePath === "figures/Renamed.png")?.id, original.id);
+
+  const { pane: imagePane, img } = await verifyImage("Renamed.png");
+  await button(imagePane, "Select region").click();
+  const bounds = await img.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width * 0.125, bounds.y + bounds.height / 6);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 0.5625, bounds.y + bounds.height * 7 / 12);
+  await page.mouse.up();
+  await imagePane.getByText("Image region selected.", { exact: true }).waitFor();
+  const selectionBox = imagePane.locator(".wb-image-selection:visible");
+  await annotate(page, "Add note", imageNoteText, selectionBox);
+  const imageNote = button(explorer, "Note · " + imageNoteText);
+  await imageNote.waitFor();
+  const imageNoteData = (await getForest()).notes.find(entry => entry.body.trim() === imageNoteText);
+  assert.equal(imageNoteData.anchor.kind, "image-region");
+  assert.equal(imageNoteData.anchor.source.resourceId, original.id);
+  assert.ok(Math.abs(imageNoteData.anchor.region.width - 0.4375) < 0.02);
+  const savedCrop = await readFile(path.join(forest, ".meta", "image-store", imageNoteData.anchor.screenshotId + ".png"));
+  assert.deepEqual([...savedCrop.subarray(0, 8)], [...png.subarray(0, 8)]);
+  await annotate(page, "Explain this", imageQuestion, selectionBox);
+  await page.getByText(/mock model cannot interpret/i).first().waitFor();
+
+  await button(explorer, "Reading.md").click();
+  const source = page.getByRole("tabpanel", { name: "Reading.md", exact: true });
+  await button(source, "Preview").click();
+  await source.locator(".md-preview p").filter({ hasText: selectText }).evaluate(paragraph => {
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await annotate(page, "Add note", noteText);
+  const note = button(explorer, "Note · " + noteText);
+  await note.waitFor();
+  assert.equal(await note.count(), 1);
+  assert.equal(await explorer.locator('[data-folder-path^="_"]').count(), 0);
+  const data = (await getForest()).notes.find(entry => entry.body.trim() === noteText);
+  assert.match(data.relativePath, /^_Reading\.md_childrens\/.+\.md$/);
+  assert.match(await readFile(path.join(forest, data.relativePath), "utf8"), /A note saved as a Markdown document\./);
+  await note.click();
+  const child = page.getByRole("tabpanel", { name: path.basename(data.relativePath), exact: true });
+  await child.locator(".cm-content").getByText(noteText, { exact: true }).waitFor();
+  await button(child, "Go to anchored source").click();
+  await page.waitForFunction(expected => getSelection().toString() === expected, selectText);
+  await note.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Go to anchored source", exact: true }).click();
+  await page.waitForFunction(expected => getSelection().toString() === expected, selectText);
+
+  await note.click();
+  await button(child, "Preview").click();
+  await child.locator(".md-preview p").filter({ hasText: noteText }).evaluate(paragraph => {
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await annotate(page, "Add note", nestedText);
+  const noteGroup = note.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' wb-tree-node ')][1]");
+  await button(noteGroup, "Note · " + nestedText).waitFor();
+  assert.equal(await button(explorer, "Note · " + nestedText).count(), 1);
+  const nested = (await getForest()).notes.find(entry => entry.body.trim() === nestedText);
+  assert.equal(nested?.anchor.source.resourceId, data.id);
+
+  await cp(forest, copied, { recursive: true });
+  await choose(copied, "Open forest");
+  await verifyImage("Renamed.png");
+  assert.equal((await getForest()).images.find(file => file.relativePath === "figures/Renamed.png")?.id, original.id);
+  const copiedNote = (await getForest()).notes.find(entry => entry.id === data.id);
+  assert.equal(copiedNote?.anchor.text.quote, selectText);
+  await button(noteGroup, "Note · " + nestedText).waitFor();
+  await imageNote.click();
+  const imageNotePane = page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true });
+  await button(imageNotePane, "Go to anchored source").click();
+  await selectionBox.waitFor();
+  const restored = await selectionBox.boundingBox();
+  assert.ok(Math.abs(restored.width - bounds.width * imageNoteData.anchor.region.width) < 3);
+  console.log("Image nodes and Markdown child notes passed native Explorer, image decode, rename, region capture and research, nested notes, return jumps, and forest copy checks.");
+} finally {
+  await app?.close();
+  const resolved = await realpath(scratch);
+  if (path.dirname(resolved) === temp && path.basename(resolved).startsWith("drawbridge-forest-nodes-")) {
+    await rm(resolved, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+}

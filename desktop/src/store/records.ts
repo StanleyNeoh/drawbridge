@@ -46,6 +46,9 @@ function settings(value: unknown, partial = false) {
       case "markdown":
         check(context.mode === "whole-file");
         break;
+      case "image":
+        check(context.mode === "region");
+        break;
       case "chat":
         check(context.mode === "selected-message" || context.mode === "full-history");
         break;
@@ -130,14 +133,14 @@ export function anchor(value: unknown): PassageAnchorV1 {
     parseUuid(value.messageId);
   } else {
     const ref = parseResourceRef(value.source);
-    check(value.kind === "markdown-text" ? ref.kind === "markdown"
+    check(value.kind === "markdown-text" ? ref.kind === "markdown" : value.kind === "image-region" ? ref.kind === "image"
       : (value.kind === "pdf-text" || value.kind === "pdf-region") && ref.kind === "pdf");
   }
   if (value.kind === "pdf-text" || value.kind === "pdf-region") {
     check(typeof value.pageIndex === "number" && Number.isSafeInteger(value.pageIndex) && value.pageIndex >= 0);
     if (value.kind === "pdf-text") check(typeof value.extractionVersion === "string");
   }
-  if (value.kind === "pdf-region") {
+  if (value.kind === "pdf-region" || value.kind === "image-region") {
     parseUuid(value.screenshotId);
     object(value.region);
     const { x, y, width, height } = value.region;
@@ -157,6 +160,12 @@ function message(value: unknown) {
   parseUuid(value.id);
   parseDocumentRevision(value.revision);
   check(typeof value.text === "string" && typeof value.createdAt === "string");
+  if (value.modelFile !== undefined) {
+    object(value.modelFile);
+    check(typeof value.modelFile.id === "string" && /^file-api-[a-z0-9_-]{1,248}$/i.test(value.modelFile.id));
+    check(typeof value.modelFile.filename === "string" && value.modelFile.filename.length > 0 && value.modelFile.filename.length <= 512);
+    check(value.modelFile.content === undefined || value.modelFile.content === "image" || value.modelFile.content === "document");
+  }
 }
 
 export function chat(value: unknown): ChatRecordV1 {
@@ -173,7 +182,7 @@ export function chat(value: unknown): ChatRecordV1 {
     object(value.parent);
     const location = anchor(value.parent.anchor);
     check(value.parent.kind === "branch" ? location.kind === "chat-text"
-      : value.parent.kind === "source" && ["pdf-region", "pdf-text", "markdown-text"].includes(location.kind));
+      : value.parent.kind === "source" && ["pdf-region", "pdf-text", "markdown-text", "image-region"].includes(location.kind));
   }
   check(Array.isArray(value.turns));
   for (const turn of value.turns) {
@@ -202,7 +211,8 @@ export function chat(value: unknown): ChatRecordV1 {
       message(attempt.answer);
       if (attempt.cheatsheet !== undefined) check(parseResourceRef(attempt.cheatsheet).kind === "markdown");
     }
-    else if (attempt.status === "failed") check(typeof attempt.code === "string" && ["invalid-key", "timeout", "rate-limit", "unavailable"].includes(attempt.code));
+    else if (attempt.status === "failed") check(typeof attempt.code === "string" &&
+      ["invalid-key", "timeout", "rate-limit", "content-filter", "unavailable"].includes(attempt.code));
     else check(attempt.status === "interrupted" || attempt.status === "canceled");
   }
   return value as unknown as ChatRecordV1;
@@ -210,7 +220,20 @@ export function chat(value: unknown): ChatRecordV1 {
 
 export function note(value: unknown): NoteRecordV1 {
   versioned(value);
-  anchor(value.anchor);
+  const location = value.anchor === undefined ? undefined : anchor(value.anchor);
+  if (value.parent !== undefined) {
+    object(value.parent);
+    const { kind, id } = value.parent;
+    check(kind === "chat" || kind === "markdown" || kind === "pdf" || kind === "image");
+    parseUuid(id);
+    if (location) {
+      const matching = "source" in location
+        ? kind === location.source.kind && id === location.source.resourceId
+        : kind === "chat" && id === location.chatId;
+      check(matching);
+    }
+  } else check(location);
+  if (value.relativePath !== undefined) parseForestRelativePath(value.relativePath);
   check(typeof value.body === "string" && (value.title === undefined || typeof value.title === "string"));
   return value as unknown as NoteRecordV1;
 }

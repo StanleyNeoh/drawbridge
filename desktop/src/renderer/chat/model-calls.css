@@ -1,20 +1,16 @@
 .wb-model-calls { display: flex; flex-direction: column; gap: 8px; }
 .wb-model-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.wb-model-toolbar input { min-width: 100px; flex: 1; }
 .wb-model-scope, .wb-model-status { color: var(--muted); }
 .wb-model-scope { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-model-split { display: grid; grid-template-columns: minmax(0, 47fr) minmax(0, 53fr); flex: 1; min-height: 0; }
-.wb-model-list, .wb-model-details { overflow: auto; min-width: 0; }
-.wb-model-details { border-inline-start: 1px solid var(--line); padding-inline: 8px 4px; }
-.wb-model-list table { width: 100%; border-collapse: collapse; table-layout: auto; text-align: left; font-size: 12px; }
-.wb-model-list th { position: sticky; top: 0; background: var(--surface); }
-.wb-model-list th, .wb-model-list td { padding: 4px; border-block-end: 1px solid var(--line); }
-.wb-model-list td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.wb-model-list td { overflow-wrap: anywhere; }
-.wb-model-list tr[data-selected] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.wb-model-list tbody tr { cursor: pointer; }
-.wb-model-call { display: block; width: 100%; padding: 0; border: 0; color: inherit; background: none; font: inherit; text-align: inherit; }
+.wb-model-split { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-height: 0; }
+.wb-model-saved-call { grid-template-columns: minmax(0, 47fr) minmax(0, 53fr); }
+.wb-model-list { display: flex; min-height: 0; min-width: 0; }
+.wb-model-list time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wb-model-details { overflow: auto; min-width: 0; }
+.wb-model-saved-call .wb-model-details { border-inline-start: 1px solid var(--line); padding-inline: 8px 4px; }
 .wb-model-destination { margin: 0 0 8px; font-weight: 650; overflow-wrap: anywhere; }
+.wb-model-usage:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; margin: 0 0 8px; }
+.wb-model-usage dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .wb-model-payload-controls { margin-block-end: 4px; }
 .wb-model-payload-controls [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .wb-model-status { margin: 8px 4px; }

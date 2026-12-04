@@ -1,0 +1,22 @@
+.wb-model-files, .wb-model-file-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.65rem;
+}
+
+.wb-model-files-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.wb-model-files-table {
+  flex: 1;
+  min-height: 0;
+}
+
+.wb-model-files-table[hidden] { display: none; }
+.wb-model-file-detail { overflow: auto; }
+.wb-model-file-detail dd { overflow-wrap: anywhere; }
+.wb-model-file-detail > button { align-self: flex-start; }

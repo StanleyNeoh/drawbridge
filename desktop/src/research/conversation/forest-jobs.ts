@@ -32,7 +32,7 @@ interface JobStore extends ResearchStore, CheatsheetStore {
 }
 
 type Target = HostOperations["chat.ask"]["input"]["target"];
-type Job = { chatId: UUID; questionId: UUID; attemptId: UUID; controller: AbortController; committing?: boolean };
+type Job = { chatId: UUID; questionId: UUID; attemptId: UUID; controller: AbortController; nativeTitle?: boolean; committing?: boolean };
 type Turn = ChatRecordV1["turns"][number];
 const uuid = () => parseUuid(randomUUID());
 const now = () => new Date().toISOString();
@@ -50,13 +50,15 @@ function inProgress(attempt: ChatAttemptV1) {
   return attempt.status === "queued" || attempt.status === "running";
 }
 
+const cleanTitle = (title: string | undefined) => title?.trim().replace(/\s+/g, " ").slice(0, 80).trimEnd();
 
 export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
   private readonly labels = new Map<UUID, { controller: AbortController; done: Promise<void> }>();
   constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider()) {}
 
-  async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope) {
+  async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope,
+    modelFile?: import("../../shared/model-files").ModelFileReference) {
     if (typeof question !== "string" || !question.trim()) throw new Error("A question is required");
     const target = typeof resourceOrTarget === "object" ? resourceOrTarget : null;
     const continuing = target?.kind === "continue" ? target.chatId : chatId;
@@ -66,7 +68,7 @@ export class ForestJobs {
       parseRasterise(question);
     }
     const sourcePage = scope?.sourcePage;
-    const turn: Turn = { question: message(question.trim()),
+    const turn: Turn = { question: { ...message(question.trim()), ...(modelFile && { modelFile }) },
       ...(sourcePage !== undefined && Number.isSafeInteger(sourcePage) && sourcePage >= 0 ? { sourcePage } : {}),
       attempt: { id: uuid(), status: "queued", startedAt: now() } };
     let chat: ChatRecordV1;
@@ -82,7 +84,7 @@ export class ForestJobs {
       let treeId = uuid();
       const parent: ChatParentV1 | null = target?.kind === "source" || target?.kind === "branch" ? target : null;
       const record = { version: 1, id, parent, turns: [turn],
-        ...(this.provider.generateLabel ? { labelOrigin: "pending" } : {}),
+        ...(this.provider.titleInAnswer || this.provider.generateLabel ? { labelOrigin: "pending" } : {}),
       } as const satisfies Omit<ChatRecordV1, "treeId">;
       if (parent?.kind === "branch") {
         const ancestor = await this.store.readChat(parseUuid(parent.anchor.chatId));
@@ -107,7 +109,8 @@ export class ForestJobs {
         }
         chat = await this.store.createChat({ ...record, treeId }, tree);
       }
-      if (chat.labelOrigin === "pending") this.generateLabel(chat);
+      const generate = this.provider.generateLabel;
+      if (chat.labelOrigin === "pending" && !this.provider.titleInAnswer && generate) this.generateLabel(chat, generate);
     }
     return this.launch(chat, turn);
   }
@@ -129,20 +132,21 @@ export class ForestJobs {
 
   private launch(chat: ChatRecordV1, turn: Turn) {
     const receipt = { chatId: chat.id, questionId: turn.question.id, attemptId: turn.attempt.id };
-    const job = { ...receipt, controller: new AbortController() };
+    const nativeTitle = chat.labelOrigin === "pending" && chat.turns[0].question.id === turn.question.id && !this.labels.has(chat.id);
+    const job = { ...receipt, controller: new AbortController(), nativeTitle };
     this.active.set(job.attemptId, job);
     void this.run(job, chat).catch(() => console.error("Could not persist the mock job outcome"))
       .finally(() => this.active.delete(job.attemptId));
     return receipt;
   }
 
-  private generateLabel(chat: ChatRecordV1) {
+  private generateLabel(chat: ChatRecordV1, generate: NonNullable<ModelProvider["generateLabel"]>) {
     const controller = new AbortController();
     const done = (async () => {
       let generated: string | undefined;
       try {
-        const reply = await this.provider.generateLabel!(chat.turns[0].question.text, controller.signal, { id: chat.id, label: chatTitle(chat) });
-        generated = reply?.trim().replace(/\s+/g, " ").slice(0, 80).trimEnd();
+        const reply = await generate.call(this.provider, chat.turns[0].question.text, controller.signal, { id: chat.id, label: chatTitle(chat) });
+        generated = cleanTitle(reply);
       } catch { /* The saved first question already supplies a label. */ }
       await this.store.updateChat(chat.id, old => {
         const current = currentChat(old);
@@ -184,16 +188,23 @@ export class ForestJobs {
     }
   }
 
-  private async transition(job: Job, change: (attempt: ChatAttemptV1) => ChatAttemptV1) {
+  private async transition(job: Job, change: (attempt: ChatAttemptV1) => ChatAttemptV1, title?: string) {
     return this.store.updateChat(job.chatId, old => {
       const chat = currentChat(old);
-      return { ...chat, turns: chat.turns.map(turn => {
+      let finishTitle = false;
+      const turns = chat.turns.map(turn => {
         if (turn.question.id !== job.questionId || turn.attempt.id !== job.attemptId || !inProgress(turn.attempt)) return turn;
         const attempt = job.controller.signal.aborted
           ? { ...turn.attempt, status: "canceled" as const, finishedAt: now() }
           : change(turn.attempt);
+        finishTitle = Boolean(job.nativeTitle) && !inProgress(attempt);
         return { ...turn, attempt };
-      }) };
+      });
+      if (finishTitle && chat.labelOrigin === "pending") {
+        const label = job.controller.signal.aborted ? undefined : cleanTitle(title);
+        return { ...chat, turns, label, labelOrigin: label ? "generated" : undefined };
+      }
+      return { ...chat, turns };
     });
   }
 
@@ -202,6 +213,7 @@ export class ForestJobs {
       const running = await this.transition(job, attempt => ({ ...attempt, status: "running" }));
       if (!running.turns.some(turn => turn.attempt.id === job.attemptId && turn.attempt.status === "running")) return;
       const { request, messages, research } = await this.requestFor(chat, job);
+      if (job.nativeTitle && running.labelOrigin === "pending") request.includeTitle = true;
       if (job.controller.signal.aborted) return;
       job.controller.signal.throwIfAborted();
       const inspect = async (snapshot: ChatRequestSnapshot, received = false) => {
@@ -250,10 +262,11 @@ export class ForestJobs {
           return { ...base, status: "completed", answer };
         }
         return { ...base, ...reply };
-      });
+      }, reply.status === "completed" ? reply.answer.title : undefined);
     } catch (error) {
       const question = chat.turns.find(turn => turn.question.id === job.questionId)?.question.text ?? "";
-      const statusMessage = isRasterise(question) ? "Could not save cheatsheet. " + (error instanceof Error ? error.message : "Try again.") : undefined;
+      const statusMessage = isRasterise(question) ? "Could not save cheatsheet. " + (error instanceof Error ? error.message : "Try again.")
+        : error instanceof Error && error.name === "UnavailableModelFile" ? error.message : undefined;
       await this.transition(job, attempt => ({ ...attempt, status: "failed", code: "unavailable", finishedAt: now(), statusMessage }));
     }
   }
@@ -264,14 +277,17 @@ export class ForestJobs {
     const signal = job.controller.signal;
     const origin = { id: chat.id, label: chatTitle(chat) };
     const hostedHistory: NonNullable<ChatProviderRequest["hostedHistory"]> = [];
+    let title: string | undefined;
     for (let round = 0; round <= 4; round++) {
       signal.throwIfAborted();
       const reply = await answer.call(this.provider, {
         ...request,
+        ...(round > 0 && { includeTitle: false }),
         ...(research.history.skipped.length ? { contextStatus: research.history.skipped } : {}),
         ...(hostedHistory.length ? { hostedHistory } : {}),
       }, signal, inspect, origin);
       if (reply.status !== "completed") return reply;
+      if (!round) title = reply.answer.title;
       if (reply.answer.web) {
         research.history.searches.push(...reply.answer.web.searches);
         (research.history.webActivity ??= []).push(...reply.answer.web.activity);
@@ -279,7 +295,7 @@ export class ForestJobs {
       const toolCalls = reply.answer.research?.toolCalls ?? [];
       if (toolCalls.some(call => !request.research.tools.includes(call.name))) throw new Error("The model returned a disabled tool.");
       const calls = toolCalls.filter(call => call.name === expandSourceContext.name);
-      if (!calls.length) return reply;
+      if (!calls.length) return title ? { ...reply, answer: { ...reply.answer, title } } : reply;
       if (round === 4) break;
       if (reply.answer.hostedContinuation) hostedHistory.push(reply.answer.hostedContinuation);
       const seen = new Set(research.history.skipped);
@@ -338,6 +354,7 @@ export class ForestJobs {
     }
     const messages: ProviderMessage[] = history.map(({ role, record, selection }, i) => ({ role,
       text: selection ? focused(record.text, selection) : record.text,
+      ...(role === "user" && record.modelFile && { modelFile: record.modelFile }),
       ...(i < history.length - 1 ? { messageRef: "msg-" + (i + 1) } : {}),
     }));
     const refs = new Map<string, MessageEvidence>();
@@ -345,9 +362,12 @@ export class ForestJobs {
       const ref = messages[i].messageRef;
       if (ref) refs.set(ref, item);
     }
-    return { request: { messages, evidence: research.payload,
+    const request: ChatProviderRequest & { research: NonNullable<ChatProviderRequest["research"]> } = {
+      messages, evidence: research.payload,
       research: { kind, source, ...(conversationContextMode && { conversationContextMode }),
-        tools: enabledTools(kind, manifest.settings.toolPreferences) } }, messages: refs, research };
+        tools: enabledTools(kind, manifest.settings.toolPreferences) },
+    };
+    return { request, messages: refs, research };
   }
 }
 
@@ -356,14 +376,14 @@ function validateSource(anchor: SourceAnchorV1, resource: ResourceRecord, conten
   if (anchor.kind === "markdown-text") {
     if (typeof content !== "string" || !validRange(content, anchor.text)) throw new Error("Invalid Markdown passage");
   } else {
-    if (resource.kind !== "pdf" || !Number.isInteger(anchor.pageIndex) || anchor.pageIndex < 0) throw new Error("Invalid PDF page");
+    if ("pageIndex" in anchor && (resource.kind !== "pdf" || !Number.isInteger(anchor.pageIndex) || anchor.pageIndex < 0)) throw new Error("Invalid PDF page");
     if (anchor.kind === "pdf-text") {
       if (!anchor.extractionVersion || !anchor.text.quote || !Number.isInteger(anchor.text.from) || anchor.text.from < 0
         || anchor.text.to !== anchor.text.from + anchor.text.quote.length) throw new Error("Invalid PDF passage");
-    } else if (anchor.kind === "pdf-region") {
+    } else {
       parseUuid(anchor.screenshotId);
       const { x, y, width, height } = anchor.region;
       if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1 || y + height > 1) throw new Error("Invalid PDF region");
-    } else throw new Error("Unknown source anchor");
+    }
   }
 }

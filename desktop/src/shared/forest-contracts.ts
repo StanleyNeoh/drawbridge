@@ -39,7 +39,7 @@ export function parseDocumentRevision(value: unknown): DocumentRevision {
 }
 
 export interface ResourceRef {
-  kind: "pdf" | "markdown";
+  kind: "pdf" | "markdown" | "image";
   resourceId: UUID;
   relativePath: ForestRelativePath;
 }
@@ -50,15 +50,18 @@ export function parseResourceRef(value: unknown): ResourceRef {
     throw new Error("Expected a resource reference");
   }
   const { kind } = value;
-  if (kind !== "pdf" && kind !== "markdown") throw new Error("Unsupported resource kind");
+  if (kind !== "pdf" && kind !== "markdown" && kind !== "image") throw new Error("Unsupported resource kind");
   const relativePath = parseForestRelativePath(value.relativePath);
-  const extension = kind === "pdf" ? /\.pdf$/i : /\.(?:md|markdown)$/i;
+  const extension = kind === "pdf" ? /\.pdf$/i : kind === "markdown" ? /\.(?:md|markdown)$/i : /\.(?:png|jpe?g|webp|gif)$/i;
   if (!extension.test(relativePath)) throw new Error("Resource kind does not match its file extension");
   return { kind, resourceId: parseUuid(value.resourceId), relativePath };
 }
 
 export interface ResourceRecord extends ResourceRef {
   revision: DocumentRevision;
+  parent?: ForestNodeRef;
+  anchor?: PassageAnchorV1;
+  title?: string;
   // Keep the identity of an explicitly deleted source for saved research.
   deleted?: true;
 }
@@ -137,7 +140,16 @@ export interface WholeAnswerAnchorV1 {
   revision: DocumentRevision;
 }
 
-export type SourceAnchorV1 = MarkdownAnchorV1 | PdfTextAnchorV1 | PdfRegionAnchorV1;
+export interface ImageRegionAnchorV1 {
+  version: 1;
+  kind: "image-region";
+  source: ResourceRef & { kind: "image" };
+  revision: DocumentRevision;
+  region: PdfRegionAnchorV1["region"];
+  screenshotId: UUID;
+}
+
+export type SourceAnchorV1 = MarkdownAnchorV1 | PdfTextAnchorV1 | PdfRegionAnchorV1 | ImageRegionAnchorV1;
 export type PassageAnchorV1 = SourceAnchorV1 | ChatTextAnchorV1 | WholeAnswerAnchorV1;
 export type DeletionTarget = PassageAnchorV1 | { kind: "conversation" | "note" | "highlight"; id: string };
 export type ChatParentV1 =
@@ -145,13 +157,14 @@ export type ChatParentV1 =
   | { kind: "branch"; anchor: ChatTextAnchorV1 };
 
 export type AttemptStatus = "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
-export type ProviderFailure = "timeout" | "invalid-key" | "rate-limit" | "unavailable";
+export type ProviderFailure = "timeout" | "invalid-key" | "rate-limit" | "content-filter" | "unavailable";
 
 export interface ChatMessage {
   id: UUID;
   text: string;
   revision: DocumentRevision;
   createdAt: string;
+  modelFile?: import("./model-files").ModelFileReference;
 }
 
 export interface ResearchScope {
@@ -168,9 +181,9 @@ export type EvidenceSource =
   | { id: string; kind: "web"; title: string; url: string; excerpt: string; reportedQuote?: string; section?: string };
 
 export type WebToolStatus = "dispatched" | "completed" | "failed";
-export interface WebPage { url: string; title: string; snippet?: string }
+export interface WebPage { url: string; title: string; snippet?: string; imageUrl?: string }
 export type WebActivity =
-  | { kind: "search"; status: WebToolStatus; queries: string[]; hits: WebPage[] }
+  | { kind: "search"; status: WebToolStatus; queries: string[]; hits: WebPage[]; imageSearch?: true }
   | { kind: "open" | "find"; status: WebToolStatus; page: WebPage; pattern?: string };
 
 export function webUrl(value: unknown): value is string {
@@ -194,7 +207,7 @@ export interface ChatRequestSnapshot {
   callId?: string;
   calledAt?: number;
   provider: "deepseek" | "mock";
-  endpoint?: "responses";
+  endpoint?: "responses" | "beta/completions" | "beta/chat/completions" | "anthropic/v1/messages";
   purpose?: "web-tool" | "citation-resolution" | "hosted-answer" | "local-citations" | "citation-clarification";
   prompt: string;
   body: Record<string, unknown>;
@@ -220,10 +233,28 @@ export interface ChatRecordV1 {
   turns: Array<{ question: ChatMessage; attempt: ChatAttemptV1; sourcePage?: number; scope?: ResearchScope }>;
 }
 
+export type ForestNodeRef = { kind: "chat" | "markdown" | "pdf" | "image"; id: UUID };
+export function parseForestNodeRef(input: unknown): ForestNodeRef {
+  if (!input || typeof input !== "object" || !("kind" in input) || !("id" in input) ||
+      (input.kind !== "chat" && input.kind !== "markdown" && input.kind !== "pdf" && input.kind !== "image")) {
+    throw new Error("Invalid forest node reference");
+  }
+  return { kind: input.kind, id: parseUuid(input.id) };
+}
+export type ForestChildSummary = ForestNodeRef & {
+  title: string;
+  metaPath: string;
+  filename?: string;
+  anchor?: PassageAnchorV1;
+};
+export type ForestLinks = Record<string, ForestChildSummary[]>;
+
 export interface NoteRecordV1 {
   version: 1;
   id: UUID;
-  anchor: PassageAnchorV1;
+  anchor?: PassageAnchorV1;
+  parent?: ForestNodeRef;
+  relativePath?: ForestRelativePath;
   title?: string;
   body: string;
 }
@@ -269,12 +300,17 @@ export interface TreeRecordV1 {
   carriedApproval?: Extract<SearchApproval, { kind: "tree" }>;
 }
 
+export type ForestRootEntry =
+  | { kind: "file" | "folder"; relativePath: string }
+  | { kind: "chat" | "pdf" | "markdown" | "image"; id: UUID };
+
 export interface ForestManifestV1 {
   version: 1;
   id: UUID;
   settings: ForestSettings;
   resources: ResourceRecord[];
   trees: TreeRecordV1[];
+  children?: ForestRootEntry[];
 }
 
 export function chatLink(chatId: UUID): string {

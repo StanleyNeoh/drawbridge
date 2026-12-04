@@ -42,7 +42,18 @@ export const maximumContextItems = 24;
 export interface ResearchResult { history: EvidenceHistory; payload: ProviderEvidence[] }
 export const emptyResearch = (): ResearchResult => ({ history: { sources: [], skipped: [], searches: [], citations: [] }, payload: [] });
 
-const sourceRetrieval = { markdown: retrieveMarkdown, pdf: retrievePdf } satisfies Record<ResourceRecord["kind"], (input: SourceInput) => Promise<void>>;
+const sourceRetrieval = {
+  markdown: retrieveMarkdown,
+  pdf: retrievePdf,
+  async image({ store, result, original, signal }: SourceInput) {
+    if (original?.kind !== "image-region") return;
+    const bytes = await store.readScreenshot(original.screenshotId);
+    signal.throwIfAborted();
+    const id = "source-" + (result.payload.length + 1);
+    result.history.sources.push({ id, kind: "local", anchor: original });
+    result.payload.push({ id, kind: "image", mimeType: "image/png", bytes });
+  },
+} satisfies Record<ResourceRecord["kind"], (input: SourceInput) => Promise<void>>;
 
 export async function retrieve(store: ResearchStore, result: ResearchResult, file: ResourceRecord, original: SourceAnchorV1 | undefined,
   limit: ContextLimit, question: string, signal: AbortSignal, pages?: PageWindow, sourcePage = 0, expansion?: ResearchSourceExpansion, root?: EffectiveSourceContext) {
@@ -51,8 +62,8 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
     root.mode === "all-pages" && !expansion;
   const nextId = () => "source-" + (result.payload.length + 1);
   function add(anchor: SourceAnchorV1, lines?: [number, number], readable?: string, modelText?: string, heading?: string) {
-    if (anchor.kind === "pdf-region") return;
-    if (result.history.sources.some(item => item.kind === "local" && item.anchor.kind !== "pdf-region" &&
+    if (!("text" in anchor)) return;
+    if (result.history.sources.some(item => item.kind === "local" && "text" in item.anchor &&
       item.anchor.source.resourceId === anchor.source.resourceId && item.anchor.revision === anchor.revision &&
       item.anchor.text.from <= anchor.text.from && item.anchor.text.to >= anchor.text.to &&
       (item.anchor.kind === "pdf-text" ? anchor.kind === "pdf-text" && item.anchor.pageIndex === anchor.pageIndex : anchor.kind === "markdown-text"))) return;

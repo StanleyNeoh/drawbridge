@@ -952,8 +952,10 @@ try {
   assert.ok(readdirSync(folder,{recursive:true}).some(file => file.endsWith(".png")));
   const explorer = page.getByRole("navigation",{name:"Research forest"});
   await button(explorer,"Note · Return to this exact passage.").click();
-  await page.getByLabel("Note title").fill("Follow-up anchor");
-  await button(page,"Save note").click();
+  const sourceLink = button(page, "Go to anchored source");
+  const note = page.locator(".wb-markdown-panel:visible").filter({ has: sourceLink });
+  await note.locator(".cm-content").fill("Follow-up anchor");
+  await note.locator(".cm-content").getByText("Follow-up anchor", { exact: true }).waitFor();
   await button(explorer,"This PDF passage").click({button:"right"});
   await page.getByRole("menuitem",{name:"Delete conversation"}).click();
   const confirm=page.getByRole("dialog",{name:"Confirm deletion"});
@@ -989,7 +991,7 @@ try {
     const phrase=await firstPage.evaluate(layer=>layer.textContent.match(/\b\w*(?:ffi|fi|fl|ﬁ|ﬂ)\w*\b/i)?.[0]);
     assert.ok(phrase,"Expected an fi/fl word in the research paper");
     assert.equal(await selectPhrase(firstPage,phrase),phrase);
-    await annotate(page,"Add note");
+    await annotate(page,"Add note","Revisit this abstract phrase.");
     console.log("Verified published-paper abstract, immediate explanation and selection in",phrase);
   } else console.log("Published-paper check skipped; see fixtures/windows/README.md for the pinned PDF.");
   await button(page,"ligature.pdf").click();
@@ -999,7 +1001,7 @@ try {
   await button(ligature,"Ask about source").and(ligature.locator("button:enabled")).waitFor();
   assert.equal((await selectText(word,0,8)).normalize("NFKC"),"office");
   await ligature.locator(".wb-active-mark").first().waitFor();
-  await annotate(page,"Add note");
+  await annotate(page,"Add note","Check the ligature in this word.");
   await verifyBackground(page);
   const navigation=page.getByRole("navigation",{name:"Research forest"});
   await button(navigation,"Follow-up branch").click();

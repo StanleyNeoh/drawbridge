@@ -1,13 +1,13 @@
 import type { ForestSession } from "../chat/conversation";
 import type { ToolName } from "../../shared/tools";
-import { modelCatalog, type ModelProviderId, type ModelStatus } from "../../shared/model-catalog";
-import { setButtonIcon } from "../workbench/elements";
+import { isModelProtocol, modelCatalog, modelProtocols, type ModelProviderId, type ModelStatus } from "../../shared/model-catalog";
+import { button, element, setButtonIcon } from "../workbench/elements";
 import { workbenchPanel } from "../workbench/workbench-panel";
 import { mountNodeSettings } from "./tools";
 
 const providers = Object.entries(modelCatalog) as Array<[ModelProviderId, typeof modelCatalog[ModelProviderId]]>;
 
-export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "clearModelKey" | "researchSettings">,
+export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "clearModelKey" | "researchSettings" | "getDeepSeekAccountDetails" | "onModelFilesAccountChanged">,
   openToolDocumentation: (name: ToolName) => void) {
   const template = document.querySelector<HTMLTemplateElement>("#settings-template")!;
   const frame = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
@@ -34,6 +34,21 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   const providerSelect = modelForm.querySelector<HTMLSelectElement>("#model-provider")!;
   const modelSelect = modelForm.querySelector<HTMLSelectElement>("#chat-model")!;
   const keySettings = modelForm.querySelector<HTMLElement>(".model-key-settings")!;
+  const safety = element("input");
+  safety.type = "checkbox";
+  const safetyField = element("label");
+  safetyField.append(safety, document.createTextNode(" DeepSeek content safety review"));
+  keySettings.after(safetyField);
+  const protocol = element("select");
+  protocol.append(...Object.entries(modelProtocols).map(([id, title]) => new Option(title, id)));
+  const protocolField = element("label");
+  protocolField.append(document.createTextNode("DeepSeek protocol "), protocol);
+  safetyField.after(protocolField);
+  const clientContext = element("input");
+  clientContext.type = "checkbox";
+  const contextField = element("label");
+  contextField.append(clientContext, document.createTextNode(" Share date and app language with DeepSeek"));
+  protocolField.after(contextField);
   const keyInput = modelForm.querySelector<HTMLInputElement>("#model-key")!;
   const clear = modelForm.querySelector<HTMLButtonElement>("#clear-model-key")!;
   const save = modelForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -44,6 +59,46 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   let modelSettings: ModelStatus = { model: "mock", hasKey: false };
   let modelLoaded = false;
   let modelBusy = false;
+  let accountRequest = 0;
+  let accountBusy = false;
+  const accountSummary = element("section");
+  const accountRefresh = button("Refresh DeepSeek account", () => void loadAccount());
+  const accountStatus = element("output");
+  const accountModels = element("ul");
+  accountSummary.append(accountRefresh, accountStatus, accountModels);
+  modelForm.after(accountSummary);
+  const format = new Intl.NumberFormat();
+  async function loadAccount() {
+    const request = ++accountRequest;
+    accountBusy = true;
+    updateModelControls();
+    accountStatus.textContent = "Loading DeepSeek account…";
+    accountModels.replaceChildren();
+    try {
+      const details = await host.getDeepSeekAccountDetails();
+      if (request !== accountRequest) return;
+      const balances = details.balances.map(balance => `${balance.currency} ${balance.total}`).join(", ");
+      accountStatus.textContent = [details.available ? "Account available" : "Account balance unavailable", balances]
+        .filter(Boolean).join(" · ");
+      for (const model of details.models) {
+        const description = [model.label, model.inputs?.join(", "),
+          model.contextWindow && `${format.format(model.contextWindow)} context tokens`,
+          model.maxOutputTokens && `${format.format(model.maxOutputTokens)} output tokens`].filter(Boolean).join(" · ");
+        accountModels.append(element("li", undefined, description));
+      }
+    } catch (error) {
+      if (request === accountRequest) accountStatus.textContent = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (request === accountRequest) { accountBusy = false; updateModelControls(); }
+    }
+  }
+  host.onModelFilesAccountChanged(() => {
+    accountRequest++;
+    accountBusy = false;
+    accountStatus.textContent = "";
+    accountModels.replaceChildren();
+    updateModelControls();
+  });
 
   function showProvider() {
     const provider = modelCatalog[providerSelect.value as ModelProviderId];
@@ -51,17 +106,26 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
     if (provider.models.some(model => model.id === modelSettings.model)) modelSelect.value = modelSettings.model;
     keyInput.value = "";
     keySettings.hidden = !provider.requiresKey;
+    safetyField.hidden = providerSelect.value !== "deepseek";
+    protocolField.hidden = safetyField.hidden;
+    contextField.hidden = safetyField.hidden || protocol.value === "responses";
     keyInput.required = provider.requiresKey && !modelSettings.hasKey;
     keyInput.placeholder = modelSettings.hasKey ? "Saved on this device" : "";
     clear.hidden = !provider.requiresKey || !modelSettings.hasKey;
   }
   function showSavedModel(settings: ModelStatus) {
     modelSettings = settings;
+    safety.checked = settings.safetyCheck ?? false;
+    protocol.value = settings.protocol ?? "openai";
+    clientContext.checked = settings.clientContext ?? false;
     providerSelect.value = providers.find(([, provider]) => provider.models.some(model => model.id === settings.model))![0];
     showProvider();
   }
   function updateModelControls() {
-    for (const control of [providerSelect, modelSelect, keyInput, clear, save]) control.disabled = modelBusy || !modelLoaded;
+    for (const control of [providerSelect, modelSelect, keyInput, safety, protocol, clientContext, clear, save]) control.disabled = modelBusy || !modelLoaded;
+    accountSummary.hidden = providerSelect.value !== "deepseek" || !modelSettings.hasKey;
+    accountRefresh.disabled = modelBusy || accountBusy || !modelLoaded;
+    contextField.hidden = protocolField.hidden || protocol.value === "responses";
   }
   showSavedModel(modelSettings);
   updateModelControls();
@@ -69,15 +133,18 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
     showSavedModel(settings);
     modelLoaded = true;
   }).catch(() => { modelStatus.value = "Could not read model settings."; }).finally(updateModelControls);
-  providerSelect.addEventListener("change", () => { showProvider(); modelStatus.value = ""; });
+  providerSelect.addEventListener("change", () => { showProvider(); updateModelControls(); modelStatus.value = ""; });
   modelSelect.addEventListener("change", () => { modelStatus.value = ""; });
+  protocol.addEventListener("change", () => { updateModelControls(); modelStatus.value = ""; });
   modelForm.addEventListener("submit", async event => {
     event.preventDefault();
     if (modelBusy || !modelLoaded) return;
     modelBusy = true;
     updateModelControls();
     try {
-      showSavedModel(await host.setModel(modelSelect.value, keySettings.hidden ? "" : keyInput.value));
+      showSavedModel(await host.setModel(modelSelect.value, keySettings.hidden ? "" : keyInput.value,
+        safetyField.hidden ? undefined : safety.checked, !protocolField.hidden && isModelProtocol(protocol.value) ? protocol.value : undefined,
+        contextField.hidden ? undefined : clientContext.checked));
       modelStatus.value = modelSelect.selectedOptions[0].label + " is active.";
     } catch (error) { modelStatus.value = String(error); }
     finally {

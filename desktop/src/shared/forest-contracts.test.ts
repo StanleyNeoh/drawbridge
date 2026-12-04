@@ -150,9 +150,10 @@ test("forest records, links, and anchor passages survive a copy to a different p
       { role: "user", text: nested.turns[0].question.text },
     ], branchAnswerFixture.request.messages);
     assert.deepEqual(notes[0].anchor, primary.parent.anchor);
-    assert.ok(notes[1].anchor.kind === "pdf-text");
-    assert.equal(notes[1].anchor.text.quote, "compounded growth");
-    assert.equal(notes[1].anchor.revision, manifest.resources[2].revision);
+    const missingSource = notes[1].anchor;
+    assert.ok(missingSource?.kind === "pdf-text");
+    assert.equal(missingSource.text.quote, "compounded growth");
+    assert.equal(missingSource.revision, manifest.resources[2].revision);
   } finally {
     await rm(cleanupTarget, { recursive: true, force: true });
   }

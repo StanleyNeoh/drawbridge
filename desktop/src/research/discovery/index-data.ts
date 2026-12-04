@@ -1,7 +1,8 @@
-import type { ChatRecordV1, ForestManifestV1, PassageAnchorV1, UUID } from "../../shared/forest-contracts";
+import type { ChatRecordV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, UUID } from "../../shared/forest-contracts";
+import type { ImageRecord } from "../../shared/image-records";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 
-type Snapshot = { forest: ForestManifestV1; chats: ChatRecordV1[]; availableResourceIds: string[] };
+type Snapshot = { forest: ForestManifestV1; chats: ChatRecordV1[]; availableResourceIds: string[]; images?: ImageRecord[]; notes?: NoteRecordV1[] };
 export type MatchKind = "Tree title" | "Chat title" | "Opening question" | "Question" | "Answer" | "Excerpt";
 export type SearchMatch = {
   treeId: string; resourceId?: string; unavailable: boolean; kind: MatchKind;
@@ -13,7 +14,7 @@ export function searchForest(session: Snapshot, query: string, resourceId = "", 
   const needle = query.trim();
   const matches: SearchMatch[] = [];
   if (!needle) return matches;
-  const available = new Set(session.availableResourceIds);
+  const available = new Set([...session.availableResourceIds, ...(session.images ?? []).map(image => image.id)]);
   const chats = new Map<string, ChatRecordV1[]>(session.forest.trees.map(tree => [tree.id, []]));
   for (const chat of session.chats) chats.get(chat.treeId)?.push(chat);
   for (const tree of session.forest.trees) {
@@ -58,6 +59,7 @@ export function forestGraph(session: Omit<Snapshot, "chats"> & { chats: (ChatRec
   const nodes = [
     ...session.forest.resources.map(file => ({ id: file.resourceId, kind: file.kind,
       label: file.relativePath, unavailable: !available.has(file.resourceId) })),
+    ...(session.images ?? []).map(image => ({ id: image.id, kind: image.kind, label: image.title ?? image.relativePath, unavailable: false })),
     ...session.chats.map(chat => ({ id: chat.id, kind: "chat", label: chatTitle(chat), unavailable: false })),
   ];
   const ids = new Set<string>(nodes.map(node => node.id));
@@ -68,6 +70,17 @@ export function forestGraph(session: Omit<Snapshot, "chats"> & { chats: (ChatRec
     const source = parent?.kind === "source" ? parent.anchor.source.resourceId : parent?.kind === "branch" ? parent.anchor.chatId
       : root && root.kind !== "chat" ? root.resourceId : undefined;
     if (source && ids.has(source)) edges.push({ source, target: chat.id, label: parent?.kind === "branch" ? "Branch" : "Source", anchor: parent?.anchor });
+  }
+  for (const note of session.notes ?? []) {
+    const source = note.parent?.id ?? (note.anchor && ("source" in note.anchor ? note.anchor.source.resourceId : note.anchor.chatId));
+    if (source && ids.has(source) && ids.has(note.id)) edges.push({ source, target: note.id, label: "Note", anchor: note.anchor });
+  }
+  for (const file of session.forest.resources) {
+    if (!file.parent || !ids.has(file.parent.id) || edges.some(edge => edge.target === file.resourceId && edge.source === file.parent?.id)) continue;
+    edges.push({ source: file.parent.id, target: file.resourceId, label: "Attached", anchor: file.anchor });
+  }
+  for (const image of session.images ?? []) if (image.parent && ids.has(image.parent.id)) {
+    edges.push({ source: image.parent.id, target: image.id, label: "Attached", anchor: image.anchor });
   }
   for (const link of links) if (ids.has(link.chatId) && ids.has(link.resourceId)) {
     edges.push({ source: link.chatId, target: link.resourceId, label: "Cheatsheet" });

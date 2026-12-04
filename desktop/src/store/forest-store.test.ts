@@ -40,8 +40,8 @@ test("folder relocation replays after a rename and preserves path boundaries and
   const target = `archive/${file.relativePath}`;
   const saved = before.chats.find(chat => chat.parent?.kind === "source" && chat.parent.anchor.source.resourceId === file.resourceId)!;
   const tree = before.forest.trees.find(tree => tree.id === saved.treeId)!;
-  const note = before.notes.find(item => "source" in item.anchor && item.anchor.source.resourceId === file.resourceId)!;
-  const highlight = await store.addHighlight(note.anchor);
+  const note = before.notes.find(item => item.anchor && "source" in item.anchor && item.anchor.source.resourceId === file.resourceId)!;
+  const highlight = await store.addHighlight(note.anchor!);
   await store.updateResearchSettings(null, { exclusions: { resourceIds: [], directories: [parseForestRelativePath("readings")] } });
   await assert.rejects(store.moveEntry("readings", "readings", "folder"));
   await mkdir(join(root, "archive", "readings"));
@@ -58,7 +58,8 @@ test("folder relocation replays after a rename and preserves path boundaries and
   assert.equal((await reopened.readTree(tree.id)).id, tree.id);
   const chat = await reopened.readChat(saved.id);
   const savedNote = await reopened.readNote(note.id);
-  const savedMark = await reopened.readAnchor(highlight.id);
+  const savedMark = JSON.parse(await readFile(join(root, ".meta", "anchors-v1-backup", highlight.id + ".json"), "utf8"));
+  assert.deepEqual(after.anchors, []);
   for (const anchor of [chat.parent?.anchor, savedNote.anchor, savedMark.anchor]) {
     assert.ok(anchor && "source" in anchor);
     assert.equal(anchor.source.relativePath, target);
@@ -156,7 +157,11 @@ test("folder deletion detects nested edits and recovers while preserving saved r
   const reopened = await ForestStore.open(root);
   const after = await reopened.explorerSnapshot();
   assert.deepEqual(after.chats.find(item => item.id === chat.id)?.location, { kind: "standalone", folder: "" });
-  assert.deepEqual(after.notes, before.notes);
+  assert.deepEqual(after.notes.map(({ relativePath, ...note }) => note), before.notes.map(({ relativePath, ...note }) => note));
+  for (const note of after.notes) {
+    assert.ok(note.relativePath?.startsWith("_Recovered notes_childrens/"));
+    assert.equal(await readFile(join(root, note.relativePath!), "utf8"), note.body);
+  }
   assert.deepEqual(after.chats.filter(item => item.id !== chat.id), before.chats.filter(item => item.id !== chat.id));
   await assert.rejects(reopened.readResource(nested.resourceId), /deleted/);
   const replacement = after.forest.resources.find(item => item.relativePath === nested.relativePath && !item.deleted)!;
@@ -166,12 +171,144 @@ test("folder deletion detects nested edits and recovers while preserving saved r
   assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-")));
 });
 
+test("opening a legacy forest moves intact conversations into the metadata chat folder", async () => {
+  const { root, parent } = await temporary();
+  const legacy = join(root, ".chats");
+  const records = await readdir(legacy);
+  const originals = await Promise.all(records.map(file => readFile(join(legacy, file))));
+  const first = await ForestStore.open(root);
+  assert.equal((await first.snapshot()).chats.length, records.length);
+  await assert.rejects(readdir(legacy), { code: "ENOENT" });
+  for (const [index, file] of records.entries()) {
+    assert.deepEqual(await readFile(join(root, ".meta", "chat", file)), originals[index]);
+  }
+  const copied = join(parent, "Migrated forest copy");
+  await cp(root, copied, { recursive: true });
+  const reopened = await ForestStore.open(copied);
+  assert.deepEqual(await reopened.chatSummaries(), await first.chatSummaries());
+});
+
+test("resource metadata owns file locations and rebuilds the path and root indexes", async () => {
+  const { root } = await temporary(false);
+  await writeFile(join(root, "topic.md"), "# Topic");
+  await mkdir(join(root, "Readings"));
+  await mkdir(join(root, "_private"));
+  const store = await ForestStore.open(root);
+  const opened = await store.explorerSnapshot();
+  const [resource] = opened.forest.resources;
+  const metadata = `.meta/markdown/${resource.resourceId}.json`;
+  const index = join(root, ".meta", "markdown", "index.json");
+  const manifest = JSON.parse(await readFile(join(root, ".meta", "forest.json"), "utf8"));
+  assert.deepEqual(manifest.resources, [{ resourceId: resource.resourceId, kind: "markdown" }]);
+  assert.deepEqual(manifest.children, [
+    { relativePath: "Readings", kind: "folder" },
+    { id: resource.resourceId, kind: "markdown" },
+  ]);
+  assert.deepEqual(JSON.parse(await readFile(index, "utf8")), {
+    "topic.md": { id: resource.resourceId, metaPath: metadata },
+  });
+  await store.moveEntry("topic.md", "Readings", "file");
+  await writeFile(index, "{");
+  await writeFile(join(root, ".meta", "links.json"), "{");
+  const moved = await store.explorerSnapshot();
+  assert.equal(moved.forest.resources[0].resourceId, resource.resourceId);
+  assert.equal(JSON.parse(await readFile(join(root, metadata), "utf8")).relativePath, "Readings/topic.md");
+  assert.deepEqual(JSON.parse(await readFile(index, "utf8")), {
+    "Readings/topic.md": { id: resource.resourceId, metaPath: metadata },
+  });
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".meta", "links.json"), "utf8")), {});
+});
+
+test("links rebuild PDF and image children and their anchors from authoritative records", async () => {
+  const { root } = await temporary(false);
+  await writeFile(join(root, "parent.md"), "Text.");
+  await writeFile(join(root, "child.pdf"), "%PDF-1.7\n");
+  await writeFile(join(root, "chart.png"), Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XOW5CYII=", "base64",
+  ));
+  const store = await ForestStore.open(root);
+  const snapshot = await store.explorerSnapshot();
+  const source = snapshot.forest.resources.find(item => item.kind === "markdown")!;
+  const pdf = snapshot.forest.resources.find(item => item.kind === "pdf")!;
+  const [image] = snapshot.images;
+  const parent = { kind: "markdown", id: source.resourceId } as const;
+  const anchor = { version: 1, kind: "markdown-text", revision: source.revision,
+    source: { kind: source.kind, resourceId: source.resourceId, relativePath: source.relativePath },
+    text: { from: 0, to: 4, quote: "Text", prefix: "", suffix: "." } };
+  const pdfPath = `.meta/pdf/${pdf.resourceId}.json`;
+  const imagePath = `.meta/images/${image.id}.json`;
+  for (const path of [pdfPath, imagePath]) {
+    const previous = JSON.parse(await readFile(join(root, path), "utf8"));
+    await writeFile(join(root, path), JSON.stringify({ ...previous, parent, anchor }));
+  }
+  await writeFile(join(root, ".meta/links.json"), "{");
+
+  const reopened = await ForestStore.open(root);
+  const next = await reopened.explorerSnapshot();
+  assert.deepEqual(next.forest.children, [parent]);
+  const children = next.links[parent.id];
+  assert.deepEqual(children.map(({ id, kind, metaPath, anchor }) => ({ id, kind, metaPath, anchor })), [
+    { id: pdf.resourceId, kind: "pdf", metaPath: pdfPath, anchor },
+    { id: image.id, kind: "image", metaPath: imagePath, anchor },
+  ]);
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".meta/links.json"), "utf8"))[parent.id], children);
+});
+
+test("legacy storage does not commit its version before rebuilding the relationship index", async () => {
+  const { root } = await temporary();
+  const path = join(root, ".meta/forest.json");
+  const original = await readFile(path, "utf8");
+  const notes = (await readdir(join(root, ".meta/notes"))).map(name => name.replace(/\.json$/, "")).sort();
+  assert.equal(JSON.parse(original).version, 1);
+  const write = ForestFiles.prototype.write;
+  ForestFiles.prototype.write = function (name, ...args) {
+    if (this.root === root && name === ".meta/links.json") return Promise.reject(new Error("Interrupted link index write"));
+    return write.call(this, name, ...args);
+  };
+  try {
+    await assert.rejects(ForestStore.open(root), /Interrupted link index write/);
+  } finally { ForestFiles.prototype.write = write; }
+  assert.equal(JSON.parse(await readFile(path, "utf8")).version, 1);
+  assert.equal(await readFile(join(root, ".meta/forest.v1.bak"), "utf8"), original);
+
+  const recovered = await ForestStore.open(root);
+  const snapshot = await recovered.explorerSnapshot();
+  assert.equal(JSON.parse(await readFile(path, "utf8")).version, 2);
+  assert.equal(await readFile(join(root, ".meta/forest.v1.bak"), "utf8"), original);
+  assert.deepEqual(snapshot.notes.map(note => note.id).sort(), notes);
+  assert.deepEqual(Object.values(snapshot.links).flat().map(child => child.id).filter(id => notes.includes(id)).sort(), notes);
+  assert.deepEqual(JSON.parse(await readFile(join(root, ".meta/links.json"), "utf8")), JSON.parse(JSON.stringify(snapshot.links)));
+});
+
+test("user images are stored in place and retain identity when Drawbridge moves them", async () => {
+  const { root, parent } = await temporary(false);
+  const screenshot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jIU0AAAAASUVORK5CYII=";
+  const png = Buffer.from(screenshot, "base64");
+  await writeFile(join(root, "chart.png"), png);
+  await mkdir(join(root, "Figures"));
+  const store = await ForestStore.open(root);
+  const snapshot = await store.explorerSnapshot();
+  const [image] = snapshot.images;
+  assert.equal(image.storage, "user");
+  assert.equal(image.relativePath, "chart.png");
+  assert.ok(snapshot.forest.children?.some(entry => entry.kind === "image" && entry.id === image.id));
+  assert.deepEqual(await store.readImage(image.id), { bytes: new Uint8Array(png), mediaType: "image/png" });
+  await store.moveEntry("chart.png", "Figures", "file");
+  const copied = join(parent, "Image forest copy");
+  await cp(root, copied, { recursive: true });
+  const reopened = await ForestStore.open(copied);
+  const moved = await reopened.explorerSnapshot();
+  assert.equal(moved.images[0].id, image.id);
+  assert.equal(moved.images[0].relativePath, "Figures/chart.png");
+  assert.deepEqual(await reopened.readImage(image.id), { bytes: new Uint8Array(png), mediaType: "image/png" });
+});
+
 test("the chat index uses summaries on reopen and rebuilds after authoritative changes or damage", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);
   const first = await store.explorerSnapshot();
   const entry = first.chats[0];
-  const indexPath = join(root, ".meta", "chat-index.json");
+  const indexPath = join(root, ".meta", "chat", "index.json");
   assert.equal(JSON.parse(await readFile(indexPath, "utf8")).version, 1);
   const reopened = await ForestStore.open(root);
   let reads = 0;
@@ -186,7 +323,7 @@ test("the chat index uses summaries on reopen and rebuilds after authoritative c
   const repaired = await ForestStore.open(root);
   assert.deepEqual((await repaired.chatSummaries()).find(chat => chat.id === entry.id), expected);
   record.label = "Changed on disk";
-  await writeFile(join(root, ".chats", `${entry.id}.json`), JSON.stringify(record));
+  await writeFile(join(root, ".meta", "chat", `${entry.id}.json`), JSON.stringify(record));
   assert.equal((await repaired.chatSummaries()).find(chat => chat.id === entry.id)?.title, "Changed on disk");
 });
 
@@ -264,7 +401,7 @@ test("standalone chat locations agree with the index after direct moves and inte
   await rename(join(root, "archive"), join(root, "moved", "archive"));
   const reopened = await ForestStore.open(root);
   await position(reopened, "moved/archive/nested");
-  const index = join(root, ".meta", "chat-index.json");
+  const index = join(root, ".meta", "chat", "index.json");
   await writeFile(index, "invalid");
   const rebuilt = await ForestStore.open(root);
   await position(rebuilt, "moved/archive/nested");
@@ -296,7 +433,7 @@ test("fixture round trip, source changes and deletions preserve portable notes a
   const first = await store.snapshot();
   assert.equal(first.chats.length, 5);
   assert.equal(first.notes.length, 2);
-  assert.equal(first.availableResourceIds.length, 2);
+  assert.equal(first.availableResourceIds.length, 4);
   assert.deepEqual(first.warnings, []);
   const source = first.forest.resources[0];
   const old = await store.readResource(source.resourceId);
@@ -310,8 +447,8 @@ test("fixture round trip, source changes and deletions preserve portable notes a
   await rename(join(root, source.relativePath), join(parent, "removed.md"));
   const note = { ...first.notes[0], body: "Remember this passage." };
   const anchorId = randomUUID();
-  await store.saveNote(note);
-  await store.saveAnchor(anchorId, note.anchor);
+  await store.updateNote(note.id, note.title ?? "", note.body);
+  await store.saveAnchor(anchorId, note.anchor!);
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XOWQAAAAASUVORK5CYII=", "base64");
   await store.saveScreenshot(anchorId, png);
   const relocated = join(parent, "Moved copy");
@@ -321,7 +458,8 @@ test("fixture round trip, source changes and deletions preserve portable notes a
   assert.equal(reopened.forest.id, first.forest.id);
   assert.deepEqual(reopened.chats, first.chats);
   assert.deepEqual(await copy.readNote(note.id), note);
-  assert.deepEqual((await copy.readAnchor(anchorId)).anchor, note.anchor);
+  const archived = JSON.parse(await readFile(join(relocated, ".meta", "anchors-v1-backup", anchorId + ".json"), "utf8"));
+  assert.deepEqual(archived.anchor, note.anchor);
   assert.deepEqual(await copy.readScreenshot(anchorId), png);
   assert.equal(reopened.availableResourceIds.includes(source.resourceId), false);
   assert.deepEqual(reopened.notes[1], first.notes[1]);
@@ -332,7 +470,7 @@ test("partial chat or note preserves healthy siblings and invalid bytes", async 
   const store = await ForestStore.open(root);
   const first = await store.snapshot();
   const chat = first.chats[0];
-  const path = join(root, ".chats", chat.id + ".json");
+  const path = join(root, ".meta", "chat", chat.id + ".json");
   await writeFile(path, "{");
   await writeFile(join(root, ".meta/notes", randomUUID() + ".json"), JSON.stringify({}));
   const after = await store.snapshot();
@@ -407,11 +545,11 @@ test("forest reads and writes reject linked metadata, hard-linked resources and 
   assert.equal(after.availableResourceIds.includes(source.resourceId), false);
   await assert.rejects(store.readChat("../secret"));
   const externalNotes = join(parent, "outside notes");
-  const localNotes = join(root, ".meta/notes");
+  const localNotes = join(root, ".meta/markdown");
   await rename(localNotes, externalNotes);
   await symlink(externalNotes, localNotes, process.platform === "win32" ? "junction" : "dir");
-  await assert.rejects(store.saveNote({ ...first.notes[0], body: "overwrite" }));
-  assert.deepEqual(JSON.parse(await readFile(join(externalNotes, first.notes[0].id + ".json"), "utf8")), first.notes[0]);
+  await assert.rejects(store.updateNote(first.notes[0].id, "overwrite", "overwrite"));
+  assert.equal(await readFile(join(root, first.notes[0].relativePath!), "utf8"), first.notes[0].body);
 });
 
 test("a truncated manifest is restored with its unreadable bytes preserved", async () => {
@@ -456,7 +594,7 @@ test("PDF deletion rejects a stale conversation preview and replays after partia
 
   const remove = ForestFiles.prototype.remove;
   ForestFiles.prototype.remove = function (name) {
-    if (this.root === root && name === `.chats/${before.chats[1].id}.json`) return Promise.reject(new Error("Interrupted chat removal"));
+    if (this.root === root && name === `.meta/chat/${before.chats[1].id}.json`) return Promise.reject(new Error("Interrupted chat removal"));
     return remove.call(this, name);
   };
   try {
@@ -515,7 +653,8 @@ test("deleting individual explorer items preserves adjacent records and removes 
   const after = await (await ForestStore.open(root)).snapshot();
   assert.ok(after.forest.trees.every(entry => entry.id !== tree.id));
   assert.equal(after.chats.length, before.chats.length - 1);
-  assert.equal(after.anchors.length, before.anchors.length + 1);
+  assert.equal(after.anchors.length, 0);
+  assert.ok(await readFile(join(root, ".meta", "anchors-v1-backup", mark.id + ".json")));
 });
 
 test("PDF links survive a unique move, replacement, return of the original, and copying the forest", async () => {
@@ -535,7 +674,7 @@ test("PDF links survive a unique move, replacement, return of the original, and 
   await cp(join(windowsFixtures, "faults/two-columns.replacement.pdf"), path);
   await assert.rejects(store.readResource(source.resourceId), /unavailable/);
   const after = await store.snapshot();
-  assert.equal(after.availableResourceIds.length, 2);
+  assert.equal(after.availableResourceIds.length, 3);
   assert.equal((await store.readResource(source.resourceId)).resource.relativePath, "readings/renamed.pdf");
   const replacement = after.forest.resources.find(item => item.relativePath === "paper.pdf");
   assert.ok(replacement && replacement.resourceId !== source.resourceId);
@@ -543,13 +682,14 @@ test("PDF links survive a unique move, replacement, return of the original, and 
   assert.equal((await store.snapshot()).availableResourceIds.includes(source.resourceId), false);
   await rename(join(parent, "away.pdf"), path);
   const returned = await store.snapshot();
-  assert.deepEqual(returned.availableResourceIds, [source.resourceId]);
+  assert.deepEqual(new Set(returned.availableResourceIds), new Set([source.resourceId, note.id]));
   await assert.rejects(store.readResource(replacement.resourceId), /unavailable/);
   const copy = join(parent, "copied forest");
   await cp(root, copy, { recursive: true });
   const reopened = await ForestStore.open(copy);
-  assert.deepEqual((await reopened.snapshot()).availableResourceIds, [source.resourceId]);
-  assert.deepEqual(await reopened.readNote(note.id), note);
+  assert.deepEqual(new Set((await reopened.snapshot()).availableResourceIds), new Set([source.resourceId, note.id]));
+  const { relativePath: _relativePath, ...saved } = await reopened.readNote(note.id);
+  assert.deepEqual(saved, note);
 });
 
 test("ambiguous duplicate PDFs keep old source links unavailable after reopen", async () => {

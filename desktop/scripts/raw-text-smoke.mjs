@@ -42,6 +42,13 @@ const samples = [
 ];
 
 let app;
+async function closeFixture() {
+  if (!app) return;
+  const closed = app.waitForEvent("close", { timeout: 10000 });
+  await app.evaluate(({ app }) => { setTimeout(() => app.exit(0), 50); });
+  await closed;
+  app = undefined;
+}
 async function launch() {
   app = await _electron.launch({ executablePath, args: [path.resolve(process.argv[2] ?? desktop), "--drawbridge-hidden",
     "--user-data-dir=" + path.join(scratch, "profile")], env, timeout: 15000 });
@@ -90,17 +97,29 @@ try {
   let page = await launch();
   await app.evaluate(({ dialog }, fixture) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture.folder] });
-    globalThis.fetch = async (_url, options) => Response.json({ choices: [{ finish_reason: "stop", message: {
-      content: String(options?.body).includes("Return a short descriptive title") ? "Inspectable research"
-        : 'Raw text test answer.\n\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>',
-      samples: fixture.samples.map(content => ({ content })),
-    } }] });
+    globalThis.rawTitleRequests = [];
+    globalThis.fetch = async (url, options) => {
+      if (url !== "https://api.deepseek.com/chat/completions") throw new Error("Unexpected native smoke request");
+      const request = JSON.parse(options.body);
+      globalThis.rawTitleRequests.push(request.title?.enabled ?? false);
+      if (request.safety_check?.level !== "high") throw new Error("Expected the configured safety review");
+      return Response.json({
+        usage: { prompt_tokens: 17, completion_tokens: 10, total_tokens: 27, prompt_cache_hit_tokens: 5, prompt_cache_miss_tokens: 12,
+          completion_tokens_details: { safety_tokens: 2 } },
+        choices: [{ finish_reason: "stop", message: {
+          content: 'Raw text test answer.\n\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>',
+          samples: fixture.samples.map(content => ({ content })),
+          ...(request.title?.enabled && { title: "Inspectable research" }),
+        } }],
+      });
+    };
   }, { folder, samples: samples.map(sample => sample.text) });
   await page.getByRole("button", { name: "Open forest", exact: true }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Chat model", exact: true }).click();
   await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("DeepSeek API key").fill("synthetic-raw-text-fixture");
+  await page.getByRole("checkbox", { name: "DeepSeek content safety review" }).check();
   await page.getByRole("button", { name: "Save model" }).click();
   await page.getByText("DeepSeek Flash is active.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
@@ -113,6 +132,11 @@ try {
     await input.press("Enter");
     await answers.nth(index).getByText("Raw text test answer.", { exact: true }).waitFor();
     const rawRequest = await openRaw(page, questions.nth(index), "Raw request");
+    if (index === 0) {
+      const cached = rawRequest.getByText("Cached input tokens", { exact: true });
+      await cached.waitFor();
+      assert.equal(await cached.evaluate(label => label.nextElementSibling.textContent), new Intl.NumberFormat().format(5));
+    }
     await rawRequest.getByRole("button", { name: "Expand all", exact: true }).click();
     const { panel: text } = await checkText(rawRequest, sample);
     if (index === 0) await checkRecursive(text);
@@ -120,9 +144,10 @@ try {
     if (index === 0) {
       const selected = rawRequest.locator("button[data-call-id][aria-pressed='true']");
       const callId = await selected.getAttribute("data-call-id");
-      await control(page, "Debug").click();
+      await page.locator("#debug").click();
       await page.getByRole("menuitem", { name: "Model calls", exact: true }).click();
-      await rawRequest.getByRole("table", { name: "Model calls" }).getByRole("row").nth(2).waitFor();
+      await rawRequest.getByText("Selected call", { exact: true }).waitFor({ state: "hidden" });
+      await rawRequest.getByRole("table", { name: "Model calls" }).getByRole("row").nth(1).waitFor();
       await questions.nth(index).click();
       await page.getByRole("menuitem", { name: "View raw request", exact: true }).click();
       await rawRequest.getByText("Selected call", { exact: true }).waitFor();
@@ -130,6 +155,7 @@ try {
     }
     await closeDesktopPanel(rawRequest);
   }
+  assert.deepEqual(await app.evaluate(() => globalThis.rawTitleRequests), [true, false, false]);
 
   const rawResponse = await openRaw(page, answers.last().getByRole("button", { name: "More", exact: true }), "Raw response");
   await control(rawResponse, "Raw JSON").click();
@@ -164,11 +190,10 @@ try {
   await closeDesktopPanel(schemaText);
   await closeDesktopPanel(docs);
   console.log("Both raw inspectors and the documentation schema passed the shared viewer checks.");
-  await app.close();
-  app = undefined;
+  await closeFixture();
 
-  const chats = path.join(folder, ".chats");
-  const [file] = (await readdir(chats)).filter(name => name.endsWith(".json"));
+  const chats = path.join(folder, ".meta", "chat");
+  const [file] = (await readdir(chats)).filter(name => name.endsWith(".json") && name !== "index.json");
   const target = path.join(chats, file);
   const chat = JSON.parse(await readFile(target, "utf8"));
   chat.turns[0].attempt.requests[0].response = JSON.stringify(samples[2].text);
@@ -199,8 +224,17 @@ try {
   await legacy.getByRole("region", { name: "Text", exact: true }).getByText("Raw text test answer.").waitFor();
   await closeDesktopPanel(legacy);
   console.log("Raw request and response text passed: short embedded JSON, long plain text, multiple JSON fragments, top-level strings, and native window transitions.");
+  await app.evaluate(() => {
+    globalThis.fetch = async () => Response.json({ choices: [{ finish_reason: "content_filter", message: { content: "" } }] });
+  });
+  await control(page, "New chat").click();
+  const refused = page.getByRole("textbox", { name: "Question", exact: true });
+  await refused.fill("Test a provider refusal");
+  await refused.press("Enter");
+  await page.getByText("DeepSeek declined this request.", { exact: true }).waitFor();
+  console.log("Native provider titles, opted-in content safety and refusals, and cache usage appeared in the workbench.");
 } finally {
-  await app?.close();
+  await closeFixture();
   const verified = await realpath(scratch);
   if (path.dirname(verified) === temp && path.basename(verified).startsWith("drawbridge-raw-text-")) {
     await rm(verified, { recursive: true, force: true, maxRetries: 3 });

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
-import { annotate } from "./selected-passage.mjs";
+import { annotate, openPassage } from "./selected-passage.mjs";
 import { closeDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
 
 const temp = realpathSync(tmpdir());
@@ -74,7 +74,16 @@ try {
   await fallback.locator(".wb-reader-mark.wb-active-mark:visible").first().waitFor();
   assert.deepEqual(await readerBar.boundingBox(), readerBarBefore);
   assert.equal(await fallback.getByRole("button",{name:"Add note", exact:true}).count(),0);
-  await annotate(fallback,"Add note");
+  const passageMenu = await openPassage(fallback);
+  await passageMenu.getByRole("menuitem", { name: "Add note", exact: true }).click();
+  const noteForm = fallback.getByRole("dialog", { name: "Selected passage" });
+  const addNote = noteForm.getByRole("button", { name: "Add note", exact: true });
+  await addNote.click();
+  await noteForm.getByText("Enter a note before saving.", { exact: true }).waitFor();
+  assert.equal(await fallback.locator("button.wb-reader-mark").count(), 0);
+  await noteForm.getByRole("textbox", { name: "Note or question" }).fill("Revisit this passage.");
+  await addNote.click();
+  await noteForm.waitFor({ state: "hidden" });
   assert.deepEqual(await readerBar.boundingBox(), readerBarBefore);
   await fallback.locator("button.wb-reader-mark").first().waitFor();
   assert.equal(await fallback.getByRole("button", {name: "Dock below"}).count(), 0);
@@ -244,14 +253,17 @@ try {
   }
   await checkHighlight(fallback);
   await noteRow.click();
-  await fallback.getByRole("dialog",{name:"Edit note"}).getByRole("button",{name:"Go to passage"}).click();
+  const sourceLink = fallback.getByRole("button", { name: "Go to anchored source", exact: true });
+  const childNote = fallback.locator(".wb-markdown-panel:visible").filter({ has: sourceLink });
+  await childNote.locator(".cm-content").getByText(noteBody, { exact: true }).waitFor();
+  await childNote.getByRole("button", { name: "Go to anchored source", exact: true }).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);
   await selectPassage();
   await annotate(fallback,"Explain this",passageQuestion);
   const fromPreview = fallback.getByRole("tabpanel",{name:passageQuestion,exact:true});
   await fromPreview.locator("article[data-passage-message]").first().waitFor();
-  const recordFile = readdirSync(path.join(firstForest,".chats")).find(name=>name.endsWith(".json"));
-  const record = JSON.parse(readFileSync(path.join(firstForest,".chats",recordFile),"utf8"));
+  const recordFile = readdirSync(path.join(firstForest,".meta","chat")).find(name=>name.endsWith(".json") && name !== "index.json");
+  const record = JSON.parse(readFileSync(path.join(firstForest,".meta","chat",recordFile),"utf8"));
   const stored = record.parent.anchor.text;
   assert.equal(stored.quote,rawPassage);
   assert.equal(stored.visibleQuote,previewPassage);
@@ -294,7 +306,7 @@ try {
   await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
   await moveExplorer(readings, archive);
   await fallback.getByRole("heading", { name: "archive/readings/field-notes.md", exact: true }).waitFor();
-  assert.equal(JSON.parse(readFileSync(path.join(firstForest,".chats",recordFile),"utf8")).parent.anchor.source.relativePath,
+  assert.equal(JSON.parse(readFileSync(path.join(firstForest,".meta","chat",recordFile),"utf8")).parent.anchor.source.relativePath,
     "archive/readings/field-notes.md");
   await moveExplorer(fallback.locator('[data-folder-path="archive/readings"] > summary'), explorer);
   await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
