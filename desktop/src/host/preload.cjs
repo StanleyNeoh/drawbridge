@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld("drawbridge", {
   recentForest: () => ipcRenderer.invoke("forest:recent"),
   refreshForest: (session) => ipcRenderer.invoke("forest:refresh", session),
   readResource: (session, id) => ipcRenderer.invoke("forest:resource", session, id),
+  resolveNodePath: (session, path) => ipcRenderer.invoke("forest:resolve-node-path", session, path),
   readForestImage: (session, id) => ipcRenderer.invoke("forest:image", session, id),
   saveNodeNote: (session, ...args) => ipcRenderer.invoke("forest:save-node-note", session, ...args),
   ask: (session, id, question, chat, scope, modelFileId) => ipcRenderer.invoke("forest:ask", session, id, question, chat, scope, modelFileId),

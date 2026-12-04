@@ -38,7 +38,7 @@ async function ask(panel, question) {
 }
 
 const parentQuestion = "How can I examine a claim?";
-const branchQuestion = "What is an alternative explanation?";
+const branchQuestion = "Compare alternative explanations.";
 function conversation(page, title) {
   return page.getByRole("tabpanel", { name: title, exact: true });
 }
@@ -63,7 +63,7 @@ try {
   await draft.getByText("Ancestor path", { exact: true }).click();
   await draft.getByRole("button", { name: parentQuestion, exact: true }).waitFor();
   await ask(draft, branchQuestion);
-  await conversation(page, branchQuestion).locator("article.md-preview").waitFor();
+  await conversation(page, branchQuestion).getByRole("heading", { name: "Comparing observations" }).waitFor();
   await app.close();
   app = undefined;
 
@@ -71,7 +71,7 @@ try {
   await page.locator("#resume-forest").click();
   await forestItem(page, branchQuestion).click();
   const branch = conversation(page, branchQuestion);
-  await branch.locator("article.md-preview").waitFor();
+  await branch.getByRole("heading", { name: "Comparing observations" }).waitFor();
   const history = branch.getByRole("log", { name: "Conversation history" });
   assert.deepEqual(await history.locator(".wb-sent-question").allTextContents(), [branchQuestion]);
   await branch.getByText("Ancestor path", { exact: true }).click();

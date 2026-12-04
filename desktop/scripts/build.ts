@@ -9,7 +9,7 @@ export async function buildDesktop(output = desktop) {
     entrypoints: [path.join(desktop, "src/host/forest-services.ts")],
     outdir: hostDist,
     target: "node",
-    external: ["pdfjs-dist/*"],
+    external: ["pdfjs-dist/*", "@napi-rs/canvas"],
     format: "cjs",
     naming: "[name].cjs",
   });

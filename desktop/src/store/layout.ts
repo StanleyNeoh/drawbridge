@@ -1,6 +1,6 @@
 import { ForestFiles, missing } from "./files";
 
-export const chatDirectory = ".meta/chat";
+export const chatDirectory = ".meta/conversation";
 export const chatIndexFilename = "index.json";
 const legacyAnchorDirectory = ".meta/anchors";
 const anchorBackupDirectory = ".meta/anchors-v1-backup";
@@ -18,23 +18,26 @@ export async function archiveStandaloneAnchors(files: ForestFiles) {
 }
 
 export async function prepareChatDirectory(files: ForestFiles) {
-  const legacyDirectory = ".chats";
-  let legacy: Awaited<ReturnType<ForestFiles["entries"]>> | undefined;
-  try { legacy = await files.entries(legacyDirectory); }
-  catch (error) { if (!missing(error)) throw error; }
-  if (!legacy?.length) {
+  const legacyDirectories: string[] = [];
+  for (const directory of [".meta/chat", ".chats"]) {
+    try {
+      if ((await files.entries(directory)).length) legacyDirectories.push(directory);
+    } catch (error) { if (!missing(error)) throw error; }
+  }
+  if (!legacyDirectories.length) {
     await files.directory(chatDirectory);
     return;
   }
 
-  try {
-    await files.stat(chatDirectory);
-  } catch (error) {
-    if (!missing(error)) throw error;
-    // Rename the entire directory so an interrupted open never leaves one
-    // conversation split across the legacy and active layouts.
-    await files.move(legacyDirectory, chatDirectory);
-    return;
+  if (legacyDirectories.length === 1) {
+    try {
+      await files.stat(chatDirectory);
+    } catch (error) {
+      if (!missing(error)) throw error;
+      // Move the entire directory so reopening after interruption uses one layout.
+      await files.move(legacyDirectories[0], chatDirectory);
+      return;
+    }
   }
-  throw new Error("Both legacy and current chat directories contain forest data. Resolve the duplicate chat directories before opening.");
+  throw new Error("Multiple Conversation directories exist. Resolve the duplicate directories before opening the Forest.");
 }
