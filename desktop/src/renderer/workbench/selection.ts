@@ -1,5 +1,9 @@
 import type { QuotedRange } from "../../shared/forest-contracts";
 
+export function containsPoint(rect: DOMRectReadOnly, x: number, y: number) {
+  return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
 export function selectedQuote(layer: HTMLElement): QuotedRange | undefined {
   const doc = layer.ownerDocument;
   const selection = doc.getSelection();

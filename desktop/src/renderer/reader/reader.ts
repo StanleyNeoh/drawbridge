@@ -3,7 +3,7 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, PDFWorker 
 import { parseUuid, type PdfTextAnchorV1, type PdfRegionAnchorV1, type ResourceRecord } from "../../shared/forest-contracts";
 import type { PdfAnchorContext, PdfPageRange } from "../../shared/nodes";
 import { button, element, iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
-import { exactRange, selectedQuote } from "../workbench/selection";
+import { containsPoint, exactRange, selectedQuote } from "../workbench/selection";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { contextKey } from "../workbench/context-menu";
@@ -38,6 +38,7 @@ interface ReaderOptions {
   useParentAnchor?(selection: Selection): void;
   recognize?(selection: Selection): void;
   marks(): ReaderMark[];
+  openAnchors?(anchors: readonly PdfAnchor[], owner: HTMLElement): boolean;
   previewText?(anchor: PdfAnchor): string;
   removePassage?(anchor:PdfAnchor):void;
 }
@@ -301,8 +302,19 @@ export function createReader(options: ReaderOptions) {
     setPage(n); save(); void display(n, offset);
   }
   function putMark(sheet: Sheet, rect: { x:number; y:number; width:number; height:number }, entry?: ReaderMark) {
-    const node = entry ? button("", entry.open, "wb-reader-mark") : element("span", "wb-reader-mark wb-active-mark");
+    const node = entry ? element("button", "wb-reader-mark") : element("span", "wb-reader-mark wb-active-mark");
     if (entry) {
+      node.setAttribute("type", "button");
+      node.addEventListener("click", event => {
+        const rect = node.getBoundingClientRect();
+        const x = event.detail ? event.clientX : rect.left + rect.width / 2;
+        const y = event.detail ? event.clientY : rect.top + rect.height / 2;
+        const matches = Array.from(sheet.marks.children).flatMap(mark => {
+          const anchor = markedAnchors.get(mark);
+          return anchor && containsPoint(mark.getBoundingClientRect(), x, y) ? [anchor] : [];
+        });
+        if (!options.openAnchors?.(matches, panel)) entry.open();
+      });
       node.setAttribute("aria-label", entry.label); node.toggleAttribute("data-unread",!!entry.unread);
       node.addEventListener("pointerenter", event => preview.show(options.previewText?.(entry.anchor) || entry.label, event.clientX, event.clientY));
       node.addEventListener("pointerleave", preview.hide);

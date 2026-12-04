@@ -34,6 +34,7 @@ try {
   await mkdir(path.join(forest, "_hidden"), { recursive: true });
   await writeFile(path.join(forest, "Reading.md"), "# Research\n\n" + selectText + "\n");
   await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch. Further details.\n\nAfter\n");
+  await cp(path.join(desktop, "fixtures", "windows", "forest", "papers", "two-columns.pdf"), path.join(forest, "Overlap.pdf"));
   await writeFile(path.join(forest, "figures", "Chart.png"), png);
   await writeFile(path.join(forest, "_hidden", "Hidden chart.png"), png);
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
@@ -212,11 +213,31 @@ try {
   assert.ok(Math.abs(imageNoteData.anchor.region.width - 0.4375) < 0.02);
   const savedCrop = await readFile(path.join(forest, ".meta", "image-store", imageNoteData.anchor.screenshotId + ".png"));
   assert.deepEqual([...savedCrop.subarray(0, 8)], [...png.subarray(0, 8)]);
+  await button(imagePane, "Select region").click();
+  await page.mouse.move(bounds.x + bounds.width / 3, bounds.y + bounds.height / 4);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 0.85, bounds.y + bounds.height * 0.75);
+  await page.mouse.up();
   await annotate(page, "Explain this", imageQuestion, selectionBox);
   await page.getByText(/mock model cannot interpret/i).first().waitFor();
 
   const conversation = (await getForest()).chats.find(chat => chat.reference?.parent.id === original.id);
   assert.ok(conversation?.reference?.anchor);
+  assert.notDeepEqual(conversation.reference.anchor.region, imageNoteData.anchor.region);
+  await button(explorer, "Renamed.png").click();
+  await page.mouse.click(bounds.x + bounds.width * 0.45, bounds.y + bounds.height * 0.4);
+  const overlap = page.getByRole("dialog", { name: "Anchor destinations" });
+  const markdownBranch = overlap.getByRole("button", { name: /Markdown Document$/ });
+  await markdownBranch.waitFor();
+  await button(overlap, `${conversation.title} · Conversation`).waitFor();
+  await markdownBranch.click();
+  await page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true })
+    .locator(".cm-content").getByText(imageNoteText, { exact: true }).waitFor();
+  await button(explorer, "Renamed.png").click();
+  await imagePane.getByRole("button", { name: /The upper-left chart area\./ }).click({ position: { x: 4, y: 4 } });
+  await page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true })
+    .locator(".cm-content").getByText(imageNoteText, { exact: true }).waitFor();
+  assert.equal(await overlap.count(), 0);
   const conversationRow = button(explorer, conversation.title);
   await conversationRow.click({ button: "right" });
   const conversationMenu = page.getByRole("menu");
@@ -224,13 +245,63 @@ try {
   assert.equal(await conversationMenu.getByRole("menuitem", { name: "Change parent", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
 
+  const overlapChatNotes = ["First chat Anchor", "Second chat Anchor"];
+  await conversationRow.click();
+  const question = page.getByRole("tabpanel", { name: conversation.title, exact: true })
+    .locator("[data-passage-message]").filter({ hasText: imageQuestion }).first();
+  for (const [index, offsets] of [[0, 22], [13, 34]].entries()) {
+    await question.evaluate((node, [from, to]) => {
+      const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+      const range = document.createRange();
+      range.setStart(text, from);
+      range.setEnd(text, to);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }, offsets);
+    await annotate(page, "Add Markdown document", overlapChatNotes[index]);
+  }
+  const point = await question.evaluate(node => {
+    const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+    const range = document.createRange();
+    range.setStart(text, 16);
+    range.setEnd(text, 17);
+    const { left, top, width, height } = range.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  });
+  await page.mouse.click(point.x, point.y);
+  for (const title of overlapChatNotes) await button(overlap, title + " · Markdown Document").waitFor();
+  await button(overlap, "Close").click();
+
+  const overlapPdfNotes = ["First PDF region", "Second PDF region"];
+  await button(explorer, "Overlap.pdf").click();
+  const pdfPane = page.getByRole("tabpanel", { name: "Overlap.pdf", exact: true });
+  const pdfPage = pdfPane.locator("[data-pdf-page='1'] canvas");
+  await pdfPage.waitFor();
+  for (const [index, x] of [0.1, 0.25].entries()) {
+    await button(pdfPane, "Select region").click();
+    const rect = await pdfPage.boundingBox();
+    await page.mouse.move(rect.x + rect.width * x, rect.y + rect.height * 0.1);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width * (x + 0.35), rect.y + rect.height * 0.35);
+    await page.mouse.up();
+    await pdfPane.getByText("Image region selected.", { exact: true }).waitFor();
+    await annotate(page, "Add Markdown document", overlapPdfNotes[index], pdfPane.locator(".wb-active-mark").first());
+  }
+  const pdfRect = await pdfPage.boundingBox();
+  await page.mouse.click(pdfRect.x + pdfRect.width * 0.3, pdfRect.y + pdfRect.height * 0.2);
+  for (const title of overlapPdfNotes) await button(overlap, title + " · Markdown Document").waitFor();
+  await button(overlap, overlapPdfNotes[1] + " · Markdown Document").click();
+  const pdfNote = (await getForest()).notes.find(note => note.body.trim() === overlapPdfNotes[1]);
+  await page.getByRole("tabpanel", { name: path.basename(pdfNote.relativePath), exact: true }).waitFor();
+
   await button(explorer, "Renamed.png").click();
   await button(imagePane, "Ask about this image").click();
   const imageDraft = page.getByRole("tabpanel", { name: "Unanchored conversation", exact: true });
   const wholeQuestion = "Could you read the entire chart?";
   await imageDraft.getByRole("textbox", { name: "Question", exact: true }).fill(wholeQuestion);
   await button(imageDraft, "Send question").click();
-  await page.getByText("The mock model cannot interpret the supplied image.", { exact: true }).waitFor();
+  await page.getByRole("tabpanel", { name: wholeQuestion, exact: true })
+    .getByText("The mock model cannot interpret the supplied image.", { exact: true }).waitFor();
   await button(explorer, wholeQuestion).waitFor();
   const wholeImageConversation = (await getForest()).chats.find(chat => chat.title === wholeQuestion);
   assert.deepEqual(wholeImageConversation?.reference?.parent, { kind: "image", id: original.id });

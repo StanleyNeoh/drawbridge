@@ -9,6 +9,10 @@
 .wb-image-status { margin: 8px; color: var(--muted); text-align: center; }
 .wb-image-region-mode img { cursor: crosshair; user-select: none; touch-action: none; }
 .wb-image-selection { position: absolute; border: 2px solid #ad7400; background: #ffc84842; pointer-events: none; }
+.wb-image-marks { position: absolute; inset: 0; pointer-events: none; }
+.wb-image-mark { position: absolute; padding: 0; border: 1px solid #c98909; background: #ffc84830; pointer-events: auto; cursor: pointer; }
+.wb-image-mark:hover, .wb-image-mark:focus-visible { background: #ffc84865; }
+.wb-image-region-mode .wb-image-marks { display: none; }
 .wb-image-pulse { animation: wb-image-pulse 500ms ease-in-out 6 alternate; }
 @keyframes wb-image-pulse { from { background: #ffc84877; } to { background: #ffc84822; } }
 @media (prefers-reduced-motion: reduce) { .wb-image-pulse { animation: none; } }
