@@ -7,11 +7,13 @@ import {
   type ChatAttemptV1, type ChatMessage, type DocumentRevision, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
   type TreeRecordV1, type MarkdownAnchorV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ForestRelativePath, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
-import { formatMarkdownAnchorLink, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath } from "../shared/markdown-anchors";
+import { formatMarkdownAnchorLink, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath,
+  type MarkdownAnchorReview } from "../shared/markdown-anchors";
 import { pdfPageCount, pdfPageText } from "../research/nodes/pdf";
 import { imageMetadataDirectory, managedImagePath, parseImageSource } from "../shared/image-records";
 import { conversation } from "../research/nodes/conversation";
 import { validRange } from "../research/context/ranges";
+import { markdownDisplayRange } from "../research/context/quote-matches";
 import { fileIdentity, ForestFiles, missing } from "./files";
 import * as records from "./records";
 import { reconcile, type ObservedResource } from "./resources";
@@ -859,16 +861,21 @@ export class ForestStore {
   }
 
   async resolveMarkdownRedirect(value: unknown): Promise<{ path: string; node?: ForestNodeRef }[]> {
-    const path = parseMarkdownRedirectPath(value);
-    let destinations: unknown;
-    try { destinations = await this.jsonFile(path); } catch (error) { if (missing(error)) return []; throw error; }
-    if (!Array.isArray(destinations) || !destinations.every(destination => typeof destination === "string")) {
-      throw new Error("Invalid Markdown Anchor redirect record");
-    }
-    return Promise.all(destinations.map(async (path: string) => {
+    const redirect = await this.readMarkdownRedirect(parseMarkdownRedirectPath(value));
+    return Promise.all((redirect?.destinations ?? []).map(async path => {
       const node = await this.resolveNodePath(path);
       return { path, ...(node && { node }) };
     }));
+  }
+
+  private async readMarkdownRedirect(path: string) {
+    let bytes: Buffer;
+    try { bytes = await this.files.read(path); } catch (error) { if (missing(error)) return; throw error; }
+    const destinations: unknown = JSON.parse(bytes.toString("utf8"));
+    if (!Array.isArray(destinations) || !destinations.every((destination): destination is string => typeof destination === "string")) {
+      throw new Error("Invalid Markdown Anchor redirect record");
+    }
+    return { bytes, destinations };
   }
 
   async resolveNodePath(value: unknown): Promise<ForestNodeRef | undefined> {
@@ -1258,12 +1265,12 @@ export class ForestStore {
   }
 
   saveChat(record: ChatRecordV1) { return this.updateChat(record.id, () => record); }
-  saveNote(record: NoteRecordV1, useMarkdownRedirect = false) {
+  saveNote(record: NoteRecordV1, useMarkdownRedirect = false, markdownApproval?: string) {
     return this.serial(async () => {
       const note = records.note(record);
       const anchor = note.anchor && await this.canonicalAnchor(note.anchor);
       if (useMarkdownRedirect && anchor?.kind === "markdown-text") {
-        const markdown = await this.planMarkdownAnchor(anchor, `.meta/markdown/${note.id}.json`);
+        const markdown = await this.planMarkdownAnchor(anchor, `.meta/markdown/${note.id}.json`, markdownApproval);
         return this.childNotes.create({ ...note, anchor: markdown.anchor }, markdown);
       }
       return this.childNotes.create({ ...note, anchor });
@@ -1331,7 +1338,7 @@ export class ForestStore {
     });
   }
 
-  createChat(record: ChatRecordV1, newTree: TreeRecordV1) {
+  createChat(record: ChatRecordV1, newTree: TreeRecordV1, markdownApproval?: string) {
     return this.serial(async () => {
       await this.recoverChatCreation();
       records.tree(newTree);
@@ -1347,7 +1354,7 @@ export class ForestStore {
       } catch (error) { if (!missing(error)) throw error; }
       const anchor = chat.reference?.anchor;
       const markdown = anchor?.kind === "markdown-text"
-        ? await this.planMarkdownAnchor(anchor, `${chatDirectory}/${chat.id}.json`) : undefined;
+        ? await this.planMarkdownAnchor(anchor, `${chatDirectory}/${chat.id}.json`, markdownApproval) : undefined;
       if (markdown) chat = { ...chat, reference: referenceAt(markdown.anchor) };
       await this.files.write(transactionPath, json({ chat, tree, markdown }));
       if (await this.recoverChatCreation() === false) throw new Error("The Markdown selection has changed. Select it again.");
@@ -1355,18 +1362,44 @@ export class ForestStore {
     });
   }
 
-  private async planMarkdownAnchor(anchor: MarkdownAnchorV1, destination: string): Promise<MarkdownAnchorPublication> {
-    const source = (await this.manifest()).resources.find(item => item.resourceId === anchor.source.resourceId && item.kind === "markdown");
+  previewMarkdownAnchor(value: unknown): Promise<MarkdownAnchorReview | undefined> {
+    return this.serial(async () => {
+      const anchor = records.anchor(value);
+      if (anchor.kind !== "markdown-text") throw new Error("Select a Markdown passage.");
+      return (await this.markdownAnchorSelection(anchor)).review;
+    });
+  }
+
+  private async markdownAnchorSelection(anchor: MarkdownAnchorV1) {
+    const source = (await this.manifest()).resources.find(item =>
+      item.resourceId === anchor.source.resourceId && item.kind === "markdown" && !item.deleted);
     if (!source) throw new Error("Markdown document is unavailable");
     const { resource, content } = await this.readFileBackedResource(source);
     if (typeof content !== "string" || resource.relativePath !== anchor.source.relativePath || resource.revision !== anchor.revision ||
         !validRange(content, anchor.text)) throw new Error("The Markdown selection has changed. Select it again.");
-    const { from, to, quote } = anchor.text;
-    if (markdownAnchorLinks(content).some(link => link.from < to && from < link.to)) {
-      throw new Error("The selection overlaps an existing Markdown Anchor link.");
+    const { from, to, quote, visibleQuote } = anchor.text;
+    const links = markdownAnchorLinks(content).filter(link => link.from < to && from < link.to);
+    if (links.length > 1) throw new Error("Select a passage that overlaps only one Markdown Anchor link.");
+    const [link] = links;
+    if (!link) {
+      const label = visibleQuote && visibleQuote === markdownDisplayRange(content, anchor.text) ? visibleQuote : quote;
+      return { content, from, to, label };
     }
-    const redirectPath = `${markdownRedirectDirectory}/${uuid()}.json`;
-    const text = content.slice(0, from) + formatMarkdownAnchorLink(redirectPath, quote) + content.slice(to);
+    if (from >= link.labelTo || to <= link.labelFrom) throw new Error("Select the Markdown Anchor label to share its link.");
+    const start = Math.min(from, link.from);
+    const end = Math.max(to, link.to);
+    const label = content.slice(start, link.from) + link.label + content.slice(link.to, end);
+    const identical = from >= link.from && from <= link.labelFrom && to >= link.labelTo && to <= link.to;
+    const review = identical ? undefined : { currentLabel: link.label, label,
+      version: createHash("sha256").update(json([source.resourceId, anchor.revision, from, to, link.path])).digest("hex") };
+    return { content, from: start, to: end, label, redirectPath: link.path, review, unchanged: label === link.label };
+  }
+
+  private async planMarkdownAnchor(anchor: MarkdownAnchorV1, destination: string, approval?: string): Promise<MarkdownAnchorPublication> {
+    const { content, from, to, label, redirectPath = `${markdownRedirectDirectory}/${uuid()}.json`, review, unchanged } =
+      await this.markdownAnchorSelection(anchor);
+    if (review?.version !== approval) throw new Error("Approve the proposed Markdown Anchor span before creating the branch.");
+    const text = unchanged ? content : content.slice(0, from) + formatMarkdownAnchorLink(redirectPath, label) + content.slice(to);
     return { anchor: { ...anchor, redirectPath }, text, destination };
   }
 
@@ -1377,9 +1410,11 @@ export class ForestStore {
     if (!resource) throw new Error("Markdown document is unavailable");
     const current = await this.files.read(resource.relativePath);
     const { content, revision } = document(current, "markdown");
-    const alreadyLinked = typeof content === "string" && markdownAnchorLinks(content).some(link => link.path === redirectPath);
-    if (!alreadyLinked && revision !== anchor.revision) return false;
-    if (!alreadyLinked) {
+    const redirect = await this.readMarkdownRedirect(redirectPath);
+    const alreadyPublished = redirect?.destinations.includes(destination);
+    // The existing link can also be present before a shared span is enlarged.
+    if (content !== text && revision !== anchor.revision && !alreadyPublished) return false;
+    if (content !== text && revision === anchor.revision) {
       const original = current.toString("utf8");
       const replacement = original.includes("\r\n") && !/(?<!\r)\n/.test(original) ? text.replace(/\n/g, "\r\n") : text;
       await this.files.write(resource.relativePath, replacement, { beforeCommit: async () => {
@@ -1387,7 +1422,12 @@ export class ForestStore {
       } });
       resource.revision = document(Buffer.from(replacement), "markdown").revision;
     } else resource.revision = revision;
-    if (!await this.entryExists(redirectPath)) await this.files.write(redirectPath, json([destination]), { createOnly: true });
+    if (!alreadyPublished) {
+      const destinations = [...(redirect?.destinations ?? []), destination];
+      await this.files.write(redirectPath, json(destinations), redirect ? { beforeCommit: async () => {
+        if (!redirect.bytes.equals(await this.files.read(redirectPath))) throw new Error("Markdown Anchor destinations changed while saving");
+      } } : { createOnly: true });
+    }
     return true;
   }
 

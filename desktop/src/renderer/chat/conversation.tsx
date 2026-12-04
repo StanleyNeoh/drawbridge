@@ -70,6 +70,7 @@ export interface ForestWorkbenchApi {
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   resolveNodePath(path: string): Promise<ForestNodeRef | undefined>;
   resolveMarkdownRedirect(path: string): Promise<{ path: string; node?: ForestNodeRef }[]>;
+  previewMarkdownAnchor(anchor: import("../../shared/forest-contracts").MarkdownAnchorV1): Promise<import("../../shared/markdown-anchors").MarkdownAnchorReview | undefined>;
   setPdfSourceContext(id: string, context: PdfAnchorContext | null): Promise<void>;
   setConversationSourceContext(id: string, mode: ConversationContextMode | null): Promise<void>;
   readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;
@@ -79,12 +80,13 @@ export interface ForestWorkbenchApi {
   cancel(attemptId: string): Promise<void>;
   loadLayout(): Promise<unknown>;
   saveLayout(layout: object): Promise<void>;
-  askTarget?(target: HostOperations["chat.ask"]["input"]["target"], question: string, scope?: ResearchScope, modelFileId?: string): Promise<{ chatId: string; attemptId: string }>;
+  askTarget?(target: HostOperations["chat.ask"]["input"]["target"], question: string, scope?: ResearchScope, modelFileId?: string,
+    markdownApproval?: string): Promise<{ chatId: string; attemptId: string }>;
   saveRegion?(screenshotId: string, png: Uint8Array, anchor: PdfRegionAnchorV1 | import("../../shared/forest-contracts").ImageRegionAnchorV1): Promise<void>;
   runMedia?(id: string, request: import("../../shared/model-media").MediaRequest): Promise<import("../../shared/model-media").MediaResult | null>;
   cancelMedia?(id: string): Promise<void>;
   saveMediaMarkdown?(path: string, text: string): Promise<unknown>;
-  saveNote?(anchor: PassageAnchorV1, title: string, body: string): Promise<string>;
+  saveNote?(anchor: PassageAnchorV1, title: string, body: string, markdownApproval?: string): Promise<string>;
   saveNodeNote?(parent: import("../../shared/forest-contracts").ForestNodeRef, title: string, body: string): Promise<string>;
   retry?(chatId: string, questionId: string, expectedAttemptId: string): Promise<unknown>;
   updateChat?(id:string,label?:string,bookmarked?:boolean): Promise<unknown>;
@@ -128,7 +130,7 @@ interface ConversationOptions {
   branches?(): Array<{chat: ChatSummary; unread:boolean}>;
   marks?(): Array<ChatTextAnchorV1|WholeAnswerAnchorV1>;
   research?: ResearchControls;
-  ask(question: string, scope?: ResearchScope, modelFileId?: string): Promise<void>;
+  ask(question: string, scope?: ResearchScope, modelFileId?: string): Promise<void | false>;
   cancel(id: string): Promise<void>;
 }
 
@@ -508,7 +510,10 @@ export function createConversation(options: ConversationOptions) {
     if (!summary) label.textContent = question.trim();
     render();
     try {
-      await options.ask(question, undefined, modelFile?.id);
+      if (await options.ask(question, undefined, modelFile?.id) === false) {
+        if (!summary) label.textContent = options.draftTitle;
+        return false;
+      }
       modelFile = undefined;
     }
     catch (reason) {

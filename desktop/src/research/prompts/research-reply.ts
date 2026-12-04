@@ -4,6 +4,7 @@ import type { ChatProviderRequest } from "../../shared/provider-contracts";
 import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
 import { editInline } from "../../shared/tools/edit-inline";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
+import { ocrToMarkdown } from "../../shared/tools/ocr-to-markdown";
 import { requestAnchorContext } from "../../shared/tools/request-anchor-context";
 import type { ToolName } from "../../shared/tools";
 
@@ -21,6 +22,7 @@ function toolCallSchema(tools: readonly ToolName[]) {
     tools.includes(requestAnchorContext.name) ? requestAnchorContext.schema : z.never(),
     tools.includes(createMarkdownFile.name) ? createMarkdownFile.schema : z.never(),
     tools.includes(editInline.name) ? editInline.schema : z.never(),
+    tools.includes(ocrToMarkdown.name) ? ocrToMarkdown.schema : z.never(),
   ]);
 }
 
@@ -119,6 +121,7 @@ function structuredEnding(tools: readonly ToolName[]) {
     "Include answerMarkdown, localCitations, and toolCalls. Use empty arrays when there are no citations or calls.",
     localCitationInstructions, expansion, requested, markdown,
     tools.includes(editInline.name) && editInline.instructions,
+    tools.includes(ocrToMarkdown.name) && ocrToMarkdown.instructions,
     "Example JSON\n" + JSON.stringify(example, null, 2),
   ].filter(Boolean).join("\n\n");
 }
@@ -135,6 +138,7 @@ function hostedEnding(tools: readonly ToolName[]) {
     expansion, requested,
     tools.includes(createMarkdownFile.name) && createMarkdownFile.instructions,
     tools.includes(editInline.name) && editInline.instructions,
+    tools.includes(ocrToMarkdown.name) && ocrToMarkdown.instructions,
     `When answering, write the final Markdown followed by a <drawbridge> block on a new line.
 Use an empty toolCalls array when no Forest tool is needed. Include localCitations for claims supported by local evidence,
 or use an empty array. Keep native web citations in the Markdown.`,

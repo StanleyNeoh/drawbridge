@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   parseDocumentRevision, parseUuid, referenceAt, type ChatAttemptV1, type ChatMessage, type ChatRequestSnapshot,
-  type ChatRecordV1, type ResourceRecord,
+  type ChatRecordV1, type ResourceRecord, type ResourceRef,
   type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope,
 } from "../../shared/forest-contracts";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
@@ -14,21 +14,22 @@ import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheat
 import { enabledTools, nodeDefinitions } from "../../shared/nodes";
 import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
 import { editInline } from "../../shared/tools/edit-inline";
+import { ocrToMarkdown } from "../../shared/tools/ocr-to-markdown";
 import { proposeMarkdownEdits } from "../../shared/tools/propose-markdown-edits";
 import { requestAnchorContext, type RequestedPdfPages } from "../../shared/tools/request-anchor-context";
 import { prepareConversationMarkdownEdit } from "../writing/edits";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
+import { ImageOcrFailure, saveImageOcr, type ImageOcrStore, type RecognizeImage } from "../tools/ocr-to-markdown";
 import { conversation, conversationContext } from "../nodes/conversation";
 import { validRange } from "../context/ranges";
 
-interface JobStore extends ResearchStore, CheatsheetStore {
+interface JobStore extends ResearchStore, CheatsheetStore, ImageOcrStore {
   chatSummaries(): Promise<ChatSummary[]>;
   readTree(id: string): Promise<TreeRecordV1>;
-  readScreenshot(id: string): Promise<Uint8Array>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   readChat(id: string): Promise<ChatRecordV1>;
   updateChat(id: string, update: (current: ChatRecordV1 | null) => ChatRecordV1): Promise<ChatRecordV1>;
-  createChat(record: ChatRecordV1, tree: TreeRecordV1): Promise<ChatRecordV1>;
+  createChat(record: ChatRecordV1, tree: TreeRecordV1, markdownApproval?: string): Promise<ChatRecordV1>;
   publishMarkdownFile(chatId: UUID, attemptId: UUID, content: string, answer: ChatMessage,
     output: { title: string; evidence: ResearchResult["history"]; conversationTitle?: string }): Promise<void>;
 }
@@ -57,10 +58,11 @@ const cleanTitle = (title: string | undefined) => title?.trim().replace(/\s+/g, 
 export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
   private readonly labels = new Map<UUID, { controller: AbortController; done: Promise<void> }>();
-  constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider()) {}
+  constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider(),
+    private readonly recognizeImage?: RecognizeImage) {}
 
   async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope,
-    modelFile?: import("../../shared/model-files").ModelFileReference) {
+    modelFile?: import("../../shared/model-files").ModelFileReference, markdownApproval?: string) {
     if (typeof question !== "string" || !question.trim()) throw new Error("A question is required");
     const target = typeof resourceOrTarget === "object" ? resourceOrTarget : null;
     const continuing = target?.kind === "continue" ? target.chatId : chatId;
@@ -116,7 +118,7 @@ export class ForestJobs {
           tree = { ...tree, root: { kind, relativePath, resourceId: key }, title: relativePath.split("/").at(-1)! };
           reference ??= { parent: { kind, id: key } };
         }
-        chat = await this.store.createChat({ ...record, ...(reference && { reference }), treeId }, tree);
+        chat = await this.store.createChat({ ...record, ...(reference && { reference }), treeId }, tree, markdownApproval);
       }
       const generate = this.provider.generateLabel;
       if (chat.labelOrigin === "pending" && !this.provider.titleInAnswer && generate) this.generateLabel(chat, generate);
@@ -221,7 +223,7 @@ export class ForestJobs {
     try {
       const running = await this.transition(job, attempt => ({ ...attempt, status: "running" }));
       if (!running.turns.some(turn => turn.attempt.id === job.attemptId && turn.attempt.status === "running")) return;
-      const { request, messages, research, markdown } = await this.requestFor(chat, job);
+      const { request, messages, research, markdown, file } = await this.requestFor(chat, job);
       if (job.nativeTitle && running.labelOrigin === "pending") request.includeTitle = true;
       if (job.controller.signal.aborted) return;
       job.controller.signal.throwIfAborted();
@@ -250,15 +252,17 @@ export class ForestJobs {
       }
       const markdownCalls = reply.answer.research?.toolCalls.filter(call => call.name === createMarkdownFile.name) ?? [];
       const editCalls = reply.answer.research?.toolCalls.filter(call => call.name === editInline.name) ?? [];
-      if (markdownCalls.length + editCalls.length > 1) throw new Error("Use one Markdown tool call per Turn.");
+      const ocrCalls = reply.answer.research?.toolCalls.filter(call => call.name === ocrToMarkdown.name) ?? [];
+      if (markdownCalls.length + editCalls.length + ocrCalls.length > 1) throw new Error("Use one Markdown tool call per Turn.");
       const output = markdownCalls[0];
+      const ocr = ocrCalls[0];
       const anchor = running.reference?.anchor;
       const redirectPath = anchor?.kind === "markdown-text" ? anchor.redirectPath : undefined;
       const markdownEdit = editCalls.length && markdown
         ? prepareConversationMarkdownEdit(markdown, editCalls[0], redirectPath) : undefined;
       if (editCalls.length && !markdownEdit) throw new Error("The Parent Markdown Document is unavailable.");
       const text = reply.answer.text.trim() ? reply.answer.text
-        : output ? "Markdown file saved." : markdownEdit ? "Suggested edits are ready for review." : undefined;
+        : output || ocr ? "Markdown file saved." : markdownEdit ? "Suggested edits are ready for review." : undefined;
       if (!text) throw new Error("The model did not return an answer.");
       const clarify = this.provider.clarifyCitations;
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
@@ -287,12 +291,20 @@ export class ForestJobs {
         });
         return;
       }
-      await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(),
+      let markdownFile: ResourceRef | undefined;
+      if (ocr) {
+        if (!file || !request.evidence.some(item => item.kind === "image")) throw new ImageOcrFailure("The source Image is unavailable.");
+        markdownFile = await saveImageOcr(this.store, this.recognizeImage, ocr,
+          { reference: chat.reference, revision: file.revision }, job.controller.signal, () => {
+            job.committing = true;
+          });
+      }
+      await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(), ...(markdownFile && { markdownFile }),
         evidence: research.history, answer: response, ...(markdownEdit && { markdownEdit }) }), reply.answer.title);
     } catch (error) {
       const question = chat.turns.find(turn => turn.question.id === job.questionId)?.question.text ?? "";
       const statusMessage = isRasterise(question) ? "Could not save cheatsheet. " + (error instanceof Error ? error.message : "Try again.")
-        : error instanceof Error && error.name === "UnavailableModelFile" ? error.message : undefined;
+        : error instanceof ImageOcrFailure || error instanceof Error && error.name === "UnavailableModelFile" ? error.message : undefined;
       await this.transition(job, attempt => ({ ...attempt, status: "failed", code: "unavailable", finishedAt: now(), statusMessage }));
     }
   }
@@ -385,7 +397,7 @@ export class ForestJobs {
       research: { kind, source, tools: enabledTools(kind, manifest.settings.toolPreferences).filter(name =>
         name !== proposeMarkdownEdits.name && (name !== editInline.name || markdown !== undefined)) },
     };
-    return { request, messages: refs, research, markdown };
+    return { request, messages: refs, research, markdown, file };
   }
 }
 

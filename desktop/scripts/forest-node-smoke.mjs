@@ -33,7 +33,7 @@ try {
   await mkdir(path.join(forest, "figures"), { recursive: true });
   await mkdir(path.join(forest, "_hidden"), { recursive: true });
   await writeFile(path.join(forest, "Reading.md"), "# Research\n\n" + selectText + "\n");
-  await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch.\n\nAfter\n");
+  await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch. Further details.\n\nAfter\n");
   await writeFile(path.join(forest, "figures", "Chart.png"), png);
   await writeFile(path.join(forest, "_hidden", "Hidden chart.png"), png);
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
@@ -78,9 +78,10 @@ try {
   await button(navigation, "Redirect.md").click();
   const redirectPane = page.getByRole("tabpanel", { name: "Redirect.md", exact: true });
   await button(redirectPane, "Preview").click();
-  await redirectPane.getByRole("article").getByText("A passage with a branch.", { exact: true }).evaluate(paragraph => {
+  await redirectPane.getByRole("article").getByText("A passage with a branch. Further details.", { exact: true }).evaluate(paragraph => {
     const range = document.createRange();
-    range.selectNodeContents(paragraph);
+    range.setStart(paragraph.firstChild, 0);
+    range.setEnd(paragraph.firstChild, "A passage with a branch.".length);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   });
@@ -102,7 +103,58 @@ try {
   await unavailable.getByText(/Unavailable/).waitFor();
   await button(unavailable, "Close").click();
   await writeFile(redirectPath, destinations);
-  await anchorLink.click();
+
+  async function selectAnchorPassage(partial) {
+    await anchorLink.evaluate((link, partial) => {
+      const range = document.createRange();
+      range.setStart(link.firstChild, partial ? "A passage with a ".length : 0);
+      range.setEnd(partial ? link.nextSibling : link.firstChild, partial ? " Further".length : link.textContent.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }, partial);
+  }
+  const sharedNoteBody = "A second branch of the same Markdown passage.";
+  await selectAnchorPassage(false);
+  await annotate(page, "Add Markdown document", sharedNoteBody);
+  const sharedNote = (await getForest()).notes.find(note => note.body === sharedNoteBody);
+  assert.equal(sharedNote.anchor.redirectPath, redirectBranch.reference.anchor.redirectPath);
+  const sharedDestinations = await readFile(redirectPath, "utf8");
+  const missingPath = ".meta/conversation/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa.json";
+  await writeFile(redirectPath, JSON.stringify([...JSON.parse(sharedDestinations), missingPath]));
+
+  const overlapBody = "A new branch of the enlarged selection.";
+  const review = page.getByRole("dialog", { name: "Share Markdown Anchor" });
+  async function reviewOverlap() {
+    await selectAnchorPassage(true);
+    const menu = await openPassage(page);
+    await menu.getByRole("menuitem", { name: "Add Markdown document", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Selected passage" });
+    await form.getByRole("textbox").fill(overlapBody);
+    await button(form, "Add Markdown document").click();
+    await review.getByText("A passage with a branch. Further", { exact: true }).waitFor();
+  }
+  await reviewOverlap();
+  await button(review, "Cancel").click();
+  await anchorLink.waitFor();
+  assert.equal((await getForest()).notes.some(note => note.body === overlapBody), false);
+  assert.equal(JSON.parse(await readFile(redirectPath, "utf8")).length, 3);
+
+  await reviewOverlap();
+  await button(review, "Use shared span").click();
+  await review.waitFor({ state: "hidden" });
+  const enlargedLink = redirectPane.getByRole("link", { name: "A passage with a branch. Further", exact: true });
+  await enlargedLink.press("Enter");
+  const chooser = page.getByRole("dialog", { name: "Anchor destinations" });
+  await chooser.getByText(missingPath + " · Unavailable", { exact: true }).waitFor();
+  await button(chooser, redirectBranch.title + " · Conversation").waitFor();
+  const sharedName = path.posix.basename(sharedNote.relativePath);
+  await button(chooser, sharedName + " · Markdown Document").click();
+  await page.getByRole("tabpanel", { name: sharedName, exact: true }).getByText(sharedNoteBody, { exact: true }).waitFor();
+  assert.equal(JSON.parse(await readFile(redirectPath, "utf8")).length, 4);
+
+  await button(navigation, "Redirect.md").click();
+  await enlargedLink.press("Enter");
+  await button(chooser, redirectBranch.title + " · Conversation").click();
   const editConversation = page.getByRole("tabpanel", { name: redirectBranch.title, exact: true });
   async function askInlineEdit(question) {
     const input = editConversation.getByRole("textbox", { name: "Question", exact: true });
@@ -112,14 +164,14 @@ try {
   const editQuestion = 'Replace "A passage with a branch." with "A revised passage."';
   const originalText = await readFile(path.join(forest, "Redirect.md"), "utf8");
   await askInlineEdit(editQuestion);
-  const review = editConversation.getByRole("region", { name: "Proposed Markdown edits" });
-  await review.getByText("A revised passage.", { exact: true }).waitFor();
+  const inlineReview = editConversation.getByRole("region", { name: "Proposed Markdown edits" });
+  await inlineReview.getByText("A revised passage.", { exact: true }).waitFor();
   assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText);
-  await button(review, "Discard edits").click();
+  await button(inlineReview, "Discard edits").click();
   await editConversation.getByText("Markdown edits discarded.", { exact: true }).waitFor();
   assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText);
   await askInlineEdit(editQuestion);
-  await button(review, "Accept edits").click();
+  await button(inlineReview, "Accept edits").click();
   await editConversation.getByText("Markdown edits accepted.", { exact: true }).waitFor();
   assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText.replace("A passage with a branch.", "A revised passage."));
   await askInlineEdit("Summarize the revised document");
@@ -127,7 +179,7 @@ try {
     const chat = await window.drawbridge.readChat(sessionId, id);
     const last = chat.turns.at(-1);
     return last.question.text === "Summarize the revised document" && last.attempt.status === "completed" &&
-      last.attempt.requests[0].body.evidence[0].text === "Before\n\n<focus>A revised passage.</focus>\n\nAfter\n";
+      last.attempt.requests[0].body.evidence[0].text === "Before\n\n<focus>A revised passage. Further</focus> details.\n\nAfter\n";
   }, { sessionId: (await getForest()).sessionId, id: redirectBranch.id });
   await verifyImage("Chart.png");
   const explorer = page.getByRole("navigation", { name: "Research forest" });
@@ -171,6 +223,18 @@ try {
   await conversationMenu.getByRole("menuitem", { name: "Add Markdown document", exact: true }).waitFor();
   assert.equal(await conversationMenu.getByRole("menuitem", { name: "Change parent", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
+
+  await button(explorer, "Renamed.png").click();
+  await button(imagePane, "Ask about this image").click();
+  const imageDraft = page.getByRole("tabpanel", { name: "Unanchored conversation", exact: true });
+  const wholeQuestion = "Could you read the entire chart?";
+  await imageDraft.getByRole("textbox", { name: "Question", exact: true }).fill(wholeQuestion);
+  await button(imageDraft, "Send question").click();
+  await page.getByText("The mock model cannot interpret the supplied image.", { exact: true }).waitFor();
+  await button(explorer, wholeQuestion).waitFor();
+  const wholeImageConversation = (await getForest()).chats.find(chat => chat.title === wholeQuestion);
+  assert.deepEqual(wholeImageConversation?.reference?.parent, { kind: "image", id: original.id });
+  assert.equal(wholeImageConversation.reference.anchor, undefined);
 
   const reading = (await getForest()).forest.resources.find(resource => resource.relativePath === "Reading.md");
   assert.ok(reading);

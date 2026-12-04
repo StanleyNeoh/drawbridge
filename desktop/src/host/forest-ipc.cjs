@@ -47,7 +47,13 @@ function registerForestHandlers(profile, getWindow, trusted) {
       });
       try {
         const store = await ForestStore.open(root);
-        services = { store, jobs: new ForestJobs(store, model.provider), discovery: new DiscoveryService(store),
+        const recognizeImage = async (bytes, name, signal) => {
+          const account = model.filesAccount();
+          if (!account.hasKey) throw new Error("Add a DeepSeek API key in Settings.");
+          const result = await model.media(account.revision, { kind: "ocr" }, signal, { bytes, name });
+          return result.text;
+        };
+        services = { store, jobs: new ForestJobs(store, model.provider, recognizeImage), discovery: new DiscoveryService(store),
           webResearch: new WebResearch(root, model.webResearch, () => model.filesAccount().revision), proposals: new Map(), lock };
         await services.jobs.recoverInterrupted();
         stores.set(root, services);
@@ -183,6 +189,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   bound("resource", (current, id) => current.store.readResource(id));
   bound("resolve-node-path", (current, path) => current.store.resolveNodePath(path));
   bound("resolve-markdown-redirect", (current, path) => current.store.resolveMarkdownRedirect(path));
+  bound("preview-markdown-anchor", (current, anchor) => current.store.previewMarkdownAnchor(anchor));
   bound("image", (current, id) => current.store.readImage(id));
   bound("chat", (current, id) => current.store.readChat(id));
   bound("search", (current, ...args) => current.discovery.search(...args));
@@ -237,9 +244,9 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   bound("review-markdown-edit", (current, ...args) => current.store.reviewMarkdownEdit(...args));
   bound("cancel-proposal", (current, requestId) => current.proposals.get(requestId)?.abort());
-  bound("ask", async (current, id, question, chatId, scope, modelFileId) => {
+  bound("ask", async (current, id, question, chatId, scope, modelFileId, markdownApproval) => {
     const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId);
-    return current.jobs.ask(id, question, chatId, scope, file);
+    return current.jobs.ask(id, question, chatId, scope, file, markdownApproval);
   });
   bound("research-settings", async (current, tree, patch, revoke) => {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Invalid research settings");
@@ -287,12 +294,12 @@ function registerForestHandlers(profile, getWindow, trusted) {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > 32 * 1024 * 1024) throw new Error("Invalid image");
     return current.store.saveScreenshot(id, bytes, anchor);
   });
-  async function createNote(current, fields, title, body) {
+  async function createNote(current, fields, title, body, markdownApproval) {
     const id = randomUUID();
-    await current.store.saveNote({ version: 1, id, ...fields, title, body }, true);
+    await current.store.saveNote({ version: 1, id, ...fields, title, body }, true, markdownApproval);
     return id;
   }
-  bound("save-note", (current, anchor, title, body) => createNote(current, { anchor }, title, body));
+  bound("save-note", (current, anchor, title, body, markdownApproval) => createNote(current, { anchor }, title, body, markdownApproval));
   bound("save-node-note", (current, parent, title, body) => createNote(current, { parent }, title, body));
   bound("update-chat", (current, ...args) => current.store.updateChatDetails(...args));
   bound("update-note", (current, ...args) => current.store.updateNote(...args));

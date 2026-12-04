@@ -7,12 +7,12 @@ import type { ProviderEvidence } from "../../shared/provider-contracts";
 import type { ResearchSourceExpansion } from "../../shared/tools/expand-source-context";
 import { retrieveMarkdown } from "../nodes/markdown";
 import { retrievePdf } from "../nodes/pdf";
+import { retrieveImage } from "../nodes/image";
 import type { SourceInput } from "./source-input";
 
 export interface ResearchStore {
   readManifest(): Promise<ForestManifestV1>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
-  readScreenshot(id: string): Promise<Uint8Array>;
 }
 
 export function policy(settings: ForestSettings, tree?: TreeRecordV1) {
@@ -38,14 +38,7 @@ export const emptyResearch = (): ResearchResult => ({ history: { sources: [], sk
 const sourceRetrieval = {
   markdown: retrieveMarkdown,
   pdf: retrievePdf,
-  async image({ store, result, original, signal }: SourceInput) {
-    if (original?.kind !== "image-region") return;
-    const bytes = await store.readScreenshot(original.screenshotId);
-    signal.throwIfAborted();
-    const id = "source-" + (result.payload.length + 1);
-    result.history.sources.push({ id, kind: "local", anchor: original });
-    result.payload.push({ id, kind: "image", mimeType: "image/png", bytes });
-  },
+  image: retrieveImage,
 } satisfies Record<ResourceRecord["kind"], (input: SourceInput) => Promise<void>>;
 
 export async function retrieve(store: ResearchStore, result: ResearchResult, file: ResourceRecord, original: SourceAnchorV1 | undefined,
