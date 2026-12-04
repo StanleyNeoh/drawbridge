@@ -1,6 +1,6 @@
 # Shared workbench table
 
-`DataTable` uses TanStack React Table 9.3.1. Model calls and Model files pass stable row IDs, accessor columns, and a display column for their detail button. The default controls apply global and column text filters and sorting to the supplied dataset before paginating it. Model files loads the provider's cursor pages so those operations can cover the account.
+`DataTable` uses TanStack React Table 9.3.1. Provider traffic and Provider Store pass stable row IDs and accessor columns. The default controls apply global and column text filters and sorting to the supplied dataset before paginating it. Provider Store loads the provider's cursor pages so those operations can cover the account.
 
 Every consumer starts with the stock TanStack feature APIs. A view can use `options` to set initial or controlled table state and supply feature-specific settings such as `getSubRows`. Its `controls` slot renders the widgets that call those APIs. For features that change cell or row semantics, `renderTable(table, { showFilters })` receives the same live table instance and renders the table inside the shared scroll region. The shared search, filters toggle, and pagination stay outside that region. A custom table supplies its column-filter inputs when `showFilters` is true.
 
