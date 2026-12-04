@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename as renamePath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -419,7 +419,7 @@ try {
   await button(formerDestination, "Close").click();
 
   await cp(forest, copied, { recursive: true });
-  await rename(path.join(copied, ".meta", "conversation"), path.join(copied, ".meta", "chat"));
+  await renamePath(path.join(copied, ".meta", "conversation"), path.join(copied, ".meta", "chat"));
   const hiddenImage = (await getForest()).images.find(file => file.relativePath === "_hidden/Hidden chart.png");
   await writeFile(path.join(copied, "Node links.md"),
     `[Open the Conversation](.meta/conversation/${conversation.id}.json)\n` +
