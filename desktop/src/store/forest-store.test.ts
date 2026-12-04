@@ -1168,3 +1168,31 @@ test("moving and removing a file-backed Markdown Anchor updates its portable red
   assert.deepEqual(branch.parent, remove.parent);
   assert.equal(branch.anchor, undefined);
 });
+
+test("a file-backed branch can approve a larger span on its existing Markdown redirect", async () => {
+  const { root } = await temporary(false);
+  const store = await ForestStore.open(root);
+  const source = await store.createMarkdown("Parent.md", "Before chosen after.");
+  const child = await store.createMarkdown("Branch.md", "Branch body.");
+  const node = { kind: "markdown", id: child.resourceId } as const;
+  const parent = { kind: "markdown", id: source.resourceId } as const;
+  const anchor = { version: 1, kind: "markdown-text", source: { kind: "markdown", resourceId: source.resourceId, relativePath: source.relativePath },
+    revision: source.revision, text: { from: 7, to: 13, quote: "chosen", prefix: "", suffix: "" } } as const;
+  const original = { node, parent, anchor };
+  await store.confirmParentChange(original, (await store.previewParentChange(original)).version);
+  const linked = await store.readResource(source.resourceId);
+  assert.equal(typeof linked.content, "string");
+  const link = /\[\[(\.meta\/redirects\/[^|]+)\|chosen\]\]/.exec(linked.content as string);
+  assert.ok(link);
+  const text = String(linked.content);
+  const from = text.indexOf("|chosen") + 1;
+  const to = text.indexOf(" after.") + " after".length;
+  const shift = { node, parent, anchor: { ...anchor, revision: linked.resource.revision,
+    text: { from, to, quote: text.slice(from, to), visibleQuote: "chosen after", prefix: "", suffix: "" } } };
+  const preview = await store.previewParentChange(shift);
+  assert.equal(preview.markdownLabel, "chosen after");
+  assert.equal((await store.readResource(source.resourceId)).content, linked.content);
+  await store.confirmParentChange(shift, preview.version);
+  assert.equal((await store.readResource(source.resourceId)).content, `Before [[${link[1]}|chosen after]].`);
+  assert.deepEqual(await store.resolveMarkdownRedirect(link[1]), [{ path: `.meta/markdown/${child.resourceId}.json`, node }]);
+});

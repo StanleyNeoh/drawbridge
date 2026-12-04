@@ -451,7 +451,10 @@ export class ForestStore {
   }
 
   previewParentChange(change: ParentChange): Promise<ParentChangePreview> {
-    return this.serial(async () => ({ version: (await this.parentChangePlan(change)).version }));
+    return this.serial(async () => {
+      const { version, markdownReview } = await this.parentChangePlan(change);
+      return { version, ...(markdownReview && { markdownLabel: markdownReview.label }) };
+    });
   }
 
   confirmParentChange(change: ParentChange, expectedVersion: string) {
@@ -461,7 +464,8 @@ export class ForestStore {
       if (!plan.capture) {
         const anchor = plan.reference?.anchor;
         const markdown = anchor?.kind === "markdown-text"
-          ? await this.planMarkdownAnchor(anchor, markdownParentDestination(plan.node)) : undefined;
+          ? await this.planMarkdownAnchor(anchor, markdownParentDestination(plan.node), plan.markdownReview?.version)
+          : undefined;
         if (!markdown && !plan.previousRedirect) return this.commitParentChange(plan);
         const pending: MarkdownParentPublication = {
           kind: "markdown", node: plan.node, reference: markdown ? referenceAt(markdown.anchor) : plan.reference, markdown,
@@ -677,6 +681,7 @@ export class ForestStore {
     }
     const anchor = change.anchor === undefined ? undefined : await this.parentChangeAnchor(parent, change.anchor);
     const reference = parent ? { parent, ...(anchor && { anchor }) } : undefined;
+    const markdownReview = anchor?.kind === "markdown-text" ? (await this.markdownAnchorSelection(anchor)).review : undefined;
     const previous = source.reference?.anchor;
     const previousRedirect = previous?.kind === "markdown-text" ? previous.redirectPath : undefined;
     let capture;
@@ -688,8 +693,8 @@ export class ForestStore {
     } else if (change.capture !== undefined) throw new Error("A capture requires a region Anchor.");
     const captureRevision = capture && createHash("sha256").update(capture.bytes).digest("hex");
     const version = createHash("sha256").update(json([forest.id, node, source, resource?.revision ?? image?.revision,
-      reference, relocation, ancestry, captureRevision])).digest("hex");
-    return { node, image, resource, reference, capture, version, relocation, previousRedirect };
+      reference, relocation, ancestry, captureRevision, markdownReview])).digest("hex");
+    return { node, image, resource, reference, capture, version, relocation, previousRedirect, markdownReview };
   }
 
   private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1) {
