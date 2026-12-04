@@ -221,10 +221,13 @@ function ConversationReplyDetails() {
   }
 
   if (!turn || !attempt) return null;
+  const savedFile = attempt.status === "completed" ? attempt.markdownFile ?? attempt.cheatsheet : undefined;
   return <>
-    {attempt.status === "completed" && attempt.cheatsheet ? <div className="wb-cheatsheet-result">
-      <span>{attempt.cheatsheet.relativePath.split("/").at(-1)}</span>
-      <button type="button" className="wb-source-link" onClick={() => options.open(attempt.cheatsheet!.resourceId)}>Open cheat sheet</button>
+    {savedFile ? <div className="wb-cheatsheet-result">
+      <span>{savedFile.relativePath.split("/").at(-1)}</span>
+      <button type="button" className="wb-source-link" onClick={() => options.open(savedFile.resourceId)}>
+        {attempt.status === "completed" && attempt.markdownFile ? "Open Markdown document" : "Open cheat sheet"}
+      </button>
     </div> : null}
     {answer ? branches.map(({ chat, unread }) => {
       const anchor = chat.reference?.anchor;

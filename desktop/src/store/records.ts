@@ -54,6 +54,7 @@ function settings(value: unknown, partial = false) {
     for (const preferences of Object.values(value.toolPreferences)) {
       object(preferences);
       delete preferences.web_search;
+      delete preferences.create_cheatsheet;
     }
     validateToolPreferences(value.toolPreferences);
   }
@@ -266,6 +267,7 @@ export function chat(value: unknown): StoredChat {
     if (attempt.status === "completed") {
       message(attempt.answer);
       if (attempt.cheatsheet !== undefined) check(parseResourceRef(attempt.cheatsheet).kind === "markdown");
+      if (attempt.markdownFile !== undefined) check(parseResourceRef(attempt.markdownFile).kind === "markdown");
     }
     else if (attempt.status === "failed") check(typeof attempt.code === "string" &&
       ["invalid-key", "timeout", "rate-limit", "content-filter", "unavailable"].includes(attempt.code));

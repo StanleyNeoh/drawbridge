@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { nodeDefinitions } from "../../shared/nodes";
 import type { ChatProviderRequest } from "../../shared/provider-contracts";
-import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
+import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
 import { requestAnchorContext } from "../../shared/tools/request-anchor-context";
 import type { ToolName } from "../../shared/tools";
@@ -12,18 +12,21 @@ const evidenceSchema = z.union([
   z.strictObject({ messageRef: nonempty, quote: nonempty }),
 ]);
 const localCitationSchema = z.strictObject({ answerQuote: nonempty, evidence: z.array(evidenceSchema).min(1) });
-const defaultTools = [expandSourceContext.name, createCheatsheet.name] as const;
+const defaultTools = [expandSourceContext.name, createMarkdownFile.name] as const;
 
-function structuredSchema(tools: readonly ToolName[]) {
-  const toolSchema = z.union([
+function toolCallSchema(tools: readonly ToolName[]) {
+  return z.union([
     tools.includes(expandSourceContext.name) ? expandSourceContext.schema : z.never(),
     tools.includes(requestAnchorContext.name) ? requestAnchorContext.schema : z.never(),
-    tools.includes(createCheatsheet.name) ? createCheatsheet.schema : z.never(),
+    tools.includes(createMarkdownFile.name) ? createMarkdownFile.schema : z.never(),
   ]);
+}
+
+function structuredSchema(tools: readonly ToolName[]) {
   return z.strictObject({
     answerMarkdown: z.string(),
     localCitations: z.array(localCitationSchema),
-    toolCalls: z.array(toolSchema),
+    toolCalls: z.array(toolCallSchema(tools)),
   }).superRefine((reply, context) => {
     const requested = reply.toolCalls.some(call => call.name === requestAnchorContext.name);
     if (requested && (reply.answerMarkdown !== "" || reply.localCitations.length || reply.toolCalls.length !== 1)) {
@@ -45,16 +48,7 @@ export type ResearchToolCall = ResearchResponse["toolCalls"][number];
 export type LocalCitation = z.infer<typeof localCitationSchema>;
 
 function hostedSchema(tools: readonly ToolName[]) {
-  const answer = z.strictObject({ localCitations: z.array(localCitationSchema), toolCalls: z.array(z.never()).max(0) });
-  return z.union([
-    answer,
-    tools.includes(expandSourceContext.name)
-      ? z.strictObject({ localCitations: z.array(localCitationSchema).max(0), toolCalls: z.array(expandSourceContext.schema).min(1) })
-      : z.never(),
-    tools.includes(requestAnchorContext.name)
-      ? z.strictObject({ localCitations: z.array(localCitationSchema).max(0), toolCalls: z.tuple([requestAnchorContext.schema]) })
-      : z.never(),
-  ]);
+  return z.strictObject({ localCitations: z.array(localCitationSchema), toolCalls: z.array(toolCallSchema(tools)) });
 }
 
 function validateImageQuotes(citations: LocalCitation[], imageIds: ReadonlySet<string>) {
@@ -78,11 +72,9 @@ export function parseHostedResearchResponse(text: string, imageIds: ReadonlySet<
   if (!block) throw new Error("Missing terminal Drawbridge metadata");
   const reply = hostedSchema(tools).parse(JSON.parse(block[1]));
   const answerMarkdown = text.slice(0, block.index).trimEnd();
-  if (Boolean(answerMarkdown.trim()) === Boolean(reply.toolCalls.length)) {
-    throw new Error("Return either an answer or a context request");
-  }
-  validateImageQuotes(reply.localCitations, imageIds);
-  return { answerMarkdown, ...reply };
+  const answer = structuredSchema(tools).parse({ answerMarkdown, ...reply });
+  validateImageQuotes(answer.localCitations, imageIds);
+  return answer;
 }
 
 const shared = `You are Drawbridge’s research assistant. Answer the user in Markdown.
@@ -119,11 +111,11 @@ function structuredEnding(tools: readonly ToolName[]) {
   const requested = tools.includes(requestAnchorContext.name)
     ? requestAnchorContext.instructions + " Return just that tool call, with empty answerMarkdown and localCitations."
     : "";
-  const cheatsheet = tools.includes(createCheatsheet.name) ? createCheatsheet.instructions : "";
+  const markdown = tools.includes(createMarkdownFile.name) ? createMarkdownFile.instructions : "";
   return [
     "Return one JSON object matching this schema.\n" + JSON.stringify(z.toJSONSchema(structuredSchema(tools))),
     "Include answerMarkdown, localCitations, and toolCalls. Use empty arrays when there are no citations or calls.",
-    localCitationInstructions, expansion, requested, cheatsheet,
+    localCitationInstructions, expansion, requested, markdown,
     "Example JSON\n" + JSON.stringify(example, null, 2),
   ].filter(Boolean).join("\n\n");
 }
@@ -138,8 +130,9 @@ function hostedEnding(tools: readonly ToolName[]) {
   return [
     "Use hosted web search when it helps answer the question. Attach native web citations to the claims they support. Include a short source quote or section heading when you can identify it precisely.",
     expansion, requested,
+    tools.includes(createMarkdownFile.name) && createMarkdownFile.instructions,
     `When answering, write the final Markdown followed by a <drawbridge> block on a new line.
-Set toolCalls to an empty array. Include localCitations for claims supported by local evidence,
+Use an empty toolCalls array when no Forest tool is needed. Include localCitations for claims supported by local evidence,
 or use an empty array. Keep native web citations in the Markdown.`,
     localCitationInstructions,
     "Put the <drawbridge> block last, without code fences. Its contents must match this schema.\n" + JSON.stringify(z.toJSONSchema(hostedSchema(tools))),

@@ -11,7 +11,7 @@ export function isConversationContextMode(mode: unknown): mode is ConversationCo
 
 export const conversation: NodeDefinition = {
   label: "Conversation",
-  tools: ["expand_source_context", "create_cheatsheet"],
+  tools: ["expand_source_context", "create_markdown_file"],
   sourceContext: {
     label: "Conversation history",
     resolve: (context, defaults) => context?.kind === "chat" ? context
