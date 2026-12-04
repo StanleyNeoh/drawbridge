@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import type { DeepSeekTransport } from "../providers/deepseek";
+import type { SpeechSocketEvents } from "../providers/deepseek-media";
 import { deepSeekUsage } from "../shared/deepseek-usage";
 import type { ChatRecordV1, ChatRequestSnapshot } from "../shared/forest-contracts";
 import type { ModelCall, ModelCallConversation, ModelCallSummary } from "../shared/model-calls";
@@ -8,7 +9,7 @@ import { savedConversationCalls } from "../shared/model-calls";
 import { chatTitle } from "../shared/chat-summary";
 import type { ModelProvider } from "../shared/provider-contracts";
 import { ForestFiles, missing } from "../store/files";
-import { captureExchange } from "./provider-exchange";
+import { captureExchange, captureSpeechSocket, type BinaryResponse } from "./provider-exchange";
 
 type Inspect = NonNullable<Parameters<ModelProvider["answer"]>[2]>;
 
@@ -17,11 +18,12 @@ export interface TrafficOrigin {
   feature: string;
   initiator?: string;
   conversation?: ModelCallConversation;
+  binaryResponse?: BinaryResponse;
 }
 
 function summary({ id, startedAt, feature, conversation, provider, endpoint, hasResponse, scope, source, status,
-  model, initiator, finishedAt }: ModelCall): ModelCallSummary {
-  return { id, startedAt, feature, conversation, provider, endpoint, hasResponse, scope, source, status, model, initiator, finishedAt };
+  model, initiator, finishedAt, transport }: ModelCall): ModelCallSummary {
+  return { id, startedAt, feature, conversation, provider, endpoint, hasResponse, scope, source, status, model, initiator, finishedAt, transport };
 }
 
 const entryName = (id: string) => encodeURIComponent(id);
@@ -195,7 +197,7 @@ export class ModelCallHistory {
       result = await run({ inspect, transport: (url, init) => {
         const call = current = next;
         next = this.entry(origin, "deepseek");
-        const exchange = captureExchange(call, url, init, transport, record => store.start(record));
+        const exchange = captureExchange(call, url, init, transport, record => store.start(record), origin.binaryResponse);
         captures.push({ call, done: exchange.done });
         return exchange.response;
       } });
@@ -216,6 +218,22 @@ export class ModelCallHistory {
         }
         await store.finish(call).catch(() => console.warn("Could not finish Provider traffic record"));
       }));
+    }
+  }
+
+  async speechSocket<T>(origin: TrafficOrigin, key: string, signal: AbortSignal, run: (events: SpeechSocketEvents) => Promise<T>) {
+    const store = this.store(origin.root);
+    const call = this.entry(origin, "deepseek");
+    const capture = captureSpeechSocket(call, key, record => store.start(record));
+    try {
+      const result = await run(capture.events);
+      await capture.finish(true, signal);
+      return result;
+    } catch (error) {
+      await capture.finish(false, signal, error);
+      throw error;
+    } finally {
+      await store.finish(call).catch(() => console.warn("Could not finish Provider traffic record"));
     }
   }
 

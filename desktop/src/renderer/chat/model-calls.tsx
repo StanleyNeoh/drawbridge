@@ -25,6 +25,7 @@ const usageFields = [
 
 function destination(call: ModelCallSummary) {
   if (call.provider === "mock") return "Local mock";
+  if (call.transport === "websocket") return "DeepSeek · WebSocket /" + call.endpoint;
   if (call.provider === "deepseek") return "DeepSeek · POST /" + (call.endpoint ?? "chat/completions");
   return "Saved reply";
 }
@@ -99,7 +100,7 @@ function callPayload(sessionId?: string, wire = false) {
     request.setAttribute("aria-pressed", String(payload === "Request"));
     response.setAttribute("aria-pressed", String(payload === "Response"));
     request.disabled = !live && !fallback?.snapshot;
-    response.disabled = !current?.hasResponse && !(wire && current?.status === "failed");
+    response.disabled = !current?.hasResponse && !(wire && (current?.status === "failed" || current?.status === "canceled"));
     const nextKey = current && JSON.stringify([current.id, payload, live, current.hasResponse, current.status, current.finishedAt]);
     if (nextKey === loadKey) return;
     loadKey = nextKey;
@@ -138,11 +139,17 @@ function callPayload(sessionId?: string, wire = false) {
       if (wire && call?.request) {
         const exchange = payload === "Request" ? call.request : call.response;
         viewer.render(<div key={nextPayloadKey}>
-          {payload === "Response" && call.response && <p>HTTP {call.response.status}{call.response.partial ? " · Partial response" : ""}</p>}
+          {payload === "Response" && call.response && <p>{call.transport === "websocket" ? "WebSocket" : `HTTP ${call.response.status}`}
+            {call.response.partial ? " · Partial response" : ""}</p>}
           {payload === "Request" && <p>{call.request.method} {call.request.url}</p>}
           {payload === "Response" && call.error && <p>{call.error}</p>}
           {exchange && Object.keys(exchange.headers).length > 0 && <details><summary>Headers</summary><JsonViewer data={exchange.headers} /></details>}
-          <WirePayload body={exchange?.body} />
+          {payload === "Response" && call.response?.frames?.length ? <>
+            <h3>Received frames</h3>
+            <JsonViewer data={call.response.frames} />
+          </> : null}
+          {payload === "Response" && call.response?.close && <p>Close {call.response.close.code} {call.response.close.reason}</p>}
+          {(exchange?.body || payload === "Request" || call.transport !== "websocket") && <WirePayload body={exchange?.body} />}
         </div>);
         return;
       }
