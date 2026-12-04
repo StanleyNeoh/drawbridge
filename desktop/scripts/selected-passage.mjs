@@ -40,7 +40,7 @@ export async function selectScannedChart(page, reader) {
   await reader.getByLabel("Zoom", { exact: true }).selectOption("0.5");
   await imagePage.waitFor();
   await reader.getByRole("button", { name: "Select region", exact: true }).click();
-  const rect = await reader.locator(".wb-reader-page").boundingBox();
+  const rect = await reader.locator('[data-pdf-page="2"]').boundingBox();
   await page.mouse.move(rect.x + 36, rect.y + 141);
   await page.mouse.down();
   await page.mouse.move(rect.x + 270, rect.y + 258);

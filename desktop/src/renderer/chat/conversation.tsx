@@ -7,7 +7,7 @@ import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui"
 import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
-import { visiblePassageText, type ChatRequestSnapshot, type DeletionTarget } from "../../shared/forest-contracts";
+import { visiblePassageText, type DeletionTarget } from "../../shared/forest-contracts";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../markdown/preview";
 import { passageHover } from "../workbench/passage-hover";
@@ -22,7 +22,7 @@ import { pulseRange } from "../workbench/evidence-pulse";
 import { watchPanelDocument } from "../workbench/panel-document";
 import { mountAssistantThread } from "./assistant-thread";
 
-import { inspectRaw } from "./raw-inspector";
+import { savedCallSelection, type ModelCallSelection } from "./model-calls";
 
 export interface DeletionPlan { notes: string[]; chats: string[]; anchors: string[]; revision: string }
 
@@ -91,6 +91,8 @@ interface ConversationOptions {
   source?: ResourceRecord;
   open(id: string): void;
   openSource?(): void;
+  openedAt: number;
+  openModelCalls(selection: ModelCallSelection): void;
   sourceUnavailable?: boolean;
   branch?(anchor: ChatTextAnchorV1): void;
   explain?(anchor:ChatTextAnchorV1, question:string): Promise<void>;
@@ -114,7 +116,7 @@ interface ConversationThreadView {
   turns: Map<string, Turn>;
   branches: Branches;
   options: ConversationOptions;
-  inspect(requests: ChatRequestSnapshot[], response?: boolean, fallback?: string): void;
+  inspect(attempt: ChatAttemptV1, payload: "Request" | "Response"): void;
   report(reason: unknown): void;
 }
 
@@ -147,14 +149,14 @@ function AnswerText({ messageId, text, citations }: { messageId: string; text: s
 
 function ConversationQuestion({ text }: TextMessagePartProps) {
   const { view, turn } = useConversationTurn();
-  const requests = turn?.attempt.requests;
+  const attempt = turn?.attempt;
   return <div className="wb-question-row">
     <p className="wb-sent-question" data-passage-message={turn ? "" : undefined} data-message-id={turn?.question.id}>{text}</p>
-    {requests?.length ? <DropdownMenu.Root>
+    {attempt?.requests?.length ? <DropdownMenu.Root>
       <DropdownMenu.Trigger className="wb-raw-trigger" aria-label="Question options" data-icon-tooltip="Question options"><MoreHorizontalIcon size={16} aria-hidden="true" /></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="wb-raw-menu" align="end" sideOffset={4} collisionPadding={8}>
-          <DropdownMenu.Item onSelect={() => setTimeout(() => view.inspect(requests), 0)}>View raw</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => setTimeout(() => view.inspect(attempt, "Request"), 0)}>View raw request</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root> : null}
@@ -175,11 +177,9 @@ function ConversationAnswer({ text }: TextMessagePartProps) {
 function ConversationResponseMenu() {
   const { view, turn } = useConversationTurn();
   const attempt = turn?.attempt;
-  const answer = attempt?.status === "completed" ? attempt.answer.text : undefined;
-  const requests = attempt?.requests ?? [];
-  if (!answer && !requests.some(request => request.response !== undefined)) return null;
+  if (!attempt || (attempt.status !== "completed" && !attempt.requests?.some(request => request.response !== undefined))) return null;
   return <ActionBarMorePrimitive.Item className="wb-raw-item"
-    onSelect={() => setTimeout(() => view.inspect(requests, true, answer), 0)}>View raw</ActionBarMorePrimitive.Item>;
+    onSelect={() => setTimeout(() => view.inspect(attempt, "Response"), 0)}>View raw response</ActionBarMorePrimitive.Item>;
 }
 
 function ConversationReplyDetails() {
@@ -230,8 +230,9 @@ export function createConversation(options: ConversationOptions) {
   const panel = element("section", "wb-panel wb-chat-panel");
   const sourceBar = element("header", "wb-panel-bar wb-conversation-header");
   let summary = options.summary;
-  const label = button(summary ? chatTitle(summary) : options.draftTitle, editLabel, "wb-conversation-label");
-  label.disabled = !summary || !options.updateDetails;
+  const label = element("span", "wb-conversation-label", summary ? chatTitle(summary) : options.draftTitle);
+  const renameButton = iconButton("Rename conversation", "edit", editLabel);
+  renameButton.hidden = true;
   const rename = element("form", "wb-conversation-rename");
   const input = element("input");
   input.setAttribute("aria-label", "Conversation label");
@@ -254,7 +255,7 @@ export function createConversation(options: ConversationOptions) {
   function finishRename() {
     rename.hidden = true;
     label.hidden = false;
-    label.focus();
+    renameButton.focus();
   }
   rename.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
@@ -270,12 +271,19 @@ export function createConversation(options: ConversationOptions) {
     catch (error) { showError(error); }
     finally { input.disabled = save.disabled = false; }
   });
-  sourceBar.append(label, rename);
-  const source = options.openSource && iconButton("Jump to anchored source", "external-link", options.openSource);
+  const sourceStatus = element("span", "wb-page-number", "Source unavailable");
+  sourceStatus.hidden = !options.sourceUnavailable;
+  const actions = element("div", "wb-conversation-actions");
+  sourceBar.append(label, rename, sourceStatus, actions);
+  const source = options.openSource && iconButton("Jump to anchored source", "link", options.openSource);
   if (source) {
     source.disabled = !!options.sourceUnavailable;
-    sourceBar.append(source);
+    actions.append(source);
   }
+  const debug = iconButton("Debug", "debug", () => {
+    if (summary) options.openModelCalls({ kind: "conversation", conversation: { id: summary.id, label: chatTitle(summary) }, openedAt: options.openedAt });
+  });
+  debug.hidden = true;
   const bookmark = iconButton("Bookmark conversation", "bookmark", async () => {
     if (!summary || !options.updateDetails) return;
     bookmark.disabled = true;
@@ -287,6 +295,8 @@ export function createConversation(options: ConversationOptions) {
     summary = next;
     label.textContent = chatTitle(next);
     label.title = chatTitle(next);
+    debug.hidden = false;
+    renameButton.hidden = !options.updateDetails;
     bookmark.hidden = !options.updateDetails;
     bookmark.setAttribute("aria-pressed", String(next.bookmarked));
     setButtonIcon(bookmark, next.bookmarked ? "bookmark-remove" : "bookmark");
@@ -297,10 +307,7 @@ export function createConversation(options: ConversationOptions) {
     }
   }
   bookmark.hidden = true;
-  sourceBar.append(bookmark);
-  const sourceStatus = element("span", "wb-page-number", "Source unavailable");
-  sourceStatus.hidden = !options.sourceUnavailable;
-  sourceBar.append(sourceStatus);
+  actions.append(debug, bookmark, renameButton);
   panel.append(sourceBar);
   const relatedBar = element("div", "wb-panel-bar wb-conversation-related");
   let fileLink: HTMLButtonElement | undefined;
@@ -333,13 +340,11 @@ export function createConversation(options: ConversationOptions) {
   let snapshot = conversationSnapshot(options.chat, options);
   let sending = false;
   let disposed = false;
-  let closeInspector: (() => void) | undefined;
   let error: string | undefined;
 
-  function inspect(requests: ChatRequestSnapshot[], response = false, fallback?: string) {
-    if (disposed) return;
-    closeInspector?.();
-    closeInspector = inspectRaw(panel, requests, response, fallback);
+  function inspect(attempt: ChatAttemptV1, payload: "Request" | "Response") {
+    if (disposed || !summary) return;
+    options.openModelCalls(savedCallSelection(attempt, { id: summary.id, label: chatTitle(summary) }, payload));
   }
 
   function showError(reason: unknown) {
@@ -550,7 +555,6 @@ export function createConversation(options: ConversationOptions) {
       sourceStatus.hidden = available;
     }, dispose() {
     disposed = true;
-    closeInspector?.();
     renderObserver.disconnect();
     cancelAnimationFrame(pendingHighlights);
     ownerEvents.dispose();

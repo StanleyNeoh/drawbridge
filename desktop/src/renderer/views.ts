@@ -7,7 +7,7 @@ type View = {
   available?(): boolean;
 };
 
-export function mountViews(trigger: HTMLButtonElement, menu: HTMLElement) {
+export function mountHeaderMenu(trigger: HTMLButtonElement, menu: HTMLElement) {
   const views: View[] = [];
   const availableViews = () => views.filter(view => view.available?.() ?? true);
 

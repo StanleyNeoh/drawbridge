@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate } from "./selected-passage.mjs";
-import { openDesktopPanel } from "./workbench-panels.mjs";
+import { closeDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
 
 const temp = realpathSync(tmpdir());
 const profile = mkdtempSync(path.join(temp, "drawbridge-smoke-"));
@@ -28,7 +28,7 @@ async function launch(...flags) {
   page.on("console", (message) => {
     if (message.type() === "error") rendererErrors.push(message.text());
   });
-  await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim());
+  await page.waitForFunction(() => document.documentElement.dataset.theme);
   return page;
 }
 
@@ -260,14 +260,14 @@ try {
   assert.equal(record.turns[0].question.text,passageQuestion);
   await fromPreview.getByRole("button",{name:"Question options"}).click();
   const { panel: inspector } = await openDesktopPanel(app,
-    () => fallback.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
+    () => fallback.getByRole("menuitem",{name:"View raw request",exact:true}).click(), "Model calls");
   await inspector.getByRole("button", { name: "Raw JSON", exact: true }).click();
   const payload = JSON.parse(await inspector.locator("pre").textContent());
   assert.equal(payload.messages.at(-1).text,passageQuestion);
   const initialSection = gardenText.slice(0, gardenText.indexOf("\n## Conditions"));
   const withFocus = text => text.replace(rawPassage, "<focus>" + rawPassage + "</focus>");
   assert.deepEqual(payload.evidence.map(item => item.text), [withFocus(initialSection), withFocus(gardenText)]);
-  await inspector.getByRole("button",{name:"Close"}).click();
+  await closeDesktopPanel(inspector);
   await fromPreview.getByRole("button",{name:"Jump to anchored source",exact:true}).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);
   await fallback.getByRole("button",{name:"Preview",exact:true}).click();
@@ -330,7 +330,7 @@ try {
   await nav.locator(":scope > .wb-node-head").getByRole("button", { name: standalone, exact: true }).waitFor();
   await fallback.getByRole("button",{name:"Home",exact:true}).click();
   await fallback.getByRole("button",{name:"Research A",exact:true}).click();
-  await fallback.getByRole("button", { name: "Appearance settings" }).click();
+  await fallback.getByRole("button", { name: "Settings" }).click();
   await fallback.getByLabel("Color theme").selectOption("dark");
   await fallback.keyboard.press("Escape");
   await fallback.getByRole("button",{name:"Home",exact:true}).click();

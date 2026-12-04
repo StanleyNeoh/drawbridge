@@ -48,9 +48,13 @@ function registerLayoutHandlers() {
     event.sender === window?.webContents &&
     event.senderFrame === event.sender.mainFrame &&
     event.senderFrame.url === appUrl;
+  ipcMain.handle("workbench:open-devtools", event => {
+    if (!fromWorkbench(event)) throw new Error("Unknown workspace caller");
+    event.sender.openDevTools({ mode: "detach" });
+  });
   forests = require("./forest-ipc.cjs").registerForestHandlers(app.getPath("userData"), () => window, fromWorkbench);
   ipcMain.on("workbench:panel-bounds", (event, name) => {
-    const target = fromWorkbench(event) && (name === undefined ? window : panelWindows.get(name));
+    const target = fromWorkbench(event) && panelWindows.get(name);
     event.returnValue = target ? target.getContentBounds() : null;
   });
   ipcMain.on("workbench:change-panel-bounds", (event, name, x, y, width, height) => {
@@ -95,6 +99,14 @@ function registerLayoutHandlers() {
   });
 }
 
+function bindDevTools(contents) {
+  contents.on("before-input-event", (event, input) => {
+    if (input.key !== "F11" || input.type !== "keyDown" || input.alt || input.control || input.shift || input.meta) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) contents.openDevTools({ mode: "detach" });
+  });
+}
+
 function createWindow() {
   window = new BrowserWindow({
     width: 1260,
@@ -110,10 +122,10 @@ function createWindow() {
       sandbox: true,
     },
   });
+  bindDevTools(window.webContents);
   window.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    const tool = url === "about:blank" && /^drawbridge-panel-[\da-f-]{36}$/.test(frameName);
     const group = url === popoutUrl && /^\d+-[\da-f-]{36}$/.test(frameName);
-    if (!tool && !group) return { action: "deny" };
+    if (!group) return { action: "deny" };
     return {
       action: "allow",
       overrideBrowserWindowOptions: {
@@ -125,13 +137,14 @@ function createWindow() {
       },
     };
   });
-  window.webContents.on("did-create-window", (panel, { frameName, url }) => {
+  window.webContents.on("did-create-window", (panel, { frameName }) => {
+    bindDevTools(panel.webContents);
     panelContents.add(panel.webContents);
     panelWindows.set(frameName, panel);
     panel.once("closed", () => panelWindows.delete(frameName));
     panel.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     panel.webContents.on("will-navigate", (event, destination) => {
-      if (url !== popoutUrl || (event.url ?? destination) !== popoutUrl || panel.webContents.getURL())
+      if ((event.url ?? destination) !== popoutUrl || panel.webContents.getURL())
         event.preventDefault();
     });
   });
@@ -179,7 +192,7 @@ if (!app.requestSingleInstanceLock()) {
     const allowsWorkbenchPermission = (contents, permission, details) => (permission === "clipboard-sanitized-write" || permission === "fullscreen") &&
       details.isMainFrame && (
         contents === window?.webContents && contents?.getURL() === appUrl ||
-        panelContents.has(contents) && ["about:blank", popoutUrl].includes(contents.getURL()));
+        panelContents.has(contents) && contents.getURL() === popoutUrl);
     session.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) => {
       respond(allowsWorkbenchPermission(contents, permission, details));
     });

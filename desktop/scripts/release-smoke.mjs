@@ -104,9 +104,9 @@ try {
   await editor.press("Control+End");
   await doc.getByRole("button", { name: "Accept edit to Passage 2" }).waitFor();
   // Exercise Windows profile encryption and cancellation without contacting an external server.
-  await button("Appearance settings").click();
+  await button("Settings").click();
   await button("Chat model").click();
-  await page.getByLabel("Chat model").selectOption("deepseek-flash");
+  await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("DeepSeek API key").fill("synthetic-release-key");
   await button("Save model").click();
   await page.locator("#model-status").filter({ hasText: /is active\./ }).waitFor();
@@ -128,9 +128,10 @@ try {
   for (let tries = 0; tries < 50 && await app.evaluate(() => globalThis.releaseCall) !== "canceled"; tries++)
     await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(await app.evaluate(() => globalThis.releaseCall), "canceled");
-  await button("Appearance settings").click();
-  await page.getByLabel("Chat model").selectOption("mock");
+  await button("Settings").click();
+  await page.getByLabel("Provider", { exact: true }).selectOption("mock");
   await button("Save model").click();
+  await page.getByText("Local mock is active.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await doc.getByRole("button", { name: /Source chat/ }).click();
   await button(sheet).click();
@@ -146,9 +147,9 @@ try {
   await annotate(page, "Explain this", scanQuestion, chart);
   const scanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
   await scanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
-  await button("Appearance settings").click();
+  await button("Settings").click();
   await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: "PDF", exact: true }).click();
-  await page.getByLabel("Pages after").fill("1");
+  await page.getByRole("spinbutton", { name: "Pages after", exact: true }).fill("1");
   await button("Save source context").click();
   await page.getByText("Source context saved.", { exact: true }).waitFor();
   await button("Appearance").click();
@@ -184,15 +185,16 @@ try {
   await movedReader.locator(".wb-active-mark").first().waitFor();
   assert.equal(await movedReader.getByRole("spinbutton", { name: "Page number" }).inputValue(), "2");
   await button("Search").click();
-  const search = page.getByRole("dialog", { name: "Search", exact: true });
+  const search = page.getByRole("tabpanel", { name: "Search", exact: true });
   await search.getByLabel("Match type").selectOption("Opening question");
   await search.getByRole("searchbox").fill(scanQuestion);
   await search.getByRole("button", { name: "Opening question · " + scanQuestion, exact: true }).click();
   const movedScanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
   await movedScanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
   assert.equal(await page.evaluate(() => getSelection().toString()), scanQuestion);
-  await button("Appearance settings").click();
-  assert.equal(await page.getByLabel("Pages after").inputValue(), "1");
+  await button("Settings").click();
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: "PDF", exact: true }).click();
+  assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
   await page.keyboard.press("Escape");
   console.log(`Copied forest passed on one Windows installation: notes and exact search jump, ${images.length} byte-identical PNG(s), portable source context and separate app profile.`);
   if (process.argv.includes("--export-forest")) {
@@ -223,9 +225,9 @@ try {
   const recoveryFile = (await readdir(moved)).find(name => name.startsWith("attention.recovered-"));
   assert.ok(recoveryFile);
   assert.match(await readFile(path.join(moved, recoveryFile), "utf8"), /x$/);
-  await button("Appearance settings").click();
+  await button("Settings").click();
   await button("Chat model").click();
-  await page.getByLabel("Chat model").selectOption("deepseek-flash");
+  await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("DeepSeek API key").fill("synthetic-interruption-key");
   await button("Save model").click();
   await page.locator("#model-status").filter({ hasText: /is active\./ }).waitFor();
@@ -255,9 +257,9 @@ try {
   await page.locator("#resume-forest").click();
   await button("Interrupt this fixture").click();
   await page.getByText("interrupted", { exact: true }).waitFor();
-  await button("Appearance settings").click();
+  await button("Settings").click();
   await button("Chat model").click();
-  await page.getByLabel("Chat model").selectOption("mock");
+  await page.getByLabel("Provider", { exact: true }).selectOption("mock");
   await button("Save model").click();
   await page.locator("#model-status").filter({ hasText: /is active\./ }).waitFor();
   await page.keyboard.press("Escape");

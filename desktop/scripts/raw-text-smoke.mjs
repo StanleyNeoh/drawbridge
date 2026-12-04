@@ -82,7 +82,7 @@ async function checkRecursive(text) {
 
 async function openRaw(page, trigger, title) {
   await trigger.click();
-  return (await openDesktopPanel(app, () => page.getByRole("menuitem", { name: "View raw", exact: true }).click(), title)).panel;
+  return (await openDesktopPanel(app, () => page.getByRole("menuitem", { name: "View " + title.toLowerCase(), exact: true }).click(), "Model calls")).panel;
 }
 
 try {
@@ -97,11 +97,12 @@ try {
     } }] });
   }, { folder, samples: samples.map(sample => sample.text) });
   await page.getByRole("button", { name: "Open forest", exact: true }).click();
-  await page.getByRole("button", { name: "Appearance settings", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Chat model", exact: true }).click();
+  await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("DeepSeek API key").fill("synthetic-raw-text-fixture");
-  await page.getByLabel("Chat model").selectOption("deepseek-flash");
   await page.getByRole("button", { name: "Save model" }).click();
+  await page.getByText("DeepSeek Flash is active.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   const questions = page.getByRole("log").getByRole("button", { name: "Question options" });
@@ -116,6 +117,17 @@ try {
     const { panel: text } = await checkText(rawRequest, sample);
     if (index === 0) await checkRecursive(text);
     await closeDesktopPanel(text);
+    if (index === 0) {
+      const selected = rawRequest.locator("button[data-call-id][aria-pressed='true']");
+      const callId = await selected.getAttribute("data-call-id");
+      await control(page, "Debug").click();
+      await page.getByRole("menuitem", { name: "Model calls", exact: true }).click();
+      await rawRequest.getByRole("table", { name: "Model calls" }).getByRole("row").nth(2).waitFor();
+      await questions.nth(index).click();
+      await page.getByRole("menuitem", { name: "View raw request", exact: true }).click();
+      await rawRequest.getByText("Selected call", { exact: true }).waitFor();
+      assert.equal(await selected.getAttribute("data-call-id"), callId);
+    }
     await closeDesktopPanel(rawRequest);
   }
 
@@ -161,6 +173,7 @@ try {
   const chat = JSON.parse(await readFile(target, "utf8"));
   chat.turns[0].attempt.requests[0].response = JSON.stringify(samples[2].text);
   chat.turns[1].attempt.requests[0].response = samples[1].text;
+  delete chat.turns[2].attempt.requests;
   await writeFile(target, JSON.stringify(chat));
   page = await launch();
   await page.locator("#resume-forest").click();
@@ -180,6 +193,11 @@ try {
     }
     await closeDesktopPanel(raw);
   }
+  await reopenedAnswers.last().getByText("Raw text test answer.", { exact: true }).hover();
+  const legacy = await openRaw(page, reopenedAnswers.last().getByRole("button", { name: "More", exact: true }), "Raw response");
+  assert.equal(await control(legacy, "Request").isDisabled(), true);
+  await legacy.getByRole("region", { name: "Text", exact: true }).getByText("Raw text test answer.").waitFor();
+  await closeDesktopPanel(legacy);
   console.log("Raw request and response text passed: short embedded JSON, long plain text, multiple JSON fragments, top-level strings, and native window transitions.");
 } finally {
   await app?.close();

@@ -58,7 +58,7 @@ button { color: inherit; }
   letter-spacing: -.025em;
 }
 
-#views {
+#views, #debug {
   align-self: center;
   min-height: 28px;
   padding: 0 8px;
@@ -68,8 +68,8 @@ button { color: inherit; }
   font-size: 13px;
   cursor: pointer;
 }
-#views:is(:hover, [aria-expanded="true"]) { background: var(--canvas); }
-#views-menu { font-size: 13px; }
+#views:is(:hover, [aria-expanded="true"]), #debug:is(:hover, [aria-expanded="true"]) { background: var(--canvas); }
+#views-menu, #debug-menu { font-size: 13px; }
 
 .app-tabs {
   display: flex;
@@ -101,21 +101,15 @@ button { color: inherit; }
   border: 0;
   cursor: pointer;
 }
-#appearance {
-  position: fixed;
-  inset: 37px 8px auto auto;
-  margin: 0;
-  width: min(560px, calc(100vw - 16px));
-  max-height: calc(100dvh - 45px);
+.wb-tool-panel.wb-settings {
+  container-type: inline-size;
   padding: 0;
-  overflow: auto;
   background: var(--surface);
-  border: 1px solid var(--line);
   color: var(--ink);
   font-size: 13px;
-  box-shadow: 0 3px 12px #0003;
 }
-#appearance:popover-open { display: grid; grid-template-columns: minmax(122px, 30%) minmax(0, 1fr); }
+.settings-frame { display: grid; grid-template-columns: minmax(122px, 26%) minmax(0, 1fr); min-height: 100%; }
+.settings-frame select, .settings-frame input { max-width: 100%; }
 .settings-navigation { background: var(--canvas); padding: 12px 8px; border-inline-end: 1px solid var(--line); }
 .settings-group + .settings-group { margin-block-start: 14px; }
 .settings-group h2 { margin: 0 6px 3px; color: var(--muted); font-size: 12px; }
@@ -132,32 +126,32 @@ button { color: inherit; }
 .settings-tool-info { color: var(--accent); border: 0; border-radius: 4px; background: transparent; }
 .settings-tool-info:hover { background: var(--canvas); }
 .settings-page output:not(:empty) { display: block; margin-top: 4px; }
-#open-forest + .app-settings { margin-inline-start: 0; }
+#open-forest:not([hidden]) ~ #settings { margin-inline-start: 0; }
 #forest-status:not(:empty) {
   position: fixed; right: 12px; bottom: 12px; z-index: 10;
   max-width: min(400px, 90vw); padding: 8px 12px;
   color: var(--ink); background: var(--surface); border: 1px solid var(--line);
 }
 #theme { margin-inline-start: 8px; }
-#model-settings, .node-context-defaults, .node-context-defaults fieldset { display: grid; gap: 8px; }
+#model-settings, .model-key-settings, .node-source-context { display: grid; gap: 8px; }
+.model-key-controls { display: flex; align-items: center; gap: 6px; }
+.model-key-controls input { flex: 1; min-width: 0; }
+.model-key-controls button { flex: none; }
+#model-settings button[type="submit"], .node-source-context button { justify-self: start; }
 .settings-node-context { border-top: 1px solid var(--line); margin-top: 12px; }
-.settings-page h3, .settings-page h4 { font-size: 13px; }
-.node-context-defaults input[type="number"] { width: 5em; }
-.node-context-defaults button { justify-self: start; }
+.settings-page h3 { font-size: 13px; }
+.node-source-context input[type="number"] { width: 5em; }
 #model-settings small { color: var(--muted); }
-.root-source-settings, .root-source-details, .root-source-form { display: grid; gap: 8px; }
-.root-source-settings h4 { margin-bottom: 0; }
-.root-source-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.root-source-field select { max-width: 100%; }
-.root-source-form > button { justify-self: start; }
-.root-page-range { display: flex; flex-wrap: wrap; gap: 8px; border: 1px solid var(--line); }
-.root-page-range input { width: 5em; }
-.root-source-settings output:empty, .root-source-details:empty { display: none; }
-.app-settings.model-switch { width: auto; display: inline-flex; align-items: center; gap: 6px; padding-inline: 5px; }
+.settings-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.settings-page output:empty { display: none; }
+@container (max-width: 359px) {
+  .settings-frame { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .settings-navigation { border-inline-end: 0; border-block-end: 1px solid var(--line); }
+  .settings-group button { display: inline-block; width: auto; }
+}
 .app-icon { display: inline-grid; align-self: center; justify-self: start; width: 28px; height: 28px; padding: 0; place-items: center; cursor: pointer; }
 .app-documentation { background: transparent; border: 0; border-radius: 4px; color: var(--accent); }
 .app-documentation:hover { background: var(--canvas); }
-#active-model { font-size: 12px; color: var(--muted); }
 #theme-status:not(:empty) { display: block; max-width: 220px; margin-top: 8px; }
 .app-tabs button[aria-selected="true"] { color: var(--accent); border-color: var(--accent); }
 .app-tabs button:focus-visible { outline-offset: -4px; }

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { BracesIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, CodeXmlIcon, CopyIcon } from "lucide-react";
 import { renderResearchPreview } from "../markdown/preview";
 import { button, element } from "../workbench/elements";
 import { workbenchPanel } from "../workbench/workbench-panel";
@@ -117,12 +118,18 @@ export function JsonViewer({ data, source = JSON.stringify(data, null, 2) }: { d
   }
   return <section className="wb-text-contents wb-json-viewer" aria-label="JSON viewer">
     <div className="wb-raw-toolbar">
-      <button type="button" onClick={() => setRaw(!raw)}>{raw ? "Structured JSON" : "Raw JSON"}</button>
+      <button type="button" className="wb-button wb-icon-button" aria-label={raw ? "Structured JSON" : "Raw JSON"}
+        data-icon-tooltip={raw ? "Structured JSON" : "Raw JSON"} onClick={() => setRaw(!raw)}>
+        {raw ? <BracesIcon size={17} aria-hidden="true" /> : <CodeXmlIcon size={17} aria-hidden="true" />}
+      </button>
       {!raw && data !== null && typeof data === "object" && <>
-        <button type="button" onClick={() => expand("expanded")}>Expand all</button>
-        <button type="button" onClick={() => expand("collapsed")}>Collapse all</button>
+        <button type="button" className="wb-button wb-icon-button" aria-label="Expand all" data-icon-tooltip="Expand all"
+          onClick={() => expand("expanded")}><ChevronsUpDownIcon size={17} aria-hidden="true" /></button>
+        <button type="button" className="wb-button wb-icon-button" aria-label="Collapse all" data-icon-tooltip="Collapse all"
+          onClick={() => expand("collapsed")}><ChevronsDownUpIcon size={17} aria-hidden="true" /></button>
       </>}
-      <button type="button" onClick={event => void copy(event.currentTarget.ownerDocument)}>Copy JSON source</button>
+      <button type="button" className="wb-button wb-icon-button" aria-label="Copy JSON source" data-icon-tooltip="Copy JSON source"
+        onClick={event => void copy(event.currentTarget.ownerDocument)}><CopyIcon size={17} aria-hidden="true" /></button>
       <output role="status">{copied}</output>
     </div>
     <div hidden={raw} className="wb-json-tree" role="group" aria-label="Payload JSON">

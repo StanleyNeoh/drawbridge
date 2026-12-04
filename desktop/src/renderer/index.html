@@ -16,10 +16,14 @@
       <span class="app-name">Drawbridge</span>
       <button type="button" id="views" hidden popovertarget="views-menu" aria-controls="views-menu" aria-haspopup="menu" aria-expanded="false">Views</button>
       <div id="views-menu" class="wb-context-menu" popover role="menu" aria-label="Views"></div>
+      <button type="button" id="debug" popovertarget="debug-menu" aria-controls="debug-menu" aria-haspopup="menu" aria-expanded="false">Debug</button>
+      <div id="debug-menu" class="wb-context-menu" popover role="menu" aria-label="Debug"></div>
       <button type="button" hidden id="open-forest" class="app-settings app-icon" aria-label="Open forest" data-icon-tooltip="Open forest"></button>
-      <button type="button" class="app-settings model-switch" popovertarget="appearance" aria-label="Appearance settings" data-icon-tooltip="Appearance and chat model"><span id="active-model"></span><span aria-hidden="true">⚙</span></button>
+      <button type="button" id="settings" class="app-settings app-icon" aria-label="Settings" data-icon-tooltip="Settings"></button>
       <button type="button" class="app-icon app-documentation" id="documentation" aria-label="Documentation" data-icon-tooltip="Documentation"></button>
-      <div id="appearance" popover aria-label="Settings">
+    </header>
+    <template id="settings-template">
+      <div class="settings-frame">
         <nav class="settings-navigation" aria-label="Settings pages">
           <div class="settings-group">
             <h2>Application</h2>
@@ -39,24 +43,27 @@
             <span role="status" id="theme-status"></span>
           </section>
           <section class="settings-page" id="provider-settings" aria-labelledby="provider-heading" hidden>
-            <h2 id="provider-heading">Model settings</h2>
+            <h2 id="provider-heading">Chat model</h2>
             <form id="model-settings">
-              <label for="chat-model">Chat model</label>
-              <select id="chat-model">
-                <option value="mock">Local mock</option>
-                <option value="deepseek-flash">DeepSeek Flash</option>
-                <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
-              </select>
-              <label for="model-key">DeepSeek API key</label>
-              <input type="password" id="model-key" autocomplete="off" spellcheck="false">
-              <small>DeepSeek receives your question, branch history, and permitted evidence. Flash also accepts selected page images. Edit requests include the active Markdown file.</small>
+              <label for="model-provider">Provider</label>
+              <select id="model-provider"></select>
+              <label for="chat-model">Model</label>
+              <select id="chat-model"></select>
+              <div class="model-key-settings" hidden>
+                <label for="model-key">DeepSeek API key</label>
+                <div class="model-key-controls">
+                  <input type="password" id="model-key" autocomplete="off" spellcheck="false">
+                  <button type="button" class="app-icon" id="clear-model-key" aria-label="Clear API key" data-icon-tooltip="Clear API key" hidden></button>
+                </div>
+                <small>DeepSeek receives your question, branch history, and permitted evidence. Flash also accepts selected page images. Edit requests include the active Markdown file.</small>
+              </div>
               <button type="submit" class="app-icon" aria-label="Save model" data-icon-tooltip="Save model"></button>
               <output id="model-status"></output>
             </form>
           </section>
         </div>
       </div>
-    </header>
+    </template>
     <main class="app-panels">
       <div id="forest-status" role="status"></div>
       <section id="home-workbench" class="app-panel db-workbench">

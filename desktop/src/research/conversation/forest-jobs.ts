@@ -4,7 +4,7 @@ import {
   type ChatRecordV1, type ResourceRecord,
   type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope,
 } from "../../shared/forest-contracts";
-import type { ChatSummary } from "../../shared/chat-summary";
+import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 import type { HostOperations } from "../../shared/host-contracts";
 import type { ChatProviderRequest, ModelProvider, ProviderMessage } from "../../shared/provider-contracts";
 import { eligible, emptyResearch, focused, mayUseFile, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
@@ -141,7 +141,7 @@ export class ForestJobs {
     const done = (async () => {
       let generated: string | undefined;
       try {
-        const reply = await this.provider.generateLabel!(chat.turns[0].question.text, controller.signal);
+        const reply = await this.provider.generateLabel!(chat.turns[0].question.text, controller.signal, { id: chat.id, label: chatTitle(chat) });
         generated = reply?.trim().replace(/\s+/g, " ").slice(0, 80).trimEnd();
       } catch { /* The saved first question already supplies a label. */ }
       await this.store.updateChat(chat.id, old => {
@@ -214,7 +214,7 @@ export class ForestJobs {
         request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
       }
       const answer = (!cheatsheet && request.research.tools.includes(webSearch.name) && this.provider.answerHosted) || this.provider.answer;
-      const reply = await this.answerWithContext(answer, request, research, job, chat.treeId, inspect);
+      const reply = await this.answerWithContext(answer, request, research, job, running, inspect);
       if (cheatsheet && reply.status === "completed") {
         const calls = reply.answer.research?.toolCalls;
         const call = calls?.length === 1 ? calls[0] : undefined;
@@ -228,7 +228,7 @@ export class ForestJobs {
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
       const local = reply.status === "completed" && reply.answer.research
         ? await resolveLocalCitations(reply.answer.text, reply.answer.research.localCitations, research.history.sources, messages,
-          clarify && (input => clarify(input, job.controller.signal, inspect)), async anchor => {
+          clarify && (input => clarify(input, job.controller.signal, inspect, { id: chat.id, label: chatTitle(running) })), async anchor => {
             job.controller.signal.throwIfAborted();
             const id = anchor.source.resourceId;
             let revision = checkedRevisions.get(id);
@@ -259,9 +259,10 @@ export class ForestJobs {
   }
 
   private async answerWithContext(answer: ModelProvider["answer"], request: ChatProviderRequest & { research: NonNullable<ChatProviderRequest["research"]> },
-    research: ResearchResult, job: Job, treeId: UUID,
+    research: ResearchResult, job: Job, chat: ChatRecordV1,
     inspect: NonNullable<Parameters<ModelProvider["answer"]>[2]>) {
     const signal = job.controller.signal;
+    const origin = { id: chat.id, label: chatTitle(chat) };
     const hostedHistory: NonNullable<ChatProviderRequest["hostedHistory"]> = [];
     for (let round = 0; round <= 4; round++) {
       signal.throwIfAborted();
@@ -269,7 +270,7 @@ export class ForestJobs {
         ...request,
         ...(research.history.skipped.length ? { contextStatus: research.history.skipped } : {}),
         ...(hostedHistory.length ? { hostedHistory } : {}),
-      }, signal, inspect);
+      }, signal, inspect, origin);
       if (reply.status !== "completed") return reply;
       if (reply.answer.web) {
         research.history.searches.push(...reply.answer.web.searches);
@@ -282,7 +283,7 @@ export class ForestJobs {
       if (round === 4) break;
       if (reply.answer.hostedContinuation) hostedHistory.push(reply.answer.hostedContinuation);
       const seen = new Set(research.history.skipped);
-      for (const call of calls.slice(0, 8)) await expandContext(this.store, research, treeId, call, signal);
+      for (const call of calls.slice(0, 8)) await expandContext(this.store, research, chat.treeId, call, signal);
       if (calls.length > 8) seen.add("Only eight source ranges can be requested per reply");
       research.history.skipped = [...new Set([...seen, ...research.history.skipped])];
       await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));

@@ -191,6 +191,8 @@ export interface EvidenceHistory {
 }
 
 export interface ChatRequestSnapshot {
+  callId?: string;
+  calledAt?: number;
   provider: "deepseek" | "mock";
   endpoint?: "responses";
   purpose?: "web-tool" | "citation-resolution" | "hosted-answer" | "local-citations" | "citation-clarification";

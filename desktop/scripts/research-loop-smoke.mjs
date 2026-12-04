@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate, selectScannedChart } from "./selected-passage.mjs";
-import { checkDesktopPanelGeometry, closeDesktopPanel, detachDockedPanel, dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
+import { checkDesktopPanelGeometry, closeDesktopPanel, detachDockedPanel, dockDesktopPanel, explorerPanel, openDesktopPanel, panelGroup } from "./workbench-panels.mjs";
 
 const temp = realpathSync(tmpdir());
 const profile = mkdtempSync(path.join(temp, "drawbridge-reader-"));
@@ -46,7 +46,7 @@ async function launch() {
   const page = await app.firstWindow();
   page.setDefaultTimeout(7000);
   page.on("pageerror", error => errors.push(String(error)));
-  await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim());
+  await page.waitForFunction(() => document.documentElement.dataset.theme);
   return page;
 }
 function button(page, name) { return page.getByRole("button", { name, exact:true }); }
@@ -68,11 +68,58 @@ async function verifyPdfWheel(page) {
   const mode = reader.getByLabel("Mouse wheel behavior", { exact: true });
   const scroll = reader.locator(".wb-reader-scroll");
   const ready = () => reader.locator('button[aria-label="Ask about source"]:enabled').waitFor();
+  const sheet = number => reader.locator(`[data-pdf-page="${number}"]`);
+  async function current(number) {
+    await page.waitForFunction(n => document.querySelector('[aria-label="papers/mixed-scan.pdf"] [aria-label="Page number"]').value === n, String(number));
+    await reader.getByRole("img", { name: "papers/mixed-scan.pdf, page " + number }).waitFor();
+    await ready();
+  }
+  async function wheel(delta) { await scroll.hover(); await page.mouse.wheel(0, delta); }
+  async function boundary(edge) {
+    await scroll.evaluate((node, edge) => new Promise((resolve, reject) => {
+      const deadline = performance.now() + 3000;
+      function check() {
+        const remaining = edge === "top" ? node.scrollTop : node.scrollHeight - node.clientHeight - node.scrollTop;
+        if (remaining <= 1) resolve();
+        else if (performance.now() > deadline) reject(new Error(`Did not reach ${edge}: ${remaining}px remain`));
+        else requestAnimationFrame(check);
+      }
+      check();
+    }), edge);
+  }
+  async function continuous() {
+    const geometry = await scroll.evaluate(node => {
+      const [first, second] = node.querySelectorAll(".wb-reader-page");
+      return { gap: second.offsetTop - first.offsetTop - first.offsetHeight, count: node.children.length };
+    });
+    assert.equal(geometry.count, 2);
+    assert.ok(geometry.gap >= 0 && geometry.gap <= 10, JSON.stringify(geometry));
+    await wheel(10000);
+    await current(2);
+    await boundary("bottom");
+    await wheel(-10000);
+    await current(1);
+    await boundary("top");
+  }
   await ready();
+  await zoom.selectOption("0.5");
+  await ready();
+  assert.ok(await sheet(1).evaluate(node => node.offsetHeight < node.parentElement.clientHeight));
+  await continuous();
+  await mode.selectOption("pages");
+  await current(1);
+  assert.ok(await scroll.evaluate(node => node.scrollHeight <= node.clientHeight + 1));
+  await wheel(120);
+  await current(2);
+  assert.ok(await scroll.evaluate(node => node.scrollHeight <= node.clientHeight + 1));
+  await wheel(-120);
+  await current(1);
+
+  await mode.selectOption("scroll");
   await zoom.selectOption("2");
   await ready();
-  await scroll.hover();
-  await page.mouse.wheel(0, 120);
+  assert.ok(await sheet(1).evaluate(node => node.offsetHeight > node.parentElement.clientHeight));
+  await wheel(120);
   await page.waitForFunction(() => document.querySelector('[aria-label="papers/mixed-scan.pdf"] .wb-reader-scroll')?.scrollTop > 0);
   assert.equal(await pageNumber.inputValue(), "1");
   async function zoomInAndOut(expectedPage) {
@@ -92,15 +139,28 @@ async function verifyPdfWheel(page) {
     } finally { await page.keyboard.up("Control"); }
   }
   await zoomInAndOut("1");
+  await continuous();
+
   await mode.selectOption("pages");
-  await scroll.hover();
-  await page.mouse.wheel(0, 120);
-  await reader.getByRole("img", { name: "papers/mixed-scan.pdf, page 2" }).waitFor();
-  await ready();
-  await zoomInAndOut("2");
-  await page.mouse.wheel(0, -120);
-  await reader.getByRole("img", { name: "papers/mixed-scan.pdf, page 1" }).waitFor();
+  await current(1);
+  await wheel(120);
+  await page.waitForFunction(() => document.querySelector('[aria-label="papers/mixed-scan.pdf"] .wb-reader-scroll').scrollTop > 0);
   assert.equal(await pageNumber.inputValue(), "1");
+  await wheel(10000);
+  await boundary("bottom");
+  assert.equal(await pageNumber.inputValue(), "1");
+  await wheel(120);
+  await current(2);
+  await boundary("top");
+  await zoomInAndOut("2");
+  await wheel(120);
+  await page.waitForFunction(() => document.querySelector('[aria-label="papers/mixed-scan.pdf"] .wb-reader-scroll').scrollTop > 0);
+  await wheel(-10000);
+  await boundary("top");
+  assert.equal(await pageNumber.inputValue(), "2");
+  await wheel(-120);
+  await current(1);
+  await boundary("bottom");
 }
 async function verifyRootContext(page) {
   const seeded = await page.evaluate(async () => {
@@ -108,53 +168,41 @@ async function verifyRootContext(page) {
     const { sessionId, forest } = await host.restoreForest();
     const pdf = forest.resources.find(file => file.relativePath === "papers/mixed-scan.pdf").resourceId;
     const markdown = forest.resources.find(file => file.relativePath === "notes/reading-drift.md").resourceId;
-    const receipt = await host.ask(sessionId, null, "Root discussion for scope testing");
+    const receipt = await host.ask(sessionId, pdf, "Check the initial PDF page");
     return { sessionId, pdf, markdown, chat: receipt.chatId };
   });
   const completed = chat => completedAttempt(page, seeded.sessionId, chat);
   const original = await completed(seeded.chat);
-  await button(page, "Appearance settings").click();
+  assert.deepEqual(original.evidence.skipped, []);
+  const originalQuestion = await page.evaluate(async ({ sessionId, chat }) =>
+    (await window.drawbridge.readChat(sessionId, chat)).turns[0].question, seeded);
+  await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
-  await button(settings, "PDF").click();
-  const root = page.getByRole("region", { name: "PDF", exact: true }).getByLabel("Root node", { exact: true });
-  const scope = page.locator(".root-source-settings:visible").getByLabel("Scope", { exact: true });
-  await root.selectOption({ label: "papers/mixed-scan.pdf" });
-  await scope.selectOption("range");
-  const start = page.getByLabel("Start page", { exact: true });
-  const end = page.getByLabel("End page", { exact: true });
-  const save = button(page, "Save root scope");
-  await end.locator('xpath=self::*[@max="2"]').waitFor();
-  await assert.rejects(page.evaluate(({ sessionId, pdf }) => window.drawbridge.setPdfSourceContext(sessionId, pdf, { kind: "pdf", from: 1, to: 3 }), seeded), /End page must be 2/);
-  await start.fill("2");
-  await end.fill("2");
-  await save.click();
-  await page.getByText("Root scope saved.", { exact: true }).waitFor();
-  await root.selectOption({ label: "papers/two-columns.pdf" });
-  assert.equal(await scope.inputValue(), "page-window");
-  await button(settings, "Markdown").click();
-  await page.getByText("The whole Markdown file will be sent as context for Markdown roots.", { exact: true }).waitFor();
-  await button(settings, "Conversation").click();
-  await page.locator(".root-source-settings:visible").getByLabel("Root node", { exact: true })
-    .selectOption({ label: "Root discussion for scope testing" });
-  assert.equal(await scope.inputValue(), "default");
-  await scope.selectOption("selected-message");
-  await save.click();
-  await page.getByText("Root scope saved.", { exact: true }).waitFor();
-  await page.keyboard.press("Escape");
-  const quote = original.answer.text.slice(0, 13);
-  const branchReceipt = await page.evaluate(async ({ seeded, answer, quote }) => {
+  for (const kind of ["PDF", "Markdown", "Conversation"]) {
+    await button(settings, kind).click();
+    const fields = page.locator(".settings-node-context:visible");
+    assert.deepEqual(await fields.locator("label").allTextContents(), ["All pages", "Pages before", "Pages after"]);
+    assert.equal(await fields.locator("fieldset, select").count(), 0);
+    await button(fields, "Save source context").waitFor();
+  }
+  await page.getByRole("spinbutton", { name: "Pages after", exact: true }).fill("1");
+  await button(page, "Save source context").click();
+  await page.getByText("Source context saved.", { exact: true }).waitFor();
+  await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
+  await page.evaluate(({ sessionId, pdf, chat }) => window.drawbridge.ask(sessionId, pdf, "Check the updated PDF pages", chat), seeded);
+  const updated = await completed(seeded.chat);
+  assert.deepEqual(updated.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
+  const quote = originalQuestion.text;
+  const branchReceipt = await page.evaluate(async ({ seeded, originalQuestion, quote }) => {
     const { sessionId, chat } = seeded;
     const host = window.drawbridge;
     return host.askTarget(sessionId, { kind: "branch", anchor: { version: 1, kind: "chat-text", chatId: chat,
-      messageId: answer.id, revision: answer.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } }, "Check the selected bubble");
-  }, { seeded, answer: original.answer, quote });
+      messageId: originalQuestion.id, revision: originalQuestion.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } }, "Check PDF pages in the branch");
+  }, { seeded, originalQuestion, quote });
   const branch = await completed(branchReceipt.chatId);
-  assert.deepEqual(branch.requests[0].body.messages.map(message => message.role), ["assistant", "user"]);
+  assert.deepEqual(branch.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
+  assert.deepEqual(branch.requests[0].body.messages.map(message => message.role), ["user", "user"]);
   assert.ok(branch.requests[0].body.messages[0].text.startsWith(`<focus>${quote}</focus>`));
-  const pdfChat = await page.evaluate(({ sessionId, pdf }) => window.drawbridge.ask(sessionId, pdf, "Check the configured PDF page"), seeded);
-  const pdf = await completed(pdfChat.chatId);
-  assert.deepEqual(pdf.requests[0].body.evidence, []);
-  assert.deepEqual(pdf.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
   const markdownChat = await page.evaluate(({ sessionId, markdown }) => window.drawbridge.ask(sessionId, markdown, "Check the whole Markdown file"), seeded);
   const markdown = await completed(markdownChat.chatId);
   const { content } = await page.evaluate(({ sessionId, markdown }) => window.drawbridge.readResource(sessionId, markdown), seeded);
@@ -162,7 +210,7 @@ async function verifyRootContext(page) {
 }
 
 async function verifyToolSettings(page) {
-  await button(page, "Appearance settings").click();
+  await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
   await button(settings, "Markdown").click();
@@ -174,10 +222,8 @@ async function verifyToolSettings(page) {
   await button(docs.panel, "Raw JSON").click();
   const schema = JSON.parse(await docs.panel.locator(".wb-verbatim").textContent());
   assert.deepEqual(schema.anyOf[0].properties.tools.prefixItems.map(item => item.properties.type.const), ["deepseek_web_search", "deepseek_read_url"]);
-  const closed = docs.page.waitForEvent("close");
-  await button(docs.panel, "Close").click();
-  await closed;
-  if (!await settings.isVisible()) await button(page, "Appearance settings").click();
+  await closeDesktopPanel(docs.panel);
+  if (!await settings.isVisible()) await button(page, "Settings").click();
   for (const kind of ["PDF", "Conversation"]) {
     await button(settings, kind).click();
     assert.ok(await web.isChecked());
@@ -229,11 +275,11 @@ async function verifyDocumentation(page) {
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 2);
   const docked = await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
   assert.equal(await docked.getByRole("article").getByRole("heading").first().textContent(), labels.at(-1));
-  await button(docked, "Close").click();
+  await button(panelGroup(docked), "Close").click();
 
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   for (const [label, schema] of schemas) {
-    if (!await settings.isVisible()) await button(page, "Appearance settings").click();
+    if (!await settings.isVisible()) await button(page, "Settings").click();
     let info;
     for (const kind of ["Markdown", "PDF", "Conversation"]) {
       await button(settings, kind).click();
@@ -269,7 +315,7 @@ async function verifyIconTooltips(page) {
   await tabClose.hover();
   assert.equal(await tooltip.textContent(), await tabClose.getAttribute("aria-label"));
 
-  await button(page, "Appearance settings").click();
+  await button(page, "Settings").click();
   await page.getByLabel("Color theme").selectOption("dark");
   await button(page, "Chat model").click();
   await button(page, "Save model").hover();
@@ -277,10 +323,11 @@ async function verifyIconTooltips(page) {
   await page.keyboard.press("Escape");
 
   await button(page, "Search").click();
-  const search = page.getByRole("dialog", { name: "Search", exact: true });
-  const close = button(search, "Close Search");
+  const search = page.getByRole("tabpanel", { name: "Search", exact: true });
+  const searchTab = panelGroup(search).getByRole("tab", { name: "Search", exact: true });
+  const close = searchTab.locator(".dv-default-tab-action");
   await close.hover();
-  await search.locator(".db-icon-tooltip:popover-open").filter({ hasText: /^Close Search$/ }).waitFor();
+  assert.equal(await tooltip.textContent(), await close.getAttribute("aria-label"));
   await close.click();
   await search.waitFor({ state: "hidden" });
 }
@@ -291,7 +338,7 @@ async function verifyRegionContext(page, scan) {
   await page.keyboard.press("ArrowDown");
   assert.equal(await menu.getByRole("menuitem", { name: "Explain this" }).evaluate(node => node === document.activeElement), true);
   await page.keyboard.press("Escape");
-  assert.equal(await scan.locator(".wb-reader-page").evaluate(node => node === document.activeElement), true);
+  assert.equal(await scan.locator('[data-pdf-page="2"]').evaluate(node => node === document.activeElement), true);
 }
 async function send(page, question) {
   await page.getByRole("textbox", {name:"Question",exact:true}).fill(question);
@@ -352,12 +399,54 @@ async function verifyBackground(page) {
   assert.equal(await unread.count(),0);
 
 }
+async function verifyExplorerOverflow(page) {
+  const explorer = explorerPanel(page);
+  const viewportSelector = "#workbench-panel .wb-dock";
+  const viewport = page.locator(viewportSelector);
+  const name = "two-columns.pdf";
+  const tab = title => page.getByRole("tab", { name: title, exact: true });
+  await button(page, "New chat").click();
+  await button(explorer, "mixed-scan.pdf").click();
+  await button(page, "Explorer").focus();
+  await page.keyboard.press("Control+Alt+ArrowRight");
+  assert.equal(await viewport.locator(".dv-groupview:visible").count(), 4);
+
+  const window = await app.browserWindow(page);
+  try {
+    const size = await window.evaluate(win => win.getContentSize());
+    try {
+      await window.evaluate(win => win.setContentSize(480, 700));
+      await page.waitForFunction(selector => {
+        const dock = document.querySelector(selector);
+        return dock.scrollWidth > dock.clientWidth;
+      }, viewportSelector);
+      assert.ok((await explorer.boundingBox()).width >= 220);
+      const path = explorer.locator(".wb-tree-directory");
+      assert.equal(await path.evaluate(node => getComputedStyle(node).whiteSpace), "nowrap");
+      assert.equal(await button(explorer, name).evaluate(node => getComputedStyle(node).whiteSpace), "nowrap");
+      assert.ok(await explorer.evaluate(node => node.scrollWidth > node.clientWidth));
+      assert.equal(await viewport.evaluate(node => getComputedStyle(node).overflowX), "auto");
+      assert.ok(await viewport.evaluate(node => { node.scrollLeft = node.scrollWidth; return node.scrollLeft; }) > 0);
+    } finally {
+      await window.evaluate((win, bounds) => win.setContentSize(...bounds), size);
+    }
+    await page.waitForFunction(selector => {
+      const dock = document.querySelector(selector);
+      return dock.scrollWidth === dock.clientWidth && dock.scrollLeft === 0;
+    }, viewportSelector);
+  } finally { await window.dispose(); }
+  await tab("mixed-scan.pdf").press("Delete");
+  await tab("New chat").press("Delete");
+  await button(explorer, name).click();
+}
+
 async function verifyExplorerPanel(page) {
+  await verifyExplorerOverflow(page);
   const title = "File Explorer";
-  const panel = page.getByRole("dialog", { name: title, exact: true });
+  const panel = explorerPanel(page);
   const toggle = button(page, "Explorer");
   const selected = button(panel, "two-columns.pdf");
-  assert.equal(await panel.getAttribute("data-edge"), "left");
+  assert.ok((await panel.boundingBox()).x < (await page.locator(".wb-paper-panel:visible").boundingBox()).x);
   assert.equal(await selected.getAttribute("aria-current"), "page");
   const notes = panel.locator('details[data-folder-path="notes"] > summary');
   await notes.click();
@@ -409,11 +498,11 @@ async function verifyExplorerPanel(page) {
   assert.equal(await markdown.getAttribute("aria-current"), "page");
   assert.equal(await markdown.evaluate(node => node.ownerDocument.activeElement === node), true);
 
-  const docked = await dockDesktopPanel(app, page, detachedPage, detached, title, "left");
+  const docked = await dockDesktopPanel(app, page, detachedPage, detached, title);
   assert.equal(await button(docked, "reading-drift.md").getAttribute("aria-current"), "page");
   await button(docked, "two-columns.pdf").click();
   assert.equal(await button(docked, "two-columns.pdf").getAttribute("aria-current"), "page");
-  await button(docked, "Close").click();
+  await button(panelGroup(docked), "Close").click();
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
 }
 
@@ -422,7 +511,7 @@ async function verifyViewsMenu(page) {
   const trigger = button(page.locator(".app-header"), "Views");
   const menu = page.getByRole("menu", { name: "Views", exact: true });
   const item = menu.getByRole("menuitem", { name: title, exact: true });
-  const docked = page.getByRole("dialog", { name: title, exact: true });
+  const docked = explorerPanel(page);
   const selected = "two-columns.pdf";
   async function showExplorer() {
     await trigger.click();
@@ -432,7 +521,6 @@ async function verifyViewsMenu(page) {
   async function checkDocked() {
     await docked.waitFor();
     assert.equal(await docked.count(), 1);
-    assert.equal(await docked.getAttribute("data-edge"), "left");
     assert.equal(await docked.evaluate(node => node.ownerDocument.activeElement === node), true);
     assert.equal(await button(docked, selected).getAttribute("aria-current"), "page");
   }
@@ -448,7 +536,7 @@ async function verifyViewsMenu(page) {
   await checkDocked();
   assert.equal(app.windows().length, 1);
 
-  await button(docked, "Close").click();
+  await button(panelGroup(docked), "Close").click();
   await docked.waitFor({ state: "detached" });
   await showExplorer();
   await checkDocked();
@@ -473,94 +561,31 @@ async function verifyViewsMenu(page) {
     await native.evaluate(window => window.close());
     await closed;
   } finally { await native.dispose(); }
-  await page.waitForFunction(() => document.querySelector('button[aria-label="Explorer"]')?.getAttribute("aria-expanded") === "false");
   await showExplorer();
   await checkDocked();
   assert.equal(app.windows().length, 1);
 }
 
 async function verifyPanelCollapse(page) {
-  const title = "File Explorer";
-  const panel = page.getByRole("dialog", { name: title, exact: true });
-  const layout = page.locator(".wb-panel-layout:visible");
-  const collapse = button(panel, "Collapse " + title);
-  const tab = button(panel, "Expand " + title);
+  const panel = explorerPanel(page);
   const tree = panel.getByRole("navigation", { name: "Research forest", exact: true });
-  const scrollable = panel.getByRole("complementary", { name: "Explorer", exact: true });
   const original = await tree.elementHandle();
   const summary = tree.locator('details[data-folder-path="notes"] > summary');
-  const view = ["left", "right", "top", "bottom"];
-  async function verifyCompactHeader(panel) {
-    const result = await panel.evaluate(node => {
-      const previous = node.style.getPropertyValue("--wb-panel-size");
-      node.style.setProperty("--wb-panel-size", "110px");
-      const { left, right, width } = node.getBoundingClientRect();
-      const controls = Array.from(node.querySelectorAll(".wb-panel-header-actions button"), control => {
-        const rect = control.getBoundingClientRect();
-        return rect.left >= left && rect.right <= right;
-      });
-      if (previous) node.style.setProperty("--wb-panel-size", previous);
-      else node.style.removeProperty("--wb-panel-size");
-      return { width, controls };
-    });
-    assert.equal(result.width, 110);
-    assert.deepEqual(result.controls, [true, true, true, true]);
-  }
-  async function drag(handle, x, y) {
-    const { x: left, y: top, width, height } = await handle.boundingBox();
-    await page.mouse.move(left + width / 2, top + height / 2);
-    await page.mouse.down();
-    await page.mouse.move(x, y);
-    await page.mouse.up();
-  }
+  const rail = page.getByRole("navigation", { name: "Collapsed windows", exact: true });
+  const before = await panel.boundingBox();
+  const folderOpen = await summary.evaluate(node => node.parentElement.open);
+  const scrollTop = await panel.evaluate(node => { node.scrollTop = 120; return node.scrollTop; });
+  assert.ok(scrollTop > 0);
   try {
-    await verifyCompactHeader(panel);
-    for (const edge of view) {
-      const horizontal = edge === "left" || edge === "right";
-      const far = edge === "right" || edge === "bottom";
-      const dimension = horizontal ? "width" : "height";
-      const axis = horizontal ? "x" : "y";
-      const area = await layout.boundingBox();
-      if (edge !== "left") {
-        const x = area.x + (horizontal ? area.width - 30 : area.width / 2);
-        const y = area.y + (horizontal ? area.height / 2 : far ? area.height - 30 : 30);
-        await drag(panel.locator(".wb-overlay-header h2"), x, y);
-      }
-      assert.equal(await panel.getAttribute("data-edge"), edge);
-      const grip = panel.locator(".wb-panel-resize");
-      const bounds = await grip.boundingBox();
-      const decrease = far ? 24 : -24;
-      const before = (await panel.boundingBox())[dimension];
-      await drag(grip, bounds.x + bounds.width / 2 + (horizontal ? decrease : 0),
-        bounds.y + bounds.height / 2 + (horizontal ? 0 : decrease));
-      const restoredSize = (await panel.boundingBox())[dimension];
-      assert.ok(restoredSize < before - 15);
-
-      const folderOpen = await summary.evaluate(element => element.parentElement.open);
-      const scrollTop = await scrollable.evaluate(element => { element.scrollTop = 120; return element.scrollTop; });
-      assert.ok(scrollTop > 0);
-      await collapse.click();
-      assert.equal(await tab.textContent(), title);
-      assert.equal(await tab.getAttribute("aria-expanded"), "false");
-      assert.equal(await tab.evaluate(node => node.ownerDocument.activeElement === node), true);
-      assert.equal(await tree.count(), 0);
-      const collapsed = await panel.boundingBox();
-      assert.ok(collapsed[dimension] <= 30);
-      assert.ok(Math.abs(collapsed[axis] + (far ? collapsed[dimension] : 0) -
-        (area[axis] + (far ? area[dimension] : 0))) < 1);
-      if (edge === "left") {
-        await button(page.locator(".app-header"), "Views").click();
-        await page.getByRole("menuitem", { name: title, exact: true }).click();
-      } else await tab.press("Enter");
-
-      assert.equal(await panel.getAttribute("data-collapsed"), null);
-      assert.equal(await panel.evaluate(node => node.ownerDocument.activeElement === node), true);
-      assert.equal((await panel.boundingBox())[dimension], restoredSize);
-      assert.equal(await summary.evaluate(element => element.parentElement.open), folderOpen);
-      assert.equal(await scrollable.evaluate(element => element.scrollTop), scrollTop);
-      assert.equal(await button(tree, "two-columns.pdf").getAttribute("aria-current"), "page");
-      assert.ok(await tree.evaluate((current, initial) => current === initial, original));
-    }
+    await button(panelGroup(panel), "Collapse panel").click();
+    const restore = button(rail, "Expand File Explorer");
+    assert.equal(await restore.getAttribute("aria-expanded"), "false");
+    assert.equal(await restore.evaluate(node => node === document.activeElement), true);
+    await restore.press("Enter");
+    assert.deepEqual(await panel.boundingBox(), before);
+    assert.equal(await summary.evaluate(node => node.parentElement.open), folderOpen);
+    assert.equal(await panel.evaluate(node => node.scrollTop), scrollTop);
+    assert.ok(await tree.evaluate((current, initial) => current === initial, original));
   } finally { await original.dispose(); }
 
   await button(page, "New chat").click();
@@ -569,16 +594,16 @@ async function verifyPanelCollapse(page) {
   await input.press("Enter");
   await button(page, "Question options").click();
   const raw = await openDesktopPanel(app,
-    () => page.getByRole("menuitem", { name: "View raw", exact: true }).click(), "Raw request");
-  assert.equal(await button(raw.panel, "Collapse Raw request").count(), 0);
-  const dockedRaw = await dockDesktopPanel(app, page, raw.page, raw.panel, "Raw request");
-  await verifyCompactHeader(dockedRaw);
-  await button(dockedRaw, "Raw JSON").click();
-  const source = await dockedRaw.locator(".wb-verbatim").textContent();
-  await button(dockedRaw, "Collapse Raw request").click();
-  await button(dockedRaw, "Expand Raw request").click();
-  await button(dockedRaw, "Structured JSON").waitFor();
-  assert.equal(await dockedRaw.locator(".wb-verbatim").textContent(), source);
+    () => page.getByRole("menuitem", { name: "View raw request", exact: true }).click(), "Model calls");
+  await button(panelGroup(raw.panel), "Collapse panel").click();
+  await button(raw.page, "Expand panel").click();
+  const docked = await dockDesktopPanel(app, page, raw.page, raw.panel, "Model calls");
+  await button(docked, "Raw JSON").click();
+  const source = await docked.locator(".wb-verbatim").textContent();
+  await button(panelGroup(docked), "Collapse panel").click();
+  await button(rail, "Expand Model calls").click();
+  await button(docked, "Structured JSON").waitFor();
+  assert.equal(await docked.locator(".wb-verbatim").textContent(), source);
 }
 
 function seedPdfDeletion() {
@@ -617,7 +642,8 @@ try {
   if (process.argv.includes("--documentation")) {
     const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
     await docs.panel.getByRole("heading", { name: "Install and open Drawbridge", exact: true }).waitFor();
-    await closeDesktopPanel(docs.panel);
+    const docked = await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
+    await button(panelGroup(docked), "Close").click();
   }
   await app.evaluate(({dialog}, root) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[root]}); }, folder);
   await button(page,"Open forest").click();
@@ -654,61 +680,99 @@ try {
     await verifyPdfWheel(page);
     console.log("PDF scroll, page turning, and Ctrl+wheel zoom in both modes passed.");
   } else if (process.argv.includes("--settings-pages")) {
-    await button(page, "Appearance settings").click();
+    const settingsButton = button(page, "Settings");
+    assert.equal((await settingsButton.textContent()).trim(), "");
+    await button(page, "mixed-scan.pdf").click();
+    await settingsButton.press("Enter");
+    const settingsPanel = page.getByRole("tabpanel", { name: "Settings", exact: true });
+    await panelGroup(settingsPanel).getByRole("tab", { name: "mixed-scan.pdf", exact: true }).waitFor();
     const nav = page.getByRole("navigation", { name: "Settings pages" });
     assert.equal(await button(nav, "Appearance").getAttribute("aria-current"), "page");
     await page.getByLabel("Color theme").selectOption("dark");
     await button(nav, "Chat model").click();
     assert.equal(await button(nav, "Chat model").getAttribute("aria-current"), "page");
-    assert.equal(await page.getByRole("combobox", { name: "Chat model", exact: true }).inputValue(), "mock");
+    assert.equal(await page.getByLabel("Model", { exact: true }).inputValue(), "mock");
+    assert.equal(await page.getByLabel("DeepSeek API key", { exact: true }).isVisible(), false);
+    await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
+    assert.deepEqual(await page.getByLabel("Model", { exact: true }).locator("option").allTextContents(), ["DeepSeek Flash", "DeepSeek V4 Pro"]);
+    await page.getByLabel("Model", { exact: true }).selectOption("deepseek-v4-pro");
+    await page.getByLabel("DeepSeek API key", { exact: true }).fill("synthetic-settings-key");
+    await button(page, "Save model").click();
+    await page.getByText("DeepSeek V4 Pro is active.", { exact: true }).waitFor();
+    await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
+    await settingsPanel.waitFor({ state: "hidden" });
+    await settingsButton.click();
+    assert.equal(await page.getByLabel("Provider", { exact: true }).inputValue(), "deepseek");
+    assert.equal(await page.getByLabel("Model", { exact: true }).inputValue(), "deepseek-v4-pro");
+    const detached = await detachDockedPanel(app, page, settingsPanel, "Settings");
+    const detachedNav = detached.page.getByRole("navigation", { name: "Settings pages" });
+    assert.equal(await button(detachedNav, "Chat model").getAttribute("aria-current"), "page");
+    const clear = button(detached.panel, "Clear API key");
+    await clear.hover();
+    await detached.page.getByRole("tooltip", { name: "Clear API key" }).waitFor();
+    await clear.press("Enter");
+    await detached.panel.getByText("API key cleared.", { exact: true }).waitFor();
+    await clear.waitFor({ state: "hidden" });
+    assert.deepEqual(JSON.parse(readFileSync(path.join(profile, "provider.json"), "utf8")), { model: "deepseek-v4-pro", encrypted: "" });
+    await button(detachedNav, "Conversation").click();
+    await detached.panel.getByRole("checkbox", { name: "Search the web", exact: true }).uncheck();
+    await detached.panel.getByText("Tool preference saved.", { exact: true }).waitFor();
+    await dockDesktopPanel(app, page, detached.page, detached.panel, "Settings");
+    assert.equal(await button(nav, "Conversation").getAttribute("aria-current"), "page");
     await button(nav, "PDF").click();
-    assert.equal(await page.getByLabel("Pages before").inputValue(), "0");
-    assert.equal(await page.getByLabel("Pages after").inputValue(), "0");
-    assert.equal(await page.getByLabel("All pages").isChecked(), false);
-    await page.getByLabel("Pages after").fill("1");
-    await page.getByLabel("All pages").check();
-    assert.equal(await page.getByLabel("Pages before").isDisabled(), true);
-    assert.equal(await page.getByLabel("Pages after").isDisabled(), true);
+    assert.equal(await page.getByRole("spinbutton", { name: "Pages before", exact: true }).inputValue(), "0");
+    assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "0");
+    assert.equal(await page.getByRole("checkbox", { name: "All pages", exact: true }).isChecked(), false);
+    await page.getByRole("spinbutton", { name: "Pages after", exact: true }).fill("1");
+    await page.getByRole("checkbox", { name: "All pages", exact: true }).check();
+    assert.equal(await page.getByRole("spinbutton", { name: "Pages before", exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).isDisabled(), true);
     await button(page, "Save source context").click();
     await page.getByText("Source context saved.", { exact: true }).waitFor();
     await button(nav, "Conversation").click();
-    await page.getByLabel("Scope", { exact: true }).selectOption("selected-message");
-    await button(page, "Save source context").click();
-    await page.getByRole("region", { name: "Conversation", exact: true }).getByText("Source context saved.", { exact: true }).waitFor();
-    await page.getByRole("checkbox", { name: "Search the web", exact: true }).uncheck();
-    await page.getByText("Tool preference saved.", { exact: true }).waitFor();
-    await page.keyboard.press("Escape");
+    assert.equal(await page.getByRole("checkbox", { name: "All pages", exact: true }).isChecked(), true);
+    await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
     await app.close(); app = undefined;
     page = await launch();
     await page.locator("#resume-forest").click();
-    await button(page, "Appearance settings").click();
+    await button(page, "Settings").click();
     assert.equal(await page.getByLabel("Color theme").inputValue(), "dark");
     const reopenedNav = page.getByRole("navigation", { name: "Settings pages" });
+    await button(reopenedNav, "Chat model").click();
+    await page.locator("#model-provider:enabled").waitFor();
+    assert.equal(await page.getByLabel("Provider", { exact: true }).inputValue(), "deepseek");
+    assert.equal(await page.getByLabel("Model", { exact: true }).inputValue(), "deepseek-v4-pro");
+    assert.equal(await page.getByLabel("DeepSeek API key", { exact: true }).getAttribute("placeholder"), "");
+    assert.equal(await button(page, "Clear API key").isVisible(), false);
+    await page.getByLabel("DeepSeek API key", { exact: true }).fill("synthetic-replacement-key");
+    await button(page, "Save model").click();
+    await page.getByText("DeepSeek V4 Pro is active.", { exact: true }).waitFor();
+    await button(page, "Clear API key").waitFor();
+    assert.ok(JSON.parse(readFileSync(path.join(profile, "provider.json"), "utf8")).encrypted);
+    await page.getByLabel("Provider", { exact: true }).selectOption("mock");
+    assert.equal(await page.getByLabel("DeepSeek API key", { exact: true }).isVisible(), false);
+    await button(page, "Save model").click();
+    await page.getByText("Local mock is active.", { exact: true }).waitFor();
     await button(reopenedNav, "PDF").click();
-    assert.equal(await page.getByLabel("Pages after").inputValue(), "1");
-    assert.equal(await page.getByLabel("All pages").isChecked(), true);
-    assert.equal(await page.getByLabel("Pages after").isDisabled(), true);
+    assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
+    assert.equal(await page.getByRole("checkbox", { name: "All pages", exact: true }).isChecked(), true);
+    assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), true);
     await button(reopenedNav, "Conversation").click();
-    assert.equal(await page.getByLabel("Scope", { exact: true }).inputValue(), "selected-message");
     assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), false);
-    console.log("Settings navigation between groups, active page, and saved preferences passed.");
+    console.log("Settings icon, shared tabs, detach and dock, provider model selection, key clearing and replacement, and persisted settings passed.");
   } else if (process.argv.includes("--root-context")) {
     await verifyRootContext(page);
     await app.close(); app = undefined;
     page = await launch();
     await page.locator("#resume-forest").click();
-    await button(page, "Appearance settings").click();
+    await button(page, "Settings").click();
     const nav = page.getByRole("navigation", { name: "Settings pages" });
-    await button(nav, "PDF").click();
-    const root = page.locator(".root-source-settings:visible").getByLabel("Root node", { exact: true });
-    await root.selectOption({ label: "papers/mixed-scan.pdf" });
-    assert.equal(await page.getByLabel("Start page").inputValue(), "2");
-    assert.equal(await page.getByLabel("End page").inputValue(), "2");
-    await button(nav, "Conversation").click();
-    await root.selectOption({ label: "Root discussion for scope testing" });
-    assert.equal(await page.locator(".root-source-settings:visible").getByLabel("Scope", { exact: true }).inputValue(), "selected-message");
-    console.log("Independent root settings, validated PDF range, whole Markdown, selected chat history, and reopening passed.");
+    for (const kind of ["PDF", "Markdown", "Conversation"]) {
+      await button(nav, kind).click();
+      assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
+    }
+    console.log("Simplified Source Context on every forest node page, next root and branch request, and reopening passed.");
   } else if (process.argv.includes("--explorer-panel")) {
     await verifyExplorerPanel(page);
     await app.close(); app = undefined;
@@ -717,9 +781,9 @@ try {
     const toggle = button(page, "Explorer");
     await toggle.waitFor();
     await page.waitForFunction(() => document.querySelector('button[aria-label="Explorer"]')?.getAttribute("aria-expanded") === "false");
-    assert.equal(await page.getByRole("dialog", { name: "File Explorer" }).count(), 0);
+    assert.equal(await explorerPanel(page).count(), 0);
     await toggle.click();
-    assert.equal(await page.getByRole("dialog", { name: "File Explorer" }).getAttribute("data-edge"), "left");
+    assert.ok((await explorerPanel(page).boundingBox()).x < (await page.locator(".wb-paper-panel:visible").boundingBox()).x);
     assert.deepEqual(errors, []);
     console.log("File Explorer default left dock, native move and resize, detached navigation and file actions, selection, and saved visibility passed.");
   } else if (process.argv.includes("--views-menu")) {
@@ -729,7 +793,7 @@ try {
   } else if (process.argv.includes("--collapse-panels")) {
     await verifyPanelCollapse(page);
     assert.deepEqual(errors, []);
-    console.log("Panel collapse and restoration passed at every edge, including Views focus and the Raw request JSON source.");
+    console.log("Dockview collapse preserved the Explorer tree and Raw request JSON in docked and detached groups.");
   } else if (process.argv.includes("--edit-tool-gate")) {
     const results = await page.evaluate(async () => {
       const host = window.drawbridge;
@@ -751,7 +815,7 @@ try {
     await app.close(); app = undefined;
     page = await launch();
     await page.locator("#resume-forest").click();
-    await button(page, "Appearance settings").click();
+    await button(page, "Settings").click();
     const settings = page.getByRole("navigation", { name: "Settings pages" });
     const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
     await button(settings, "Markdown").click();
@@ -802,10 +866,17 @@ try {
   const answerQuote = await selectText(answer,0,11);
   await annotate(page,"Explain this","Explain the branch");
   const branchPane=page.getByRole("tabpanel",{name:"The branch",exact:true});
+  await branchPane.waitFor();
+  assert.deepEqual(await branchPane.locator(".wb-conversation-actions button:visible").evaluateAll(buttons =>
+    buttons.map(button => button.getAttribute("aria-label"))), ["Jump to anchored source", "Debug", "Bookmark conversation", "Rename conversation"]);
   await branchPane.locator("summary").filter({hasText:"Ancestor path"}).click();
   await button(branchPane,"This PDF passage").waitFor();
-  await button(branchPane,"The branch").click();
-  await branchPane.getByLabel("Conversation label").fill("Follow-up branch");
+  assert.equal(await branchPane.locator(".wb-conversation-label").evaluate(node => node.tagName), "SPAN");
+  const sourceIcon = await button(branchPane,"Jump to anchored source").locator("path").getAttribute("d");
+  const detachIcon = await button(panelGroup(branchPane),"Detach panel").locator("path").getAttribute("d");
+  assert.ok(sourceIcon && detachIcon && sourceIcon !== detachIcon);
+  await button(branchPane,"Rename conversation").click();
+  await branchPane.getByLabel("Conversation label", { exact: true }).fill("Follow-up branch");
   await button(branchPane,"Save conversation label").click();
   await page.getByRole("navigation",{name:"Research forest"}).getByRole("button",{name:"Follow-up branch"}).waitFor();
   const renamedBranch=page.getByRole("tabpanel",{name:"Follow-up branch",exact:true});
@@ -821,10 +892,15 @@ try {
   await page.locator(".wb-reader-mark.wb-active-mark:visible").first().waitFor();
   const horizontal = await size(page,"ArrowLeft","width");
   await page.keyboard.press("Control+Alt+ArrowDown");
+  const dockWidth = await page.locator("#workbench-panel .wb-dock").evaluate(el => el.clientWidth);
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(656,650));
-  await page.waitForFunction(() => document.querySelector(".wb-dock").clientWidth < 570 && Math.abs(document.querySelector(".wb-dock").clientHeight - Math.max(...Array.from(document.querySelectorAll(".dv-groupview"),group => group.offsetHeight))) < 3);
+  await page.waitForFunction(before => {
+    const viewport = document.querySelector("#workbench-panel .wb-dock");
+    const grid = viewport.querySelector(".wb-dock-surface");
+    return Math.abs(innerWidth - 656) < 4 && viewport.clientWidth < before &&
+      Math.abs(viewport.clientHeight - grid.clientHeight) < 3;
+  }, dockWidth);
   const vertical = await size(page,"ArrowUp","height");
-  assert.equal(await page.locator(".wb-dock").evaluate(el => el.clientWidth),496);
   assert.ok(await page.locator(".wb-reader-scroll:visible").evaluate(el => {el.scrollLeft = 9999; return el.scrollLeft > 0;}));
   await page.waitForTimeout(250);
   await app.close(); app = undefined;
@@ -864,8 +940,9 @@ try {
   page = await launch();
   await page.locator('#resume-forest').click();
   await page.getByRole("heading",{name:"Selected papers"}).waitFor();
-  await button(page,"Describe this scanned detail").click();
-  await button(page,"papers/mixed-scan.pdf").click();
+  await button(page,"This scanned detail").click();
+  const scanConversation = page.getByRole("tabpanel", { name: "This scanned detail", exact: true });
+  await button(scanConversation,"Jump to anchored source").click();
   const restoredScan=page.getByRole("region",{name:"papers/mixed-scan.pdf",exact:true});
   await restoredScan.locator(".wb-active-mark").first().waitFor();
   assert.equal(await restoredScan.getByLabel("Page number").inputValue(),"2");
@@ -878,15 +955,17 @@ try {
     const paper=page.getByRole("region",{name:"papers/"+researchFile,exact:true});
     await paper.locator("input[max]").waitFor();
     await button(paper,"Ask about source").and(paper.locator("button:enabled")).waitFor();
+    const firstPage = paper.locator('[data-pdf-page="1"] .wb-text-layer');
     const abstract="based solely on attention mechanisms";
-    assert.equal(await selectPhrase(paper.locator(".wb-text-layer"),abstract),abstract);
+    assert.equal(await selectPhrase(firstPage,abstract),abstract);
     await annotate(page,"Explain this");
     await page.locator(".wb-history:visible").getByText(/Mock response to “Explain this”/).waitFor();
-    await button(page,"papers/"+researchFile).click();
+    const researchChat = page.locator(".wb-chat-panel:visible").filter({ hasText: "Mock response to “Explain this”." });
+    await button(researchChat,"Jump to anchored source").click();
     await paper.locator(".wb-active-mark").first().waitFor();
-    const phrase=await paper.locator(".wb-text-layer").evaluate(layer=>layer.textContent.match(/\b\w*(?:ffi|fi|fl|ﬁ|ﬂ)\w*\b/i)?.[0]);
+    const phrase=await firstPage.evaluate(layer=>layer.textContent.match(/\b\w*(?:ffi|fi|fl|ﬁ|ﬂ)\w*\b/i)?.[0]);
     assert.ok(phrase,"Expected an fi/fl word in the research paper");
-    assert.equal(await selectPhrase(paper.locator(".wb-text-layer"),phrase),phrase);
+    assert.equal(await selectPhrase(firstPage,phrase),phrase);
     await annotate(page,"Add note");
     console.log("Verified published-paper abstract, immediate explanation and selection in",phrase);
   } else console.log("Published-paper check skipped; see fixtures/windows/README.md for the pinned PDF.");
@@ -902,7 +981,7 @@ try {
   const navigation=page.getByRole("navigation",{name:"Research forest"});
   await button(navigation,"Follow-up branch").click();
   const reopenedBranch = page.getByRole("tabpanel",{name:"Follow-up branch",exact:true});
-  await button(reopenedBranch,"Follow-up branch").waitFor();
+  await reopenedBranch.locator(".wb-conversation-label").getByText("Follow-up branch", { exact:true }).waitFor();
   assert.equal(await button(reopenedBranch,"Bookmark conversation").getAttribute("aria-pressed"),"true");
   await button(navigation,"z-links.md").click();
   const md=page.getByRole("tabpanel",{name:"z-links.md",exact:true});

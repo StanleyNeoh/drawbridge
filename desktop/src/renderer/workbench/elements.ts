@@ -54,6 +54,7 @@ const iconPaths: Record<string, string> = {
   fit: "M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5 M9 9h6v6H9z",
   region: "M3 7V3h4 M17 3h4v4 M3 17v4h4 M21 17v4h-4 M8 8h8v8H8z",
   bookmark: "M6 3h12v18l-6-4-6 4z",
+  debug: "M8 6 6 4m10 2 2-2M7 9h10v6a5 5 0 0 1-10 0z M9 9V8a3 3 0 0 1 6 0v1 M12 12v8M4 10l3 2m10 0 3-2M4 15h3m10 0h3m-16 5 4-2m8 0 4 2",
   "bookmark-remove": "M6 3h12v18l-6-4-6 4z M9 9h6",
   preview: "M2 12s3-6 10-6 10 6 10 6-3 6-10 6-10-6-10-6z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
   split: "M3 5h18v14H3z M12 5v14",

@@ -34,8 +34,9 @@ try {
   await mkdir(folder);
   await copyFile(path.join(desktop, "fixtures/windows/forest/papers", source), path.join(folder, source));
   const setup = await launch();
-  await setup.getByRole("button",{name:"Appearance settings"}).click();
+  await setup.getByRole("button",{name:"Settings"}).click();
   await setup.getByRole("button",{name:"Chat model",exact:true}).click();
+  await setup.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await setup.getByLabel("DeepSeek API key").focus();
   await app.evaluate(async ({ BrowserWindow }, file) => {
     const wc = BrowserWindow.getAllWindows()[0].webContents;
@@ -50,7 +51,7 @@ try {
   await closed;
   const page = await launch();
   page.setDefaultTimeout(15000);
-  await page.locator("#active-model").filter({hasText:"DeepSeek Flash"}).waitFor();
+  assert.equal((await page.evaluate(() => window.drawbridge.getModel())).model, "deepseek-flash");
   await app.evaluate(({ dialog, BrowserWindow }, { folder, paperTest, followUp, editTest }) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1280,1000);
     dialog.showOpenDialog = async () => ({ canceled:false, filePaths:[folder] });

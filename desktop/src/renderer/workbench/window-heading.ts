@@ -46,13 +46,6 @@ export function dockableTitleBar(target: HTMLElement, options: {
   return {
     controls,
     fullscreen,
-    heading(title: string) {
-      const header = element("header", "wb-overlay-header wb-window-titlebar");
-      const name = element("h2", "wb-bar-title", title);
-      name.title = title;
-      header.append(name, controls);
-      return header;
-    },
     bindTabs(header: HTMLElement, tabs: HTMLElement) {
       header.classList.add("wb-window-titlebar");
       const update = () => tabs.toggleAttribute("data-tab-overflow", tabs.scrollWidth - tabs.clientWidth - tabs.scrollLeft > 2);

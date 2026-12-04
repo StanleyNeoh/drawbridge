@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate } from "./selected-passage.mjs";
+import { dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
 
 const executablePath = createRequire(import.meta.url)("electron");
 const desktop = path.resolve(import.meta.dirname, "..");
@@ -18,6 +19,7 @@ const temp = await realpath(tmpdir());
 const scratch = await mkdtemp(path.join(temp, "drawbridge-window-tabs-"));
 const forest = path.join(scratch, "Forest");
 const overflow = process.argv.includes("--tab-overflow");
+const overflowPdf = "Long document title with evidence, cited passages, and research workspace navigation.pdf";
 const extraPdfs = Array.from({ length: 7 }, (_, index) => `Additional evidence and context fixture ${index + 1}.pdf`);
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
 let app;
@@ -81,6 +83,56 @@ async function checkTabTheme(main, child, selected, inactive) {
   }
 }
 
+async function checkSingleTabTheme(main, child, name) {
+  for (const theme of ["dark", "light"]) {
+    await main.locator("html").evaluate((node, value) => { node.dataset.theme = value; }, theme);
+    await child.waitForFunction(value => document.documentElement.dataset.theme === value, theme);
+    const titleTab = group(tab(child, name)).locator(".wb-window-titlebar.dv-single-tab").getByRole("tab", { name, exact: true });
+    assert.equal(await titleTab.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+  }
+}
+
+async function resizeWindow(page, width, height) {
+  const handle = await app.browserWindow(page);
+  try { await handle.evaluate((win, size) => win.setContentSize(...size), [width, height]); }
+  finally { await handle.dispose(); }
+  await page.waitForFunction(expected => Math.abs(innerWidth - expected) < 4, width);
+}
+
+async function checkSingleTitle(page, name, overflowing) {
+  const bar = group(tab(page, name)).locator(".wb-window-titlebar.dv-single-tab");
+  const strip = bar.locator(".dv-tabs-container");
+  await strip.evaluate(node => { node.scrollLeft = 0; });
+  const expected = bar.locator(overflowing ? "[data-tab-overflow]" : ":not([data-tab-overflow])");
+  await strip.and(expected).waitFor();
+  const layout = await bar.evaluate(node => {
+    const strip = node.querySelector(".dv-tabs-container");
+    const controls = node.querySelector(".wb-panel-header-actions");
+    const title = strip.querySelector(".dv-default-tab-content");
+    return {
+      titleFitsInTab: title.scrollWidth <= title.clientWidth + 1,
+      titleRight: title.getBoundingClientRect().right,
+      stripRight: strip.getBoundingClientRect().right,
+      controlsLeft: controls.getBoundingClientRect().left,
+      controlsRight: controls.getBoundingClientRect().right,
+      barRight: node.getBoundingClientRect().right,
+      mask: getComputedStyle(strip).maskImage,
+    };
+  });
+  assert.ok(layout.titleFitsInTab, JSON.stringify(layout));
+  assert.ok(layout.controlsLeft >= layout.stripRight, JSON.stringify(layout));
+  assert.ok(layout.controlsRight <= layout.barRight + 1, JSON.stringify(layout));
+  if (overflowing) {
+    assert.ok(layout.controlsLeft - layout.stripRight <= 8, JSON.stringify(layout));
+    assert.ok(layout.titleRight > layout.stripRight, JSON.stringify(layout));
+    assert.match(layout.mask, /100% - 8px/);
+  } else {
+    assert.ok(layout.titleRight <= layout.stripRight, JSON.stringify(layout));
+    assert.equal(layout.mask, "none");
+  }
+  for (const action of ["Collapse panel", "Enter fullscreen", "Close"]) await button(bar, action).waitFor();
+}
+
 async function inspectOverflow(page, name) {
   const windowGroup = group(tab(page, name));
   const bar = windowGroup.locator(".wb-window-titlebar");
@@ -110,7 +162,7 @@ async function inspectOverflow(page, name) {
 async function checkOverflow(page, tree, pdf) {
   await button(tree, pdf).click();
   const first = group(tab(page, pdf));
-  for (const other of ["reading-drift.md", "mixed-scan.pdf"]) {
+  for (const other of ["two-columns.pdf", "reading-drift.md", "mixed-scan.pdf"]) {
     const existing = tab(first, other);
     if (await existing.count()) {
       await existing.press("Delete");
@@ -119,8 +171,27 @@ async function checkOverflow(page, tree, pdf) {
   }
   await first.locator(".wb-window-titlebar.dv-single-tab").getByRole("tab", { name: pdf, exact: true }).waitFor();
   assert.equal(await first.locator(".dv-default-tab-action:visible").count(), 0);
-  const explorer = page.getByRole("dialog", { name: "File Explorer" });
-  await explorer.locator(".wb-window-titlebar").getByRole("heading", { name: "File Explorer", exact: true }).waitFor();
+  await checkSingleTabTheme(page, page, pdf);
+  await checkSingleTabTheme(page, page, "File Explorer");
+  await resizeWindow(page, 520, 660);
+  await checkSingleTitle(page, "File Explorer", false);
+  await checkSingleTitle(page, pdf, true);
+  await resizeWindow(page, 1240, 800);
+  await checkSingleTitle(page, "File Explorer", false);
+  await checkSingleTitle(page, pdf, false);
+  const explorer = await detach(page, "File Explorer");
+  await checkSingleTabTheme(page, explorer, "File Explorer");
+  for (const width of [275, 660]) {
+    await resizeWindow(explorer, width, 420);
+    await checkSingleTitle(explorer, "File Explorer", false);
+  }
+  await dock(explorer, "File Explorer");
+  const documentWindow = await detach(page, pdf);
+  await resizeWindow(documentWindow, 275, 420);
+  await checkSingleTitle(documentWindow, pdf, true);
+  await resizeWindow(documentWindow, 740, 460);
+  await checkSingleTitle(documentWindow, pdf, false);
+  await dock(documentWindow, pdf);
   for (const name of extraPdfs) await button(tree, name).click();
   const last = extraPdfs.at(-1);
   const docked = await inspectOverflow(page, last);
@@ -146,7 +217,7 @@ async function checkOverflow(page, tree, pdf) {
 try {
   await cp(path.join(desktop, "fixtures/windows/forest"), forest, { recursive: true });
   if (overflow) {
-    for (const name of extraPdfs) await copyFile(path.join(forest, "papers", "two-columns.pdf"), path.join(forest, "papers", name));
+    for (const name of [overflowPdf, ...extraPdfs]) await copyFile(path.join(forest, "papers", "two-columns.pdf"), path.join(forest, "papers", name));
   }
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden", "--user-data-dir=" + path.join(scratch, "profile")],
     env, timeout: 15000 });
@@ -159,7 +230,7 @@ try {
   await button(page, "Open forest").click();
   const tree = page.getByRole("navigation", { name: "Research forest" });
   const pdf = "two-columns.pdf", scan = "mixed-scan.pdf";
-  if (overflow) await checkOverflow(page, tree, pdf);
+  if (overflow) await checkOverflow(page, tree, overflowPdf);
   else await checkRoundTrips(page, tree, pdf, scan);
 } catch (error) {
   console.error(await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), title: win.getTitle() }))));
@@ -183,7 +254,7 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await tab(page, "Source chat").waitFor();
   await button(page, "New chat").click();
   await tab(page, "New chat").waitFor();
-  await fullscreen(page, page.getByRole("dialog", { name: "File Explorer" }));
+  await fullscreen(page, group(tab(page, "File Explorer")));
   const forestGroup = group(tab(page, pdf));
   await fullscreen(page, forestGroup);
   const reader = await detach(page, pdf);
@@ -191,7 +262,8 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await selectTab(reader, pdf);
   await checkTabTheme(page, reader, pdf, scan);
   await fullscreen(reader, group(tab(reader, pdf)));
-  const text = reader.locator(".wb-text-layer span").filter({ hasText: /\S/ }).first();
+  const text = reader.getByRole("region", { name: "papers/" + pdf, exact: true })
+    .locator(".wb-text-layer span").filter({ hasText: "Keep the source passage in view." }).first();
   await text.evaluate(node => {
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -213,7 +285,7 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await button(chat, "Send question").click();
   await tab(chat, "Native window tabs").waitFor();
   const header = chat.locator(".wb-chat-panel:visible .wb-conversation-header");
-  await button(header, "Native window tabs").click();
+  await button(header, "Rename conversation").click();
   await header.getByRole("textbox", { name: "Conversation label" }).fill("A detachable conversation");
   await button(header, "Save conversation label").click();
   await button(header, "Bookmark conversation").click();
@@ -235,11 +307,26 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await tab(page, "This selected line").waitFor();
   await button(page, "Jump to anchored source").click();
   await tab(page, pdf).and(page.locator('[aria-selected="true"]')).waitFor();
+  const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
+  await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
+  const source = await tab(page, "Documentation").boundingBox();
+  const target = await group(tab(page, pdf)).locator(".dv-void-container").boundingBox();
+  const start = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
+  const end = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 12 });
+  await page.mouse.move(end.x + 1, end.y);
+  await page.mouse.up();
+  await tab(group(tab(page, pdf)), "Documentation").waitFor();
+  await tab(page, pdf).click();
   await app.close();
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden", "--user-data-dir=" + path.join(scratch, "profile")],
     env, timeout: 15000 });
   const reopened = await app.firstWindow();
   await reopened.locator("#resume-forest").click();
+  await tab(reopened, pdf).waitFor();
+  assert.equal(await tab(reopened, "Documentation").count(), 0);
   await selectTab(reopened, "A detachable conversation");
   const restoredConversation = reopened.getByRole("tabpanel", { name: "A detachable conversation", exact: true });
   await button(restoredConversation, "Bookmark conversation").and(reopened.locator('[aria-pressed="true"]')).waitFor();

@@ -1,4 +1,4 @@
-.wb-documentation > .wb-panel-content { container-type: inline-size; }
+.wb-documentation { container-type: inline-size; }
 .wb-documentation-frame { display: grid; grid-template-columns: minmax(8rem, 30%) minmax(0, 1fr); flex: 1; min-height: 0; }
 .wb-documentation-navigation {
   display: flex; flex-direction: column; gap: 5px; min-height: 0; min-width: 0;

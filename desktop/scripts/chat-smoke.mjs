@@ -49,7 +49,7 @@ async function checkComposer(page, followUp = false) {
   }), true);
   return input;
 }
-async function verifyCopiedJson(inspector, payload) {
+async function verifyCopiedJson(inspector, payload, keyboard = false) {
   // Exercise both copy and paste without replacing the user's system clipboard.
   await inspector.evaluate(node => {
     const doc = node.ownerDocument;
@@ -64,7 +64,9 @@ async function verifyCopiedJson(inspector, payload) {
     } });
   });
   try {
-    await inspector.getByRole("button", { name: "Copy JSON source", exact: true }).click();
+    const copy = inspector.getByRole("button", { name: "Copy JSON source", exact: true });
+    if (keyboard) await copy.press("Enter");
+    else await copy.click();
     await inspector.getByText("Copied.", { exact: true }).waitFor();
     assert.deepEqual(JSON.parse(await inspector.getAttribute("data-pasted-json")), payload);
   } finally {
@@ -111,7 +113,7 @@ async function checkQuestionBubble(prompt, text) {
   await bubble.evaluate(() => document.getSelection().removeAllRanges());
   await menuButton.focus();
   await menuButton.press("Enter");
-  await row.page().getByRole("menuitem", { name: "View raw" }).waitFor();
+  await row.page().getByRole("menuitem", { name: "View raw request" }).waitFor();
   const menuFits = await row.page().getByRole("menu").evaluate(node => {
     const { left, right, top, bottom } = node.getBoundingClientRect();
     return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight;
@@ -144,31 +146,39 @@ try {
   await checkQuestionBubble(page.locator(".wb-history [data-role=user]").filter({ hasText: question }), question);
   await page.getByRole("button",{name:"Question options",exact:true}).click();
   const { page: inspectorPage, panel: initialInspector } = await openDesktopPanel(app,
-    () => page.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
+    () => page.getByRole("menuitem",{name:"View raw request",exact:true}).click(), "Model calls");
   let mockInspector = initialInspector;
-  await mockInspector.getByText("Local mock input",{exact:true}).waitFor();
+  await mockInspector.getByRole("region", { name: "Call details" }).getByText("Local mock",{exact:true}).waitFor();
+  assert.equal(await mockInspector.getByRole("table", { name: "Model calls" }).getByRole("row").count(), 2);
+  const exactCall = await mockInspector.locator("button[data-call-id][aria-pressed='true']").getAttribute("data-call-id");
+  assert.equal((await page.evaluate(() => window.drawbridge.listModelCalls())).some(call => call.id === exactCall), true);
   const requestTree = mockInspector.getByRole("group", { name: "Payload JSON" });
-  await requestTree.locator("details:not([open]) > summary:visible").first().click();
-  await requestTree.locator("details:not([open]) > summary:visible").first().click();
+  const messages = requestTree.locator("summary").filter({ hasText: '"messages":' });
+  await messages.click();
+  const firstMessage = messages.locator("xpath=..").locator(":scope > .wb-json-children > details > summary").first();
+  await firstMessage.click();
   await requestTree.getByText(question).waitFor();
-  await requestTree.locator("details[open] > summary:visible").last().click();
+  await firstMessage.click();
   await requestTree.getByText(question).waitFor({ state: "hidden" });
-  await mockInspector.getByRole("button", { name: "Expand all", exact: true }).click();
+  const expand = mockInspector.getByRole("button", { name: "Expand all", exact: true });
+  await expand.hover();
+  await inspectorPage.getByRole("tooltip").getByText("Expand all", { exact: true }).waitFor();
+  await expand.press("Enter");
   await requestTree.getByText(question).waitFor();
   assert.equal(await requestTree.locator("details:not([open])").count(), 0);
-  await mockInspector.getByRole("button", { name: "Collapse all", exact: true }).click();
+  await mockInspector.getByRole("button", { name: "Collapse all", exact: true }).press("Space");
   await requestTree.getByText(question).waitFor({ state: "hidden" });
   assert.equal(await requestTree.locator("details[open]").count(), 0);
   await checkDesktopPanelGeometry(app, inspectorPage, mockInspector);
-  await mockInspector.getByRole("button", { name: "Raw JSON", exact: true }).click();
+  await mockInspector.getByRole("button", { name: "Raw JSON", exact: true }).press("Enter");
   await mockInspector.locator("pre").waitFor();
-  mockInspector = await dockDesktopPanel(app, page, inspectorPage, mockInspector, "Raw request");
+  mockInspector = await dockDesktopPanel(app, page, inspectorPage, mockInspector, "Model calls");
   await mockInspector.getByRole("button", { name: "Structured JSON", exact: true }).waitFor();
   assert.equal(await mockInspector.getByRole("group", { name: "Payload JSON" }).count(), 0);
   const mockBody = JSON.parse(await mockInspector.locator("pre").textContent());
-  await verifyCopiedJson(mockInspector, mockBody);
+  await verifyCopiedJson(mockInspector, mockBody, true);
   await mockInspector.getByRole("button", { name: "Structured JSON", exact: true }).waitFor();
-  ({ panel: mockInspector } = await detachDockedPanel(app, page, mockInspector, "Raw request"));
+  ({ panel: mockInspector } = await detachDockedPanel(app, page, mockInspector, "Model calls"));
   await mockInspector.getByRole("button", { name: "Structured JSON", exact: true }).waitFor();
   assert.equal(await mockInspector.getByRole("group", { name: "Payload JSON" }).count(), 0);
   assert.equal(mockBody.messages.at(-1).text, question);
@@ -221,11 +231,12 @@ try {
       } }] });
     };
   }, richText);
-  await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Chat model", exact: true }).click();
+  await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("DeepSeek API key").fill("synthetic-formatting-fixture");
-  await page.getByLabel("Chat model").selectOption("deepseek-flash");
   await page.getByRole("button", { name: "Save model" }).click();
+  await page.getByText("DeepSeek Flash is active.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   input = await checkComposer(page, true);
   await input.fill("Compare");
@@ -245,7 +256,7 @@ try {
   });
   assert.equal(openedUrl, "https://docs.python.org/3/library/pathlib.html");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(520, 600));
-  await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await page.getByLabel("Color theme").selectOption("dark");
   await page.keyboard.press("Escape");
@@ -290,7 +301,7 @@ try {
   const branchPane = page.getByRole("tabpanel",{name:childQuestion,exact:true});
   await branchPane.getByRole("button",{name:"Question options",exact:true}).click();
   const { panel: inspector } = await openDesktopPanel(app,
-    () => page.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
+    () => page.getByRole("menuitem",{name:"View raw request",exact:true}).click(), "Model calls");
   await inspector.getByRole("button", { name: "Raw JSON", exact: true }).click();
   const displayedBody = JSON.parse(await inspector.locator("pre").textContent());
   assert.deepEqual(displayedBody, await app.evaluate(()=>globalThis.testHostedBody));
@@ -303,7 +314,7 @@ try {
   const branchReply = branchPane.getByRole("group", { name: "Assistant" }).last();
   await branchReply.getByRole("button", { name: "More", exact: true }).click();
   const { page: rawReplyPage, panel: rawReply } = await openDesktopPanel(app,
-    () => page.getByRole("menuitem", { name: "View raw", exact: true }).click(), "Raw response");
+    () => page.getByRole("menuitem", { name: "View raw response", exact: true }).click(), "Model calls");
   await rawReply.getByRole("option", { name: "Response 1 · Web tool", exact: true }).waitFor({ state: "attached" });
   const responseTree = rawReply.getByRole("group", { name: "Payload JSON" });
   await responseTree.getByText(/choices.*:/).waitFor();
@@ -312,9 +323,9 @@ try {
   assert.equal(displayedReply.choices[0].message.content.split("\n\n<drawbridge>")[0], richText);
   await verifyCopiedJson(rawReply, displayedReply);
   await checkDesktopPanelGeometry(app, rawReplyPage, rawReply);
-  const dockedReply = await dockDesktopPanel(app, page, rawReplyPage, rawReply, "Raw response");
+  const dockedReply = await dockDesktopPanel(app, page, rawReplyPage, rawReply, "Model calls");
   assert.deepEqual(JSON.parse(await dockedReply.locator("pre").textContent()), displayedReply);
-  const { panel: detachedReply } = await detachDockedPanel(app, page, dockedReply, "Raw response");
+  const { panel: detachedReply } = await detachDockedPanel(app, page, dockedReply, "Model calls");
   assert.equal(await detachedReply.getByRole("group", { name: "Payload JSON" }).count(), 0);
   await closeDesktopPanel(detachedReply);
   const renamedParent = "Comparison readings";
@@ -333,7 +344,7 @@ try {
   assert.match(await restoredParent.getAttribute("aria-description"),/Bookmarked/);
   await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("button",{name:"Question options"}).click();
   const reopened = await openDesktopPanel(app,
-    () => page.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
+    () => page.getByRole("menuitem",{name:"View raw request",exact:true}).click(), "Model calls");
   await reopened.panel.getByRole("button", { name: "Raw JSON", exact: true }).click();
   assert.deepEqual(JSON.parse(await reopened.panel.locator("pre").textContent()),displayedBody);
   const inspectorClosed = reopened.page.waitForEvent("close");
@@ -380,7 +391,7 @@ try {
   const failedReply = page.getByRole("group", { name: "Assistant", exact: true }).filter({ hasText: "Failed (unavailable)" });
   await failedReply.getByRole("button", { name: "More", exact: true }).click();
   const { panel: plain } = await openDesktopPanel(app,
-    () => page.getByRole("menuitem", { name: "View raw", exact: true }).click(), "Raw response");
+    () => page.getByRole("menuitem", { name: "View raw response", exact: true }).click(), "Model calls");
   await plain.getByText("Plain text from the model endpoint", { exact: true }).waitFor();
   assert.equal(await plain.getByRole("tree").count(), 0);
   await closeDesktopPanel(plain);

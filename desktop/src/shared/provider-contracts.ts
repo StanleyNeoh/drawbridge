@@ -3,6 +3,7 @@ import type { ResearchResponse } from "../research/prompts/research-reply";
 import type { CitationClarification } from "../research/context/citations";
 import type { EffectiveSourceContext, NodeKind } from "./nodes";
 import type { ToolName } from "./tools";
+import type { ModelCallConversation } from "./model-calls";
 
 export interface ProviderMessage {
   role: "user" | "assistant";
@@ -75,9 +76,11 @@ export type ProviderReply<Answer> =
   | { status: "canceled" };
 
 export interface ModelProvider {
-  generateLabel?(question: string, signal: AbortSignal): Promise<string | undefined>;
-  answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>>;
+  generateLabel?(question: string, signal: AbortSignal, conversation?: ModelCallConversation): Promise<string | undefined>;
+  answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>,
+    conversation?: ModelCallConversation): Promise<ProviderReply<ChatProviderAnswer>>;
   answerHosted?: ModelProvider["answer"];
-  clarifyCitations?(citations: CitationClarification[], signal: AbortSignal, inspect?: Parameters<ModelProvider["answer"]>[2]): Promise<string | undefined>;
+  clarifyCitations?(citations: CitationClarification[], signal: AbortSignal, inspect?: Parameters<ModelProvider["answer"]>[2],
+    conversation?: ModelCallConversation): Promise<string | undefined>;
   propose(request: MarkdownProviderRequest, signal: AbortSignal): Promise<ProviderReply<MarkdownProviderAnswer>>;
 }

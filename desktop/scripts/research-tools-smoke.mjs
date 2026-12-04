@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate } from "./selected-passage.mjs";
-import { checkDesktopPanelGeometry, detachDockedPanel, dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
+import { checkDesktopPanelGeometry, closeDesktopPanel, detachDockedPanel, dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "..");
 if (process.versions.bun) {
@@ -27,7 +27,7 @@ try {
   app = await _electron.launch({ executablePath: process.execPath, args: [desktop, "--drawbridge-hidden", `--user-data-dir=${profile}`], env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
-  await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim());
+  await page.waitForFunction(() => document.documentElement.dataset.theme);
   const opener = "Compare this rainfall result with web sources.";
   const branchQuestion = "Which question opened the parent?";
   const branchAnswer = "You asked about rainfall.";
@@ -68,11 +68,12 @@ try {
   }, { forest, answer, opener, branchQuestion, branchAnswer, reports });
   await page.getByRole("button", { name: "Open forest", exact: true }).click();
   await page.getByRole("heading", { name: "Fieldwork", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Chat model", exact: true }).click();
+  await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("DeepSeek API key").fill("synthetic-research-tools");
   await page.getByRole("button", { name: "Save model" }).click();
-  await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim() === "DeepSeek Flash");
+  await page.getByText("DeepSeek Flash is active.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "results.md", exact: true }).click();
   await page.getByRole("button", { name: "Preview", exact: true }).click();
@@ -92,7 +93,7 @@ try {
   assert.equal(await parent.getByText("Original excerpt", { exact: true }).count(), 0);
   const markdownTab = page.getByRole("tab", { name: "results.md", exact: true });
   await markdownTab.hover();
-  await markdownTab.locator(".dv-default-tab-action").click();
+  await markdownTab.press("Delete");
   await markdownTab.waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: opener, exact: true }).click();
   const firstWebsite = article.getByRole("button", { name: "Citation 3", exact: true });
@@ -117,7 +118,7 @@ try {
   await parent.getByText("1 result", { exact: true }).click();
   await parent.getByText("Report 1", { exact: true }).waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(520, 660));
-  await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Appearance", exact: true }).click();
   await page.getByLabel("Color theme").selectOption("dark");
   await page.keyboard.press("Escape");
@@ -143,7 +144,7 @@ try {
   }
   await verifyMarkdownJump();
   await markdownTab.hover();
-  await markdownTab.locator(".dv-default-tab-action").click();
+  await markdownTab.press("Delete");
   await markdownTab.waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: opener, exact: true }).click();
   await verifyMarkdownJump();
@@ -164,11 +165,11 @@ try {
   const { panel: unavailable } = await openDesktopPanel(app,
     () => article.getByRole("button", { name: "Citation 1", exact: true }).click(), "Exact location unavailable");
   await unavailable.getByText("control recorded 24 mm", { exact: true }).waitFor();
-  await unavailable.getByRole("button", { name: "Close", exact: true }).click();
+  await closeDesktopPanel(unavailable);
   await page.waitForFunction(() => !CSS.highlights.has("wb-evidence-pulse"));
   const parentTab = page.getByRole("tab", { name: opener, exact: true });
   await parentTab.hover();
-  await parentTab.locator(".dv-default-tab-action").click();
+  await parentTab.press("Delete");
   await parentTab.waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: branchQuestion, exact: true }).click();
   await branch.getByRole("button", { name: "Citation 1", exact: true }).click();

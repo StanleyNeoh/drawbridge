@@ -3,7 +3,7 @@ import "./icon-tooltip.css";
 const selector = "button[data-icon-tooltip], [role='button'][data-icon-tooltip], .dv-default-tab-action";
 
 function trigger(target: EventTarget | null) {
-  return target instanceof Element ? target.closest<HTMLElement>(selector) : null;
+  return (target as Node | null)?.nodeType === Node.ELEMENT_NODE ? (target as Element).closest<HTMLElement>(selector) : null;
 }
 
 function tooltipLabel(button: HTMLElement) {

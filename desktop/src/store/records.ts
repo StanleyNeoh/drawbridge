@@ -189,6 +189,8 @@ export function chat(value: unknown): ChatRecordV1 {
       check(Array.isArray(attempt.requests));
       for (const snapshot of attempt.requests) {
         object(snapshot);
+        if (snapshot.callId !== undefined) parseUuid(snapshot.callId);
+        if (snapshot.calledAt !== undefined) check(typeof snapshot.calledAt === "number" && Number.isFinite(snapshot.calledAt));
         check((snapshot.provider === "deepseek" || snapshot.provider === "mock") && typeof snapshot.prompt === "string");
         object(snapshot.body);
         if (snapshot.response !== undefined) check(typeof snapshot.response === "string");

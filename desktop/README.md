@@ -14,15 +14,15 @@ To move a forest, close Drawbridge and copy the entire forest folder, including 
 
 ## Workbench controls
 
-Open **Appearance settings** (the gear in the top bar) to choose **Light** or **Dark**. The desktop profile remembers your choice on restart. Press **Escape** to return to the workspace.
+Open **Settings** (the gear in the top bar) and select **Appearance** to choose **Light** or **Dark**. The desktop profile remembers your choice on restart. The Settings tab can share a group with other tabs and move between the workbench and a detached window.
 
-Use **Documentation** beside the gear to browse or search the user guide and tool schemas. **Views** reopens File Explorer or Documentation. Drag a panel's heading into or out of the workbench to dock or detach it. A docked panel's collapse button leaves a labeled tab that restores the panel and its content.
+Use **Documentation** beside the gear to browse or search the user guide and tool schemas. **Views** reopens File Explorer or Documentation. The collapse button for a docked group leaves a labeled button that restores the group and its tabs.
 
-Use **Detach panel** in a PDF, Markdown, or conversation tab group's title bar to move the group and its open tabs to a separate window. Use **Dock panel** to return it to the workbench. Use **Enter fullscreen** or **Exit fullscreen** to switch between fullscreen and the previous layout.
+Use **Detach panel** in any group's title bar to move its open tabs to a separate window. Use **Dock panel** to return the group to the workbench. Use **Enter fullscreen** or **Exit fullscreen** to switch between fullscreen and the previous layout.
 
 Drag tabs to split or rearrange the workbench. Scroll along the title bar to reach tabs that extend past the window controls. With a tab active, **Ctrl+Alt+Right** docks it to the right and **Ctrl+Alt+Down** docks it below. Drag a divider or press **Alt+Shift+Arrow** to resize the active group.
 
-Hold **Ctrl** and roll the mouse wheel to zoom a PDF. In the PDF toolbar, choose **Scroll page** to move within the page or **Turn pages** to advance or go back with the wheel.
+Hold **Ctrl** and roll the mouse wheel to zoom a PDF. **Scroll page** scrolls continuously across page boundaries. **Turn pages** scrolls within a page and moves to the next or previous page when you reach its edge.
 
 Expand a document in Explorer to see its notes, highlights and conversations. **source** marks a conversation about the whole document. **anchored** marks a conversation linked to a passage. Right-click the Explorer background to add a file or folder. Right-click a file to rename it or confirm its deletion. Drag files, folders, and standalone chats between folders or onto the Explorer background to move them to the root. Hover over a saved passage to preview its contents. Right-click a conversation to rename it or preview its deletion. Hover over an icon button or focus it with the keyboard to see its action.
 
@@ -32,7 +32,7 @@ Press **Enter** to send and **Shift+Enter** for a new line. Assistant replies di
 
 Open a PDF, select a passage and right-click. Choose **Add note**, then enter a note or submit an empty field to save a highlight. Choose **Explain this** and enter a question to start an anchored conversation. Select text in an answer to branch. Use **Jump to anchored source** to return to the selected passage. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to move or rename trees.
 
-The first question appears as the conversation label while the selected model generates a shorter title. Click the label to edit it or use **Bookmark conversation** to toggle the saved bookmark.
+The first question appears as the conversation label while the selected model generates a shorter title. Use **Rename conversation** to edit the title and **Bookmark conversation** to toggle the saved bookmark. The **Debug** icon shows model calls made since the conversation tab opened, including label generation for a new conversation.
 
 On an image-only scan, choose **Select region** and drag around the relevant material. You can save the region with a note or ask about its contents with **DeepSeek Flash**. Drawbridge saves the selected crop as a PNG under `.meta/screenshots`. Whole-source text search and excerpts use the PDF's existing text layer. [DeepSeek Flash image capabilities](https://api-docs.deepseek.com/guides/vision/)
 
@@ -42,13 +42,15 @@ To extract a section, select it in Edit mode, choose **Add task**, and ask `Fact
 
 ## DeepSeek setup and data flow
 
-The default **Local mock** supplies synthetic answers in the app. For hosted answers, open **Appearance settings** (the gear) and select **Chat model**. Enter a **DeepSeek API key**, select **DeepSeek Flash** or **DeepSeek V4 Pro**, and choose **Save model**. Check the active model in the toolbar. Windows encryption protects the saved key in your Windows profile. Select **Local mock** and save to return to local answers. [Electron credential storage](https://www.electronjs.org/docs/latest/api/safe-storage)
+The default **Local mock** supplies synthetic answers in the app. For hosted answers, open **Settings**, select **Chat model**, and choose **DeepSeek** as the provider. Select **DeepSeek Flash** or **DeepSeek V4 Pro**, enter your API key, and choose **Save model**. Windows encryption protects the saved key in your Windows profile. Use **Clear API key** beside the key field to remove it. Select **Local mock** as the provider and save to return to local answers. [Electron credential storage](https://www.electronjs.org/docs/latest/api/safe-storage)
 
-Under **Forest Nodes**, choose **PDF**, **Markdown**, or **Conversation**. Use **Tools** to enable the tools allowed for that type. Under **Source Context**, choose a PDF page window or **All pages**. Markdown roots supply the whole file. Conversation roots can supply the full history or the selected chat bubble. Use **Root overrides** to set an inclusive range for an individual PDF or a different scope for one conversation root. A tool's information icon opens its schema.
+Under **Forest Nodes**, choose **PDF**, **Markdown**, or **Conversation**. Use **Tools** to enable the tools allowed for that type. Under **Source Context**, save **All pages** or the number of pages before and after the focus. New questions and replies with a PDF source use that forest setting. Markdown sources retain their heading and section context, and branches carry their conversation history. A tool's information icon opens its schema.
 
 Research requests to DeepSeek include the available local context. DeepSeek can request additional permitted source ranges and decides when to search the web if the tool is enabled. Select a citation to jump to the saved passage or open the original website. A citation with multiple evidence items opens a movable, resizable table. Hover over a web citation to see its URL. Expand **Activity** to see searches and opened pages. Flash can also receive a selected image crop. Markdown task requests send the active document and your edit instruction. [DeepSeek Web Tools](https://api-docs.deepseek.com/guides/web_tools/)
 
-Choose **View raw** from the three-dot menu on a question or reply to inspect captured requests and responses in a movable, resizable window. Use **Raw JSON** and **Structured JSON** to switch between the original payload and the tree. Select any string to open the text viewer. **Pretty text** renders Markdown and opens embedded JSON on click. **Raw text** shows the exact string. **Copy JSON source** copies the complete payload. **Web tool** identifies a web-enabled round. **Citation resolution** identifies a follow-up used to locate ambiguous citations. Request captures omit authentication headers and replace image bytes with a marker. The forest retains these captures when you copy it.
+Open **Debug → Model calls** to see the latest 100 hosted and local mock requests in the current app session. Filter the list or select a row to inspect its request and response. **Clear** empties the session list. From a conversation, use **View raw request** on a question or **View raw response** on a reply to open the saved call in the same panel. Request captures omit authentication headers and replace image bytes with a marker. The forest retains these captures when you copy it.
+
+Use **Raw JSON** and **Structured JSON** to switch between the original payload and the tree. Select a string to open the text viewer. **Pretty text** renders Markdown and opens embedded JSON on click. **Raw text** shows the exact string. **Copy JSON source** copies the complete payload. **Web tool** identifies a web-enabled round. **Citation resolution** identifies a follow-up used to locate ambiguous citations. For Chromium diagnostics, use **Debug → Inspect element** or press **F11** in the window you want to inspect.
 
 ## Recover work
 
@@ -65,7 +67,7 @@ After an interrupted request, reopen its chat and choose **Retry**. If a source 
 | `src/shared/` | IPC and portable record contracts |
 | `src/store/` | Forest files and saved conversations |
 
-Edit the model instructions in [src/research/prompts](src/research/prompts). Conversation jobs assemble questions, branch history, and evidence. The provider formats and sends the model request. The forest's `.chats/` directory holds saved turns and the captures shown in **View raw**.
+Edit the model instructions in [src/research/prompts](src/research/prompts). Conversation jobs assemble questions, branch history, and evidence. The provider formats and sends the model request. The forest's `.chats/` directory holds saved turns and their captured requests and responses.
 
 ## Build and verify from source
 

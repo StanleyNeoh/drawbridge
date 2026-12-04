@@ -1,12 +1,18 @@
 import type { ForestSession } from "../chat/conversation";
 import type { ToolName } from "../../shared/tools";
-import { labelIconButton, setButtonIcon } from "../workbench/elements";
+import { modelCatalog, type ModelProviderId, type ModelStatus } from "../../shared/model-catalog";
+import { setButtonIcon } from "../workbench/elements";
+import { workbenchPanel } from "../workbench/workbench-panel";
 import { mountNodeSettings } from "./tools";
 
-export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "researchSettings" | "refreshForest" | "pdfPageCount" | "setPdfSourceContext">,
+const providers = Object.entries(modelCatalog) as Array<[ModelProviderId, typeof modelCatalog[ModelProviderId]]>;
+
+export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "clearModelKey" | "researchSettings">,
   openToolDocumentation: (name: ToolName) => void) {
-  const theme = document.querySelector<HTMLSelectElement>("#theme")!;
-  const themeStatus = document.querySelector<HTMLElement>("#theme-status")!;
+  const template = document.querySelector<HTMLTemplateElement>("#settings-template")!;
+  const frame = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  const theme = frame.querySelector<HTMLSelectElement>("#theme")!;
+  const themeStatus = frame.querySelector<HTMLElement>("#theme-status")!;
   const themeKey = "drawbridge.appearance.theme";
   try {
     theme.value = localStorage.getItem(themeKey) === "dark" ? "dark" : "light";
@@ -24,64 +30,109 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
     }
   });
 
-  let forestSessionId: string | undefined;
-  const modelForm = document.querySelector<HTMLFormElement>("#model-settings")!;
-  setButtonIcon(modelForm.querySelector("button")!, "save");
-  const modelSelect = document.querySelector<HTMLSelectElement>("#chat-model")!;
-  const keyInput = document.querySelector<HTMLInputElement>("#model-key")!;
-  const modelStatus = document.querySelector<HTMLOutputElement>("#model-status")!;
-  const activeModel = document.querySelector<HTMLElement>("#active-model")!;
-  const settingsButton = activeModel.closest("button")!;
-  const appearance = document.querySelector<HTMLElement>("#appearance")!;
-  const showNodes = mountNodeSettings(appearance, host, openToolDocumentation);
-  const navigation = appearance.querySelector<HTMLElement>(".settings-navigation")!;
-  navigation.addEventListener("click", event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>("button[data-settings-page]");
-    if (!button) return;
-    const page = document.getElementById(button.dataset.settingsPage!);
-    if (!page) return;
-    navigation.querySelector('[aria-current="page"]')?.removeAttribute("aria-current");
-    button.setAttribute("aria-current", "page");
-    for (const section of appearance.querySelectorAll<HTMLElement>(".settings-page")) section.hidden = section !== page;
-  });
-  setButtonIcon(document.querySelector<HTMLButtonElement>("#home")!, "home");
-  setButtonIcon(document.querySelector<HTMLButtonElement>("#open-forest")!, "folder-open");
-  function updateSettingsTooltip() {
-    const label = appearance.matches(":popover-open") ? "Close settings" : "Settings";
-    labelIconButton(settingsButton, "Appearance settings", activeModel.textContent ? label + " · " + activeModel.textContent : label);
+  const modelForm = frame.querySelector<HTMLFormElement>("#model-settings")!;
+  const providerSelect = modelForm.querySelector<HTMLSelectElement>("#model-provider")!;
+  const modelSelect = modelForm.querySelector<HTMLSelectElement>("#chat-model")!;
+  const keySettings = modelForm.querySelector<HTMLElement>(".model-key-settings")!;
+  const keyInput = modelForm.querySelector<HTMLInputElement>("#model-key")!;
+  const clear = modelForm.querySelector<HTMLButtonElement>("#clear-model-key")!;
+  const save = modelForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  const modelStatus = modelForm.querySelector<HTMLOutputElement>("#model-status")!;
+  setButtonIcon(save, "save");
+  setButtonIcon(clear, "trash");
+  providerSelect.replaceChildren(...providers.map(([id, provider]) => new Option(provider.label, id)));
+  let modelSettings: ModelStatus = { model: "mock", hasKey: false };
+  let modelLoaded = false;
+  let modelBusy = false;
+
+  function showProvider() {
+    const provider = modelCatalog[providerSelect.value as ModelProviderId];
+    modelSelect.replaceChildren(...provider.models.map(model => new Option(model.label, model.id)));
+    if (provider.models.some(model => model.id === modelSettings.model)) modelSelect.value = modelSettings.model;
+    keyInput.value = "";
+    keySettings.hidden = !provider.requiresKey;
+    keyInput.required = provider.requiresKey && !modelSettings.hasKey;
+    keyInput.placeholder = modelSettings.hasKey ? "Saved on this device" : "";
+    clear.hidden = !provider.requiresKey || !modelSettings.hasKey;
   }
-  appearance.addEventListener("toggle", () => {
-    updateSettingsTooltip();
-    if (!forestSessionId || !appearance.matches(":popover-open")) return;
-    const id = forestSessionId;
-    void host.refreshForest(id).then(session => {
-      if (id === forestSessionId) showNodes(session);
-    }).catch(() => {});
-  });
-  function displayModel(settings: { model: string; hasKey: boolean }) {
-    modelSelect.value = settings.model;
-    activeModel.textContent = modelSelect.selectedOptions[0]?.textContent ?? settings.model;
-    updateSettingsTooltip();
-    keyInput.placeholder = settings.hasKey ? "Saved on this device" : "";
+  function showSavedModel(settings: ModelStatus) {
+    modelSettings = settings;
+    providerSelect.value = providers.find(([, provider]) => provider.models.some(model => model.id === settings.model))![0];
+    showProvider();
   }
-  void host.getModel().then(displayModel).catch(() => { modelStatus.value = "Could not read model settings."; });
-  keyInput.addEventListener("input", () => {
-    if (keyInput.value.trim() && modelSelect.value === "mock") {
-      modelSelect.value = "deepseek-flash";
-      modelStatus.value = "Save to use DeepSeek Flash.";
-    }
-  });
+  function updateModelControls() {
+    for (const control of [providerSelect, modelSelect, keyInput, clear, save]) control.disabled = modelBusy || !modelLoaded;
+  }
+  showSavedModel(modelSettings);
+  updateModelControls();
+  void host.getModel().then(settings => {
+    showSavedModel(settings);
+    modelLoaded = true;
+  }).catch(() => { modelStatus.value = "Could not read model settings."; }).finally(updateModelControls);
+  providerSelect.addEventListener("change", () => { showProvider(); modelStatus.value = ""; });
   modelSelect.addEventListener("change", () => { modelStatus.value = ""; });
   modelForm.addEventListener("submit", async event => {
     event.preventDefault();
-    const key = keyInput.value;
-    keyInput.value = "";
-    try { displayModel(await host.setModel(modelSelect.value, key)); modelStatus.value = activeModel.textContent + " is active."; }
-    catch (error) { modelStatus.value = String(error); }
+    if (modelBusy || !modelLoaded) return;
+    modelBusy = true;
+    updateModelControls();
+    try {
+      showSavedModel(await host.setModel(modelSelect.value, keySettings.hidden ? "" : keyInput.value));
+      modelStatus.value = modelSelect.selectedOptions[0].label + " is active.";
+    } catch (error) { modelStatus.value = String(error); }
+    finally {
+      modelBusy = false;
+      updateModelControls();
+      if (save.isConnected && save.ownerDocument.activeElement === save.ownerDocument.body) save.focus();
+    }
+  });
+  clear.addEventListener("click", async () => {
+    if (modelBusy || clear.hidden) return;
+    const provider = providerSelect.value as ModelProviderId;
+    modelBusy = true;
+    updateModelControls();
+    try {
+      modelSettings = await host.clearModelKey(provider);
+      keyInput.value = "";
+      keyInput.placeholder = "";
+      keyInput.required = true;
+      clear.hidden = true;
+      modelStatus.value = "API key cleared.";
+    } catch (error) { modelStatus.value = String(error); }
+    finally { modelBusy = false; updateModelControls(); }
+    if (clear.hidden) keyInput.focus();
   });
 
-  return (session: ForestSession) => {
-    forestSessionId = session.sessionId;
-    showNodes(session);
+  const updateNodes = mountNodeSettings(frame, host, openToolDocumentation);
+  const navigation = frame.querySelector<HTMLElement>(".settings-navigation")!;
+  const nodes = navigation.querySelector<HTMLElement>("#settings-node-navigation")!;
+  function selectPage(button: HTMLButtonElement) {
+    navigation.querySelector('[aria-current="page"]')?.removeAttribute("aria-current");
+    button.setAttribute("aria-current", "page");
+    for (const section of frame.querySelectorAll<HTMLElement>(".settings-page")) section.hidden = section.id !== button.dataset.settingsPage;
+  }
+  navigation.addEventListener("click", event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>("button[data-settings-page]");
+    if (button) selectPage(button);
+  });
+  let panel: ReturnType<typeof workbenchPanel> | undefined;
+  return {
+    setSession(session: ForestSession) { updateNodes(session); },
+    show(workspace: HTMLElement, inForest: boolean) {
+      nodes.hidden = !inForest;
+      if (nodes.hidden && nodes.querySelector('[aria-current="page"]')) {
+        selectPage(navigation.querySelector<HTMLButtonElement>('[data-settings-page="theme-settings"]')!);
+      }
+      if (!panel) {
+        panel = workbenchPanel(workspace, { title: "Settings", placement: "tab", className: "wb-settings", onClose() {
+          panel = undefined;
+          keyInput.value = "";
+          if (modelLoaded && !modelBusy) { showSavedModel(modelSettings); modelStatus.value = ""; }
+        } });
+        panel.content.append(frame);
+      }
+      panel.show();
+    },
+    close() { panel?.close(); },
   };
 }

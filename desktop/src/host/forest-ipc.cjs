@@ -3,12 +3,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
 const { createHash, randomUUID } = require("node:crypto");
-const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings, webUrl,
+const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings, ModelCallHistory, webUrl,
   pdfPageCount, enabledTools, proposeMarkdownEdits, markdownSelection, prepareMarkdownTask } = require("../../host-dist/forest-services.cjs");
 
 function registerForestHandlers(profile, getWindow, trusted) {
   const recentFile = path.join(profile, "recent-forest.json");
-  const model = modelSettings(profile, new MockProvider(), safeStorage);
+  const history = new ModelCallHistory(() => {
+    const window = getWindow();
+    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("model-calls:changed");
+  });
+  const model = modelSettings(profile, new MockProvider(), safeStorage, undefined, history);
   let active;
   let opening = false;
   const handle = (name, action) => ipcMain.handle("forest:" + name, (event, ...args) => {
@@ -105,7 +109,11 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   bound("refresh", describe);
   handle("get-model", model.status);
+  handle("model-calls", () => history.list());
+  handle("model-call", id => typeof id === "string" ? history.read(id) : undefined);
+  handle("clear-model-calls", () => history.clear());
   handle("set-model", model.configure);
+  handle("clear-model-key", model.clearKey);
   bound("complete", (_current, prefix) => model.complete(prefix));
   bound("resource", (current, id) => current.store.readResource(id));
   bound("chat", (current, id) => current.store.readChat(id));

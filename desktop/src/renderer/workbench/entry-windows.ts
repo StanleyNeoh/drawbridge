@@ -1,7 +1,6 @@
 import type { DockviewApi, DockviewGroupPanel } from "dockview";
 import { button, iconButton, labelIconButton, setButtonIcon } from "./elements";
 import { mountIconTooltips } from "./icon-tooltip";
-import { registerWorkbenchWindow } from "./workbench-panel";
 import { dockableTitleBar } from "./window-heading";
 
 export const entryWindowUrl = new URL("popout.html", document.baseURI).href;
@@ -29,10 +28,15 @@ export function entryWindowControls(group: DockviewGroupPanel, api: () => Dockvi
   }
   const location = iconButton("Detach panel", "detach", async () => {
     const owner = group.element.ownerDocument;
+    const focused = owner.activeElement;
+    const restoreFocus = () => {
+      if (focused instanceof HTMLElement && focused.isConnected && focused.ownerDocument !== owner) focused.focus({ preventScroll: true });
+    };
     if (owner.fullscreenElement) await owner.exitFullscreen();
     if (group.api.location.type === "popout") {
       expandDetached();
       group.api.getWindow().close();
+      queueMicrotask(restoreFocus);
       return;
     }
     location.disabled = true;
@@ -43,9 +47,11 @@ export function entryWindowControls(group: DockviewGroupPanel, api: () => Dockvi
         width: Math.max(460, before.width), height: Math.max(360, before.height),
       } });
       if (!opened) report("Could not detach the window.");
+      else restoreFocus();
     } catch (error) { report(String(error)); }
     finally { location.disabled = false; }
   });
+  location.addEventListener("mousedown", event => event.preventDefault());
   function close() {
     const owner = group.element.ownerDocument;
     if (owner.fullscreenElement) void owner.exitFullscreen().catch(() => {});
@@ -79,7 +85,7 @@ export function entryWindowControls(group: DockviewGroupPanel, api: () => Dockvi
   } };
 }
 
-export function mountEntryWindows(api: DockviewApi, workspace: HTMLElement, rail: HTMLElement, save: () => void) {
+export function mountEntryWindows(api: DockviewApi, rail: HTMLElement, save: () => void, mountWorkbench: (host: HTMLElement) => () => void) {
   const mounted = new Map<string, () => void>();
   const added = api.onDidAddPopoutGroup(({ id, window: child }) => {
     const doc = child.document;
@@ -91,7 +97,7 @@ export function mountEntryWindows(api: DockviewApi, workspace: HTMLElement, rail
     const theme = new MutationObserver(syncTheme);
     theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     const releaseTooltips = mountIconTooltips(doc);
-    const releaseWorkbench = registerWorkbenchWindow(doc, workspace);
+    const releaseWorkbench = mountWorkbench(host);
     mounted.set(id, () => { releaseTooltips(); releaseWorkbench(); theme.disconnect(); });
   });
   const removed = api.onDidRemovePopoutGroup(({ id }) => { mounted.get(id)?.(); mounted.delete(id); });

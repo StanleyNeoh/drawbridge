@@ -46,7 +46,10 @@ test("live transport restricts destinations, separates credentials, and validate
       { role: "user" },
     ]);
     expect(JSON.stringify(wireBody)).not.toMatch(/search_forest|forestSearchAvailable/);
-    expect(snapshots[0]).toEqual({provider:"deepseek",prompt:"What shape?",body:wireBody});
+    expect(snapshots[0]).toEqual({ provider: "deepseek", prompt: "What shape?", body: wireBody,
+      callId: expect.any(String), calledAt: expect.any(Number) });
+    expect(snapshots[1].callId).toBe(snapshots[0].callId);
+    expect(settings.history.read(snapshots[0].callId!)).toMatchObject({ snapshot: snapshots[1], hasResponse: true, provider: "deepseek" });
     await settings.provider.answer({ ...request, evidence:[{ id:"crop",kind:"image",mimeType:"image/png",bytes:new Uint8Array([1,2,3]) }] }, signal, inspect);
     expect(JSON.stringify(wireBody)).toContain("data:image/png;base64,AQID");
     expect(JSON.parse(snapshots[1].response!).choices[0].message.content).toContain("The disk is round.");

@@ -2,10 +2,13 @@ import "./configure-zod";
 import { mountForestWorkbench } from "./workbench/real";
 import { mountSettings } from "./settings";
 import { closeDocumentation, openDocumentation } from "./settings/documentation";
-import { mountWorkbenchPanels } from "./workbench/workbench-panel";
-import { setButtonIcon } from "./workbench/elements";
-import { mountViews } from "./views";
+import { mountWorkbenchDock } from "./workbench/workbench-panel";
+import { element, setButtonIcon } from "./workbench/elements";
+import { mountHeaderMenu } from "./views";
+import { closeModelCalls, showModelCalls } from "./chat/model-calls";
+import type { ModelCall, ModelCallSummary } from "../shared/model-calls";
 import type { RootSourceContext } from "../shared/nodes";
+import type { ModelProviderId, ModelStatus } from "../shared/model-catalog";
 import type { ToolName } from "../shared/tools";
 import "./shell.css";
 
@@ -16,9 +19,15 @@ type Scoped<Method> = Method extends (...args: infer A) => infer R ? (session: s
 declare global {
   interface Window {
     drawbridge: {
-      getModel(): Promise<{ model: string; hasKey: boolean }>;
+      openDevTools(): Promise<void>;
+      listModelCalls(): Promise<ModelCallSummary[]>;
+      readModelCall(id: string): Promise<ModelCall | undefined>;
+      clearModelCalls(): Promise<void>;
+      onModelCallsChanged(listener: () => void): () => void;
+      getModel(): Promise<ModelStatus>;
       complete: Scoped<ForestApi["complete"]>;
-      setModel(model: string, key: string): Promise<{ model: string; hasKey: boolean }>;
+      setModel(model: string, key: string): Promise<ModelStatus>;
+      clearModelKey(provider: ModelProviderId): Promise<ModelStatus>;
       openExample(): Promise<Session | null>;
       chooseForest(): Promise<Session | null>;
       restoreForest(): Promise<Session | null>;
@@ -64,15 +73,25 @@ declare global {
 
 const workbenchPanel = document.querySelector<HTMLElement>("#workbench-panel")!;
 const homeWorkbench = document.querySelector<HTMLElement>("#home-workbench")!;
-homeWorkbench.append(mountWorkbenchPanels(homeWorkbench, document.querySelector<HTMLElement>("#welcome")!).area);
+let homeDock: ReturnType<typeof mountWorkbenchDock> | undefined;
+const welcome = document.querySelector<HTMLElement>("#welcome")!;
+const homeDockBody = element("div", "wb-body");
+const homeRail = element("nav", "wb-collapsed-windows");
+homeRail.setAttribute("aria-label", "Collapsed windows");
+const homeViewport = element("div", "wb-dock");
+homeRail.hidden = true;
+homeDockBody.hidden = true;
+homeDockBody.append(homeRail, homeViewport);
+homeWorkbench.append(homeDockBody);
 const example = document.querySelector<HTMLButtonElement>("#example")!;
 let workbench: ReturnType<typeof mountForestWorkbench> | undefined;
+let workspaceOpening: Promise<void> | undefined;
 const openForest = document.querySelector<HTMLButtonElement>("#open-forest")!;
 const chooseFolder = document.querySelector<HTMLButtonElement>("#choose-folder")!;
 const recent = document.querySelector<HTMLElement>("#recent-forest")!;
 const resume = document.querySelector<HTMLButtonElement>("#resume-forest")!;
 const home = document.querySelector<HTMLButtonElement>("#home")!;
-const views = mountViews(document.querySelector<HTMLButtonElement>("#views")!, document.querySelector<HTMLElement>("#views-menu")!);
+const views = mountHeaderMenu(document.querySelector<HTMLButtonElement>("#views")!, document.querySelector<HTMLElement>("#views-menu")!);
 views.register({
   label: "File Explorer",
   available: () => !!workbench && !workbenchPanel.hidden,
@@ -80,15 +99,53 @@ views.register({
 });
 const forestStatus = document.querySelector<HTMLElement>("#forest-status")!;
 const host = window.drawbridge;
+const debug = mountHeaderMenu(document.querySelector<HTMLButtonElement>("#debug")!, document.querySelector<HTMLElement>("#debug-menu")!);
+debug.register({ label: "Inspect element", show: () => {
+  void host.openDevTools().catch(() => { forestStatus.textContent = "Could not open Developer Tools."; });
+} });
+debug.register({ label: "Model calls", show: () => showWorkbenchTool(owner => showModelCalls(owner)) });
 const documentationButton = document.querySelector<HTMLButtonElement>("#documentation")!;
-function showDocumentation(name?: ToolName) {
+function activeDockOwner() {
   const owner = workbenchPanel.hidden ? homeWorkbench : workbenchPanel.querySelector<HTMLElement>(".db-workbench") ?? homeWorkbench;
-  openDocumentation(owner, name);
+  if (owner === homeWorkbench && !homeDock) {
+    homeDock = mountWorkbenchDock(homeWorkbench, homeViewport, homeRail);
+    homeDock.dock.onDidLayoutChange(() => {
+      const hasDockedPanel = !!homeDock?.dock.groups.some(group => group.api.location.type === "grid" && group.panels.length);
+      welcome.hidden = hasDockedPanel;
+      homeDockBody.hidden = !hasDockedPanel;
+    });
+  }
+  return owner;
+}
+function showDocumentation(name?: ToolName) {
+  openDocumentation(activeDockOwner(), name);
+}
+function closeHomeWindows() {
+  homeDock?.dispose();
+  homeDock = undefined;
+  homeDockBody.hidden = true;
+  welcome.hidden = false;
 }
 setButtonIcon(documentationButton, "info");
 documentationButton.addEventListener("click", () => showDocumentation());
 views.register({ label: "Documentation", show: () => showDocumentation() });
-const showForestSettings = mountSettings(host, showDocumentation);
+const settings = mountSettings(host, showDocumentation);
+async function showWorkbenchTool(show: (owner: HTMLElement, inForest: boolean) => void) {
+  if (workspaceOpening) await workspaceOpening;
+  const forest = workbenchPanel.hidden ? undefined : workbench;
+  if (forest) {
+    await forest.initialized;
+    if (forest !== workbench || workbenchPanel.hidden) return;
+  }
+  show(activeDockOwner(), !!forest);
+}
+const showSettings = () => showWorkbenchTool(settings.show);
+const settingsButton = document.querySelector<HTMLButtonElement>("#settings")!;
+setButtonIcon(settingsButton, "settings");
+settingsButton.addEventListener("click", showSettings);
+views.register({ label: "Settings", show: showSettings });
+setButtonIcon(home, "home");
+setButtonIcon(openForest, "folder-open");
 host.onFlush(async () => { await workbench?.flush?.(); });
 async function openWorkspace(action: "restore" | "choose" | "example") {
   openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = true;
@@ -97,10 +154,10 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     const session = await (action === "restore" ? host.restoreForest() : action === "example" ? host.openExample() : host.chooseForest());
     if (!session) return;
     const id = session.sessionId;
-    showForestSettings(session);
     workbench?.dispose();
     workbenchPanel.replaceChildren();
-    closeDocumentation(homeWorkbench);
+    closeHomeWindows();
+    settings.setSession(session);
     homeWorkbench.hidden = true;
     openForest.hidden = false;
     resume.textContent = session.name;
@@ -148,9 +205,18 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     forestStatus.textContent = "Could not open forest. " + (error instanceof Error ? error.message : String(error));
   } finally { openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = false; }
 }
+function startWorkspace(action: Parameters<typeof openWorkspace>[0]) {
+  const opening = openWorkspace(action);
+  workspaceOpening = opening;
+  void opening.finally(() => { if (workspaceOpening === opening) workspaceOpening = undefined; });
+}
 home.addEventListener("click", () => {
   const workspace = workbenchPanel.querySelector<HTMLElement>(".db-workbench");
-  if (workspace) closeDocumentation(workspace);
+  if (workspace) {
+    closeDocumentation(workspace);
+    closeModelCalls(workspace);
+  }
+  settings.close();
   workbenchPanel.hidden = openForest.hidden = true;
   homeWorkbench.hidden = false;
   views.refresh();
@@ -158,8 +224,8 @@ home.addEventListener("click", () => {
   chooseFolder.focus();
 });
 resume.addEventListener("click", () => {
-  if (!workbench) { void openWorkspace("restore"); return; }
-  closeDocumentation(homeWorkbench);
+  if (!workbench) { startWorkspace("restore"); return; }
+  closeHomeWindows();
   homeWorkbench.hidden = true;
   workbenchPanel.hidden = openForest.hidden = false;
   views.refresh();
@@ -167,9 +233,9 @@ resume.addEventListener("click", () => {
   workbenchPanel.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
   window.dispatchEvent(new Event("resize"));
 });
-chooseFolder.addEventListener("click", () => void openWorkspace("choose"));
-openForest.addEventListener("click", () => void openWorkspace("choose"));
-example.addEventListener("click", () => void openWorkspace("example"));
+chooseFolder.addEventListener("click", () => startWorkspace("choose"));
+openForest.addEventListener("click", () => startWorkspace("choose"));
+example.addEventListener("click", () => startWorkspace("example"));
 void host.recentForest().then(name => {
   if (name && !workbench) { resume.textContent = name; recent.hidden = false; }
 }).catch(() => { forestStatus.textContent = "Could not load the recent forest. Choose a folder to open."; });
