@@ -1,7 +1,7 @@
 import type { ForestSession } from "../chat/conversation";
 import type { ToolName } from "../../shared/tools";
-import { isModelProtocol, modelCatalog, modelProtocols, type ModelProviderId, type ModelStatus } from "../../shared/model-catalog";
-import { element, setButtonIcon } from "../workbench/elements";
+import { modelCatalog, type ModelProviderId, type ModelStatus } from "../../shared/model-catalog";
+import { setButtonIcon } from "../workbench/elements";
 import { workbenchPanel } from "../workbench/workbench-panel";
 import { mountNodeSettings } from "./tools";
 
@@ -34,21 +34,6 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   const providerSelect = modelForm.querySelector<HTMLSelectElement>("#model-provider")!;
   const modelSelect = modelForm.querySelector<HTMLSelectElement>("#chat-model")!;
   const keySettings = modelForm.querySelector<HTMLElement>(".model-key-settings")!;
-  const safety = element("input");
-  safety.type = "checkbox";
-  const safetyField = element("label");
-  safetyField.append(safety, document.createTextNode(" DeepSeek content safety review"));
-  keySettings.after(safetyField);
-  const protocol = element("select");
-  protocol.append(...Object.entries(modelProtocols).map(([id, title]) => new Option(title, id)));
-  const protocolField = element("label");
-  protocolField.append(document.createTextNode("DeepSeek protocol "), protocol);
-  safetyField.after(protocolField);
-  const clientContext = element("input");
-  clientContext.type = "checkbox";
-  const contextField = element("label");
-  contextField.append(clientContext, document.createTextNode(" Share date and app language with DeepSeek"));
-  protocolField.after(contextField);
   const keyInput = modelForm.querySelector<HTMLInputElement>("#model-key")!;
   const clear = modelForm.querySelector<HTMLButtonElement>("#clear-model-key")!;
   const save = modelForm.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -65,24 +50,17 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
     if (provider.models.some(model => model.id === modelSettings.model)) modelSelect.value = modelSettings.model;
     keyInput.value = "";
     keySettings.hidden = !provider.requiresKey;
-    safetyField.hidden = providerSelect.value !== "deepseek";
-    protocolField.hidden = safetyField.hidden;
-    contextField.hidden = safetyField.hidden || protocol.value === "responses";
     keyInput.required = provider.requiresKey && !modelSettings.hasKey;
     keyInput.placeholder = modelSettings.hasKey ? "Saved on this device" : "";
     clear.hidden = !provider.requiresKey || !modelSettings.hasKey;
   }
   function showSavedModel(settings: ModelStatus) {
     modelSettings = settings;
-    safety.checked = settings.safetyCheck ?? false;
-    protocol.value = settings.protocol ?? "openai";
-    clientContext.checked = settings.clientContext ?? false;
     providerSelect.value = providers.find(([, provider]) => provider.models.some(model => model.id === settings.model))![0];
     showProvider();
   }
   function updateModelControls() {
-    for (const control of [providerSelect, modelSelect, keyInput, safety, protocol, clientContext, clear, save]) control.disabled = modelBusy || !modelLoaded;
-    contextField.hidden = protocolField.hidden || protocol.value === "responses";
+    for (const control of [providerSelect, modelSelect, keyInput, clear, save]) control.disabled = modelBusy || !modelLoaded;
   }
   showSavedModel(modelSettings);
   updateModelControls();
@@ -92,16 +70,13 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   }).catch(() => { modelStatus.value = "Could not read model settings."; }).finally(updateModelControls);
   providerSelect.addEventListener("change", () => { showProvider(); updateModelControls(); modelStatus.value = ""; });
   modelSelect.addEventListener("change", () => { modelStatus.value = ""; });
-  protocol.addEventListener("change", () => { updateModelControls(); modelStatus.value = ""; });
   modelForm.addEventListener("submit", async event => {
     event.preventDefault();
     if (modelBusy || !modelLoaded) return;
     modelBusy = true;
     updateModelControls();
     try {
-      showSavedModel(await host.setModel(modelSelect.value, keySettings.hidden ? "" : keyInput.value,
-        safetyField.hidden ? undefined : safety.checked, !protocolField.hidden && isModelProtocol(protocol.value) ? protocol.value : undefined,
-        contextField.hidden ? undefined : clientContext.checked));
+      showSavedModel(await host.setModel(modelSelect.value, keySettings.hidden ? "" : keyInput.value));
       modelStatus.value = modelSelect.selectedOptions[0].label + " is active.";
     } catch (error) { modelStatus.value = String(error); }
     finally {

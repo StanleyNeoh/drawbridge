@@ -35,6 +35,10 @@ test("an attached model file survives a portable forest copy and uses the Flash 
   try {
     await mkdir(profile);
     await mkdir(forest);
+    await writeFile(path.join(profile, "provider.json"), JSON.stringify({
+      model: "deepseek-flash", encrypted: Buffer.from("opaque-first").toString("base64"),
+      protocol: "messages", safetyCheck: true, clientContext: true,
+    }));
     const sent: unknown[] = [];
     const settings = modelSettings(profile, new MockProvider(), storage, async (url, init) => {
       if (url.endsWith("/files/" + first.id)) {
@@ -43,6 +47,8 @@ test("an attached model file survives a portable forest copy and uses the Flash 
       }
       expect(url).toBe("https://api.deepseek.com/chat/completions");
       const body = JSON.parse(String(init.body));
+      expect(body.safety_check).toBeUndefined();
+      expect(body.messages.some((message: { role: string }) => message.role === "latest_reminder")).toBe(false);
       if (body.response_format) {
         expect(body.tools).toEqual([{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }]);
         sent.push(body.messages.at(-1).content);
@@ -50,7 +56,10 @@ test("an attached model file survives a portable forest copy and uses the Flash 
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: body.response_format
         ? 'The file was read.\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' : "File research" } }] });
     });
-    settings.configure("deepseek-flash", "fixture-first");
+    expect(settings.status()).toEqual({ model: "deepseek-flash", hasKey: true });
+    expect(JSON.parse(await Bun.file(path.join(profile, "provider.json")).text())).toEqual({
+      model: "deepseek-flash", encrypted: Buffer.from("opaque-first").toString("base64"),
+    });
     const store = await ForestStore.open(forest);
     const manifestPath = path.join(forest, ".meta", "forest.json");
     const manifest = await store.readManifest();
