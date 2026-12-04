@@ -3,7 +3,8 @@
 .wb-data-table-controls > input { flex: 1; min-width: 7rem; }
 .wb-data-table-scroll { flex: 1; min-height: 0; overflow: auto; }
 .wb-data-table table { width: 100%; border-collapse: collapse; text-align: start; font-size: 12px; }
-.wb-data-table thead { position: sticky; top: 0; background: var(--surface); }
+.wb-data-table thead { background: var(--surface); }
+.wb-data-table table:not([data-filtering]) thead { position: sticky; top: 0; }
 .wb-data-table th, .wb-data-table td { padding: 4px; border-block-end: 1px solid var(--line); text-align: start; }
 .wb-data-table td { overflow-wrap: anywhere; }
 .wb-data-table td input { width: 100%; min-width: 4rem; }

@@ -74,7 +74,7 @@ export function DataTable<T extends RowData>({
       {controls?.(table)}
     </div>
     <div className="wb-data-table-scroll">
-      {renderTable ? renderTable(table, { showFilters }) : <table aria-label={label}>
+      {renderTable ? renderTable(table, { showFilters }) : <table aria-label={label} data-filtering={showFilters || undefined}>
         <thead>
           {table.getHeaderGroups().map(group => <tr key={group.id}>
             {group.headers.map(header => {
