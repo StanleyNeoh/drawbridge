@@ -99,8 +99,8 @@ class TrafficStore {
   }
 
   start(call: ModelCall) {
-    this.active.add(call.id);
     return this.serial(async () => {
+      this.active.add(call.id);
       await this.persist(call);
       this.changed();
     });
