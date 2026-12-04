@@ -410,16 +410,23 @@ test("Markdown preview evidence uses the displayed selection and cites its raw r
     const receipt = await jobs.ask({kind:"source", anchor}, question);
     await idle(jobs);
     const saved = await (await ForestStore.open(dir)).readChat(receipt.chatId);
-    expect(saved.reference?.anchor).toEqual(anchor);
+    const savedAnchor = saved.reference?.anchor;
+    if (savedAnchor?.kind !== "markdown-text" || !savedAnchor.redirectPath) throw new Error("Missing Markdown Anchor");
+    expect(savedAnchor).toEqual({ ...anchor, redirectPath: savedAnchor.redirectPath });
+    const current = await store.readResource(file.resourceId);
+    const linked = document.replace(quote, `[[${savedAnchor.redirectPath}|${visibleQuote}]]`);
+    expect(current.content).toBe(linked);
     const {attempt} = saved.turns[0];
     const prompt = question;
-    const context = document.replace(quote, "<focus>" + quote + "</focus>");
+    const context = document.replace(quote, "<focus>" + visibleQuote + "</focus>");
     expect(attempt.requests?.[0]).toMatchObject({ prompt, body:{
       messages:[{role:"user", text:prompt}], evidence:[{id:"source-1", kind:"text", text:context}],
     } });
-    expect(attempt.evidence?.sources[0]).toMatchObject({anchor:{text:{from:0, to:document.length, quote:document}}});
+    expect(attempt.evidence?.sources[0]).toMatchObject({anchor:{text:{from:0, to:linked.length, quote:linked}}});
     // An unsupported display string in a portable forest cannot supply new evidence.
-    const forged = {...anchor, text:{...text, visibleQuote:"a different passage"}};
+    const labelFrom = linked.indexOf(visibleQuote);
+    const forged = { ...anchor, revision: current.resource.revision, text: { ...text, from: labelFrom,
+      to: labelFrom + visibleQuote.length, quote: visibleQuote, visibleQuote: "a different passage" } };
     const second = await jobs.ask({kind:"source", anchor:forged}, question);
     await idle(jobs);
     const snapshot = (await store.readChat(second.chatId)).turns[0].attempt.requests?.[0];
@@ -521,6 +528,73 @@ test("a Markdown branch follows its current link label after reopening the Fores
       expect(await moved.resolveMarkdownRedirect(saved.redirectPath)).toEqual([{ path: destination }]);
     } finally {
       await rm(relocated, { recursive: true, force: true });
+    }
+  });
+});
+
+test("branches from the same Markdown selection share the original link", async () => {
+  await withForest(async (store) => {
+    const source = await store.createMarkdown("shared-source.md", "Revenue grew 10%.\n");
+    const jobs = new ForestJobs(store, new MockProvider(0));
+    const anchor = { version: 1, kind: "markdown-text", source: { ...source, kind: "markdown" }, revision: source.revision,
+      text: { from: 0, to: 12, quote: "Revenue grew", prefix: "", suffix: " 10%.\n" } } as const;
+    const first = await jobs.ask({ kind: "source", anchor }, "Explain revenue");
+    await idle(jobs);
+    const saved = (await store.readChat(first.chatId)).reference?.anchor;
+    if (saved?.kind !== "markdown-text" || !saved.redirectPath) throw new Error("Missing Markdown Anchor");
+    const linked = await store.readResource(source.resourceId);
+    const from = saved.redirectPath.length + 3;
+    const second = await jobs.ask({ kind: "source", anchor: { ...anchor, revision: linked.resource.revision,
+      text: { ...anchor.text, from, to: from + 12 } } }, "Explain growth");
+    await idle(jobs);
+    expect(await store.readResource(source.resourceId)).toEqual(linked);
+    expect(await store.resolveMarkdownRedirect(saved.redirectPath)).toEqual([first, second].map(({ chatId }) =>
+      ({ path: `.meta/conversation/${chatId}.json`, node: { kind: "chat", id: chatId } })));
+  });
+});
+
+test("a partial Markdown overlap only enlarges the shared focus after approval", async () => {
+  await withForest(async (store, dir) => {
+    const requests: ChatProviderRequest[] = [];
+    const provider: ModelProvider = {
+      propose: new MockProvider(0).propose,
+      async answer(request) {
+        requests.push(request);
+        return { status: "completed", answer: { text: "Answer", citations: [] } };
+      },
+    };
+    const jobs = new ForestJobs(store, provider);
+    const source = await store.createMarkdown("overlap-source.md", "Revenue grew 10%.\n");
+    const anchor = { version: 1, kind: "markdown-text", source: { ...source, kind: "markdown" }, revision: source.revision,
+      text: { from: 0, to: 12, quote: "Revenue grew", prefix: "", suffix: " 10%.\n" } } as const;
+    const first = await jobs.ask({ kind: "source", anchor }, "Explain revenue");
+    await idle(jobs);
+    const saved = (await store.readChat(first.chatId)).reference?.anchor;
+    if (saved?.kind !== "markdown-text" || !saved.redirectPath) throw new Error("Missing Markdown Anchor");
+    const linked = await store.readResource(source.resourceId);
+    const from = saved.redirectPath.length + 3 + "Revenue ".length;
+    const quote = "grew]] 10%";
+    const overlap = { ...anchor, revision: linked.resource.revision,
+      text: { from, to: from + quote.length, quote, prefix: "", suffix: ".\n" } };
+    const review = await store.previewMarkdownAnchor(overlap);
+    expect(review).toMatchObject({ label: "Revenue grew 10%" });
+    await expect(jobs.ask({ kind: "source", anchor: overlap }, "Explain growth")).rejects.toThrow(/approve/i);
+    expect(await store.readResource(source.resourceId)).toEqual(linked);
+    expect(await store.resolveMarkdownRedirect(saved.redirectPath)).toHaveLength(1);
+
+    const second = await jobs.ask({ kind: "source", anchor: overlap }, "Explain growth", undefined, undefined, undefined, review!.version);
+    await idle(jobs);
+    const reopened = await ForestStore.open(dir);
+    expect((await reopened.readResource(source.resourceId)).content).toBe(`[[${saved.redirectPath}|Revenue grew 10%]].\n`);
+    expect(await reopened.resolveMarkdownRedirect(saved.redirectPath)).toEqual([first, second].map(({ chatId }) =>
+      ({ path: `.meta/conversation/${chatId}.json`, node: { kind: "chat", id: chatId } })));
+    const resumed = new ForestJobs(reopened, provider);
+    await resumed.ask({ kind: "continue", chatId: first.chatId }, "Explain the current focus");
+    await idle(resumed);
+    expect(requests).toHaveLength(3);
+    expect(requests[0].evidence).toMatchObject([{ text: "<focus>Revenue grew</focus> 10%.\n" }]);
+    for (const request of requests.slice(1)) {
+      expect(request.evidence).toMatchObject([{ text: "<focus>Revenue grew 10%</focus>.\n" }]);
     }
   });
 });

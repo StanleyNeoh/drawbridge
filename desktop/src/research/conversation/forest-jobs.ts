@@ -28,7 +28,7 @@ interface JobStore extends ResearchStore, CheatsheetStore, ImageOcrStore {
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   readChat(id: string): Promise<ChatRecordV1>;
   updateChat(id: string, update: (current: ChatRecordV1 | null) => ChatRecordV1): Promise<ChatRecordV1>;
-  createChat(record: ChatRecordV1, tree: TreeRecordV1): Promise<ChatRecordV1>;
+  createChat(record: ChatRecordV1, tree: TreeRecordV1, markdownApproval?: string): Promise<ChatRecordV1>;
   publishMarkdownFile(chatId: UUID, attemptId: UUID, content: string, answer: ChatMessage,
     output: { title: string; evidence: ResearchResult["history"]; conversationTitle?: string }): Promise<void>;
 }
@@ -61,7 +61,7 @@ export class ForestJobs {
     private readonly recognizeImage?: RecognizeImage) {}
 
   async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope,
-    modelFile?: import("../../shared/model-files").ModelFileReference) {
+    modelFile?: import("../../shared/model-files").ModelFileReference, markdownApproval?: string) {
     if (typeof question !== "string" || !question.trim()) throw new Error("A question is required");
     const target = typeof resourceOrTarget === "object" ? resourceOrTarget : null;
     const continuing = target?.kind === "continue" ? target.chatId : chatId;
@@ -117,7 +117,7 @@ export class ForestJobs {
           tree = { ...tree, root: { kind, relativePath, resourceId: key }, title: relativePath.split("/").at(-1)! };
           reference ??= { parent: { kind, id: key } };
         }
-        chat = await this.store.createChat({ ...record, ...(reference && { reference }), treeId }, tree);
+        chat = await this.store.createChat({ ...record, ...(reference && { reference }), treeId }, tree, markdownApproval);
       }
       const generate = this.provider.generateLabel;
       if (chat.labelOrigin === "pending" && !this.provider.titleInAnswer && generate) this.generateLabel(chat, generate);
