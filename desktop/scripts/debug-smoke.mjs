@@ -207,7 +207,7 @@ try {
   assert.equal(await detailTabs.count(), 2);
   await rowButtons.nth(2).press("Enter");
   assert.equal(await detailTabs.count(), 2);
-  await closeDesktopPanel(modelCalls);
+  await panelGroup(modelCalls).getByRole("button", { name: "Close", exact: true }).click();
   assert.equal(await detailTabs.count(), 2);
   await control(page, "Views").click();
   await page.getByRole("menuitem", { name: "Provider traffic", exact: true }).click();

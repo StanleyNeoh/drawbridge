@@ -183,7 +183,7 @@ export class ModelCallHistory {
     const store = this.store(origin.root);
     let next = this.entry(origin, "deepseek");
     let current = next;
-    const captures: { call: ModelCall; done: Promise<unknown> }[] = [];
+    const captures: { call: ModelCall; finish(): Promise<void> }[] = [];
     const inspect: Inspect = async (snapshot, received) => {
       const saved = { ...snapshot, callId: current.id, calledAt: current.startedAt };
       current.snapshot = saved;
@@ -196,7 +196,7 @@ export class ModelCallHistory {
         const call = current = next;
         next = this.entry(origin, "deepseek");
         const exchange = captureExchange(call, url, init, transport, record => store.start(record));
-        captures.push({ call, done: exchange.done });
+        captures.push({ call, finish: exchange.finish });
         return exchange.response;
       } });
       return result;
@@ -205,8 +205,8 @@ export class ModelCallHistory {
       throw error;
     } finally {
       const status = result && typeof result === "object" && "status" in result ? result.status : undefined;
-      await Promise.all(captures.map(async ({ call, done }) => {
-        await done;
+      await Promise.all(captures.map(async ({ call, finish }) => {
+        await finish();
         if (captures.length === 1) {
           if (status === "canceled") call.status = "canceled";
           else if (call.status === "completed" && (status === "failed" || failure)) call.status = "failed";

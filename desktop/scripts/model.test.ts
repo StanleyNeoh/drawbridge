@@ -46,6 +46,7 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
   const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "test-secret" };
   const controller = new AbortController();
   const reading = Promise.withResolvers<void>();
+  const partial = 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n';
   const request: ChatProviderRequest = { messages: [{ role: "user", text: "Inspect this." }], evidence: [] };
   let mode = "stream";
   try {
@@ -53,9 +54,8 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
       if (mode === "error") return Response.json({ error: "Unavailable" }, { status: 503 });
       const body = new ReadableStream({
         start(stream) {
-          stream.enqueue(new TextEncoder().encode("data: partial event\n\n"));
+          stream.enqueue(new TextEncoder().encode(partial));
           reading.resolve();
-          controller.signal.addEventListener("abort", () => stream.close(), { once: true });
         },
       });
       return new Response(body, { headers: { "content-type": "text/event-stream" } });
@@ -72,7 +72,7 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
     const [failed] = await host.history.list(other);
     expect(canceled.status).toBe("canceled");
     expect(await host.history.read(canceled.id, dir)).toMatchObject({
-      response: { status: 200, body: { kind: "text", text: "data: partial event\n\n" }, partial: true },
+      response: { status: 200, body: { kind: "text", text: partial }, partial: true },
     });
     expect(failed.status).toBe("failed");
     expect(await host.history.read(failed.id, other)).toMatchObject({ response: { status: 503, body: { kind: "json", data: { error: "Unavailable" } } } });
