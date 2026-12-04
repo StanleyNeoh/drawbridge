@@ -7,6 +7,10 @@ export function missing(error: unknown) {
   return (error as NodeJS.ErrnoException)?.code === "ENOENT";
 }
 
+export function fileIdentity(stat: { dev: bigint; ino: bigint }) {
+  return `${stat.dev}:${stat.ino}`;
+}
+
 // Callers supply either a validated resource path or an internally assembled metadata path.
 export class ForestFiles {
   constructor(readonly root: string) {}
@@ -64,19 +68,24 @@ export class ForestFiles {
     await rename(source, destination);
   }
 
-  async relocateDetachedFile(from: string, to: string, revision: string) {
+  async relocateDetachedFile(from: string, to: string, revision: string, identity?: string) {
     // A journaled hard link claims the destination atomically. If interrupted before
     // unlinking, replay recognizes the exact same entry rather than claiming an occupied name.
     const source = await this.resolvePath(from, true, true);
-    const destination = await this.resolvePath(to, true, true);
     async function stat(path: string) {
       try { return await lstat(path, { bigint: true }); }
       catch (error) { if (missing(error)) return undefined; throw error; }
     }
     const original = await stat(source);
+    let destination: string;
+    try { destination = await this.resolvePath(to, true, true); }
+    catch (error) {
+      if (missing(error) && original?.isFile() && original.nlink === 1n) return false;
+      throw error;
+    }
     const existing = await stat(destination);
     async function matches(path: string, expected: NonNullable<typeof original>) {
-      if (!expected.isFile()) return false;
+      if (!expected.isFile() || identity !== undefined && fileIdentity(expected) !== identity) return false;
       const file = await open(path, "r");
       try {
         const actual = await file.stat({ bigint: true });
@@ -86,16 +95,24 @@ export class ForestFiles {
       } finally { await file.close(); }
     }
     if (!original) {
-      return !!existing && existing.nlink === 1n && await matches(destination, existing);
+      return !!existing && existing.isFile() && existing.nlink === 1n &&
+        (identity === undefined ? await matches(destination, existing) : fileIdentity(existing) === identity);
     }
-    if (!await matches(source, original)) return false;
     if (existing) {
       if (original.dev !== existing.dev || original.ino !== existing.ino) return false;
       if (original.nlink !== 2n || existing.nlink !== 2n) throw new Error("The pending move source changed");
+      if (identity !== undefined && fileIdentity(original) !== identity) throw new Error("The pending move source changed");
+      if (!await matches(source, original)) {
+        // An in-place edit reached both names. Roll back the published name
+        // while the original still holds the edited bytes.
+        await unlink(destination);
+        return false;
+      }
     } else {
       if (original.nlink !== 1n) throw new Error("The pending move source changed");
+      if (!await matches(source, original)) return false;
       try { await link(source, destination); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
+      catch (error) { if (missing(error) || (error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
     }
     await unlink(source);
     return true;

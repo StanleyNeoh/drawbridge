@@ -11,7 +11,7 @@ import { pdfPageCount, pdfPageText } from "../research/nodes/pdf";
 import { imageMetadataDirectory, managedImagePath, parseImageSource } from "../shared/image-records";
 import { conversation } from "../research/nodes/conversation";
 import { validRange } from "../research/context/ranges";
-import { ForestFiles, missing } from "./files";
+import { fileIdentity, ForestFiles, missing } from "./files";
 import * as records from "./records";
 import { reconcile, type ObservedResource } from "./resources";
 import { beginRemoval, deletionPlan, locationKey, recoverRemoval, removalEntries, removeRecords, type DeletionPlan, type EntryDeletionPreview } from "./deletion";
@@ -285,8 +285,8 @@ export class ForestStore {
   private async relocateEntry(from: ReturnType<typeof explorerPath>, to: typeof from, kind: "file" | "folder", detach?: UUID) {
     if (from === to) return;
     const detachedRevision = detach && "sha256:" + createHash("sha256").update(await this.files.read(from)).digest("hex");
-    const plan = movePlan({ from, to, kind, detach, detachedRevision });
     const entry = await this.files.stat(from);
+    const plan = movePlan({ from, to, kind, detach, detachedRevision, detachedIdentity: detach && fileIdentity(entry) });
     if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The selected item changed");
     const caseChange = atOrBelow(to, from) && atOrBelow(from, to);
     if (await this.entryExists(to)) {
@@ -301,7 +301,7 @@ export class ForestStore {
     await this.moveRecords(forest);
     const childFolders = await this.childNotes.planFolderMoves(forest, from, to, kind);
     await this.files.write(moveJournal, json({ ...plan, childFolders: childFolders.length ? childFolders : undefined }));
-    if (await this.recoverMove() === false) throw new Error("That destination is occupied");
+    if (await this.recoverMove() === false) throw new Error("The detachment source or destination changed.");
   }
 
   planEntryDeletion(value: unknown, kind: "file" | "folder"): Promise<EntryDeletionPreview> {
@@ -454,13 +454,9 @@ export class ForestStore {
     });
   }
 
-  private async commitParentChange({ forest, chat, image, resource, reference, relocation }:
-    Pick<Awaited<ReturnType<ForestStore["parentChangePlan"]>>, "forest" | "chat" | "image" | "resource" | "reference" | "relocation">) {
-    if (chat) {
-      const next = { ...chat, reference, folder: reference ? undefined : chat.folder };
-      await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
-      await this.chatIndex.updated(forest, next);
-    } else if (resource) {
+  private async commitParentChange({ image, resource, reference, relocation }:
+    Pick<Awaited<ReturnType<ForestStore["parentChangePlan"]>>, "image" | "resource" | "reference" | "relocation">) {
+    if (resource) {
       if (relocation) await this.relocateEntry(resource.relativePath, relocation, "file", resource.resourceId);
       else await writeResourceMetadata(this.files, { ...resource, parent: reference?.parent, anchor: reference?.anchor });
     } else if (image) {
@@ -481,22 +477,32 @@ export class ForestStore {
         !isDeepStrictEqual(parent, referenceAt(anchor).parent) || !validRegionPng(bytes)) {
       throw new Error("Invalid pending region Anchor capture");
     }
-    // Confirmation already validated the Parent and Anchor. Reopen must preserve that
-    // saved reference even when its destination is now unavailable.
+    if (node.kind === "chat") {
+      // Older versions could journal Conversation edits. Keep an already saved
+      // Anchor and its capture, and discard a change that never reached the record.
+      const chat = await this.readChat(node.id).catch(error => { if (!missing(error)) throw error; });
+      const savedAnchor = chat?.reference?.anchor;
+      if (!savedAnchor || !("screenshotId" in savedAnchor) || savedAnchor.screenshotId !== anchor.screenshotId) {
+        await discardInterruptedScreenshot(this.files, anchor.screenshotId, bytes);
+      }
+      await this.files.remove(regionParentJournal);
+      return;
+    }
+    // Confirmation already validated the Reference, even if its destination is now unavailable.
     const forest = await this.manifest();
-    const chat = node.kind === "chat" ? await this.readChat(node.id).catch(error => { if (!missing(error)) throw error; return undefined; }) : undefined;
     const image = node.kind === "image"
       ? await readImageRecord(this.files, node.id).catch(error => { if (!missing(error)) throw error; return undefined; }) : undefined;
     const resource = forest.resources.find(file => !file.deleted && file.kind === node.kind && file.resourceId === node.id);
-    if (!chat && !resource && (!image || image.storage === "user" && image.deleted)) {
+    if (!resource && (!image || image.storage === "user" && image.deleted)) {
       await discardInterruptedScreenshot(this.files, anchor.screenshotId, bytes);
       await this.files.remove(regionParentJournal);
       return;
     }
-    await this.publishRegionParentChange({ forest, chat, resource, image, reference: { parent, anchor }, capture: { anchor, bytes } });
+    await this.publishRegionParentChange({ resource, image, reference: { parent, anchor }, capture: { anchor, bytes } });
   }
 
-  private async publishRegionParentChange(plan: Omit<Awaited<ReturnType<ForestStore["parentChangePlan"]>>, "version" | "relocation">) {
+  private async publishRegionParentChange(plan: Pick<Awaited<ReturnType<ForestStore["parentChangePlan"]>>,
+    "image" | "resource" | "reference" | "capture">) {
     if (!plan.capture) throw new Error("Missing pending region Anchor capture");
     const { anchor, bytes } = plan.capture;
     await this.writeRegionCapture(anchor, bytes);
@@ -506,14 +512,11 @@ export class ForestStore {
 
   private async parentChangePlan(change: ParentChange) {
     const node = parseForestNodeRef(change.node);
+    if (node.kind === "chat") throw new Error("A Conversation's Parent and Anchor are fixed at creation.");
     const parent = change.parent === null ? null : parseForestNodeRef(change.parent);
     const workspace = await this.collectWorkspace();
     const { forest } = workspace;
     const chats = await this.chatIndex.list(forest, workspace.warnings);
-    const chat = node.kind === "chat" && chats.some(chat => chat.id === node.id) ? await this.readChat(node.id) : undefined;
-    if (chat?.turns.some(({ attempt }) => attempt.status === "queued" || attempt.status === "running")) {
-      throw new Error("Cancel the queued or running attempt before changing the Parent.");
-    }
 
     const nodes = new Map<string, { kind: ForestNodeRef["kind"]; reference?: ForestReference; path?: string }>();
     for (const item of chats) nodes.set(item.id, { kind: "chat", reference: item.reference });
@@ -544,7 +547,7 @@ export class ForestStore {
     }
     const resource = forest.resources.find(item => item.resourceId === node.id && item.kind === node.kind && available.has(node.id));
     const source = nodes.get(node.id);
-    if ((!chat && !resource && !image) || source?.kind !== node.kind) throw new Error("The selected Forest Node is unavailable.");
+    if ((!resource && !image) || source?.kind !== node.kind) throw new Error("The selected Forest Node is unavailable.");
     let relocation: ForestRelativePath | undefined;
     const managed = resource?.kind === "markdown" && workspace.notes.some(note => note.id === node.id);
     if (!parent && managed) {
@@ -587,7 +590,7 @@ export class ForestStore {
     const captureRevision = capture && createHash("sha256").update(capture.bytes).digest("hex");
     const version = createHash("sha256").update(json([forest.id, node, source, resource?.revision ?? image?.revision,
       reference, relocation, ancestry, captureRevision])).digest("hex");
-    return { forest, chat, image, resource, reference, capture, version, relocation };
+    return { image, resource, reference, capture, version, relocation };
   }
 
   private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1) {
@@ -656,13 +659,20 @@ export class ForestStore {
         plan.from, plan.to, plan.kind);
     }
     catch (error) { if (missing(error)) return; throw error; }
-    const { from, to, kind, detach, detachedRevision } = plan;
+    const { from, to, kind, detach, detachedRevision, detachedIdentity } = plan;
     if (detach) {
-      const current = (await this.manifest()).resources.find(file => file.resourceId === detach && !file.deleted);
+      const forest = await this.manifest();
+      const current = forest.resources.find(file => file.resourceId === detach);
       if (current?.kind !== "markdown" || (current.relativePath !== from && current.relativePath !== to)) {
         throw new Error("The pending detached Markdown Document changed");
       }
-      if (!detachedRevision || !await this.files.relocateDetachedFile(from, to, detachedRevision)) {
+      if (current.deleted || !detachedRevision || !await this.files.relocateDetachedFile(from, to, detachedRevision, detachedIdentity)) {
+        if (!current.deleted && current.relativePath === to) {
+          // The placement was already saved, but the destination no longer
+          // holds that file. Keep its record from claiming the replacement.
+          current.deleted = true;
+          await this.writeManifest(forest);
+        }
         await this.files.remove(moveJournal);
         return false;
       }
@@ -1053,11 +1063,18 @@ export class ForestStore {
       try { current = await this.readChat(id); } catch (error) { if (!missing(error)) throw error; }
       const forest = await this.manifest();
       const paths = new Map(forest.resources.map(file => [file.resourceId, file.relativePath]));
+      const resolve = (source: Pick<ResourceRecord, "resourceId" | "relativePath">) =>
+        paths.get(source.resourceId) ?? source.relativePath;
+      const savedReference = structuredClone(current?.reference);
+      if (savedReference?.anchor) savedReference.anchor = refreshAnchorPath(savedReference.anchor, resolve);
       const updated = records.chat(update(current));
       const root = forest.trees.find(tree => tree.id === updated.treeId)?.root;
-      const result = refreshChatPaths(records.normalizeChat(updated, root),
-        source => paths.get(source.resourceId) ?? source.relativePath);
+      const result = refreshChatPaths(records.normalizeChat(updated, root), resolve);
       if (result.id !== id) throw new Error("Cannot change chat identity");
+      if (current && (!isDeepStrictEqual(result.reference?.parent, savedReference?.parent) ||
+          !isDeepStrictEqual(result.reference?.anchor, savedReference?.anchor))) {
+        throw new Error("A Conversation's Parent and Anchor are fixed at creation.");
+      }
       await this.files.write(`${chatDirectory}/${parseUuid(id)}.json`, json(result));
       await this.chatIndex.updated(forest, result);
       return result;

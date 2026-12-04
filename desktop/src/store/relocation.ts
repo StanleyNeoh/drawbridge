@@ -34,7 +34,11 @@ export function movePlan(value: unknown) {
     throw new Error("Invalid pending detached Markdown Document");
   }
   const detachedRevision = detach && "detachedRevision" in value ? parseDocumentRevision(value.detachedRevision) : undefined;
-  return { from, to, kind: value.kind, detach, detachedRevision };
+  const detachedIdentity = detach && "detachedIdentity" in value ? value.detachedIdentity : undefined;
+  if (detachedIdentity !== undefined && (typeof detachedIdentity !== "string" || !/^\d+:\d+$/.test(detachedIdentity))) {
+    throw new Error("Invalid pending detached Markdown Document identity");
+  }
+  return { from, to, kind: value.kind, detach, detachedRevision, detachedIdentity };
 }
 
 type ResolvePath = (source: ResourceRef) => ForestRelativePath;

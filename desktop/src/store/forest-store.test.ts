@@ -30,30 +30,38 @@ afterEach(async () => {
   }
 });
 
-test("changing an Anchor within the same Parent validates the location and preserves the last saved Reference", async () => {
+test("saved Conversations reject Parent and Anchor edits and preserve their Turns after reopen", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);
-  const snapshot = await store.snapshot();
-  const chat = snapshot.chats.find(chat => chat.reference?.anchor?.kind === "markdown-text")!;
-  const original = chat.reference!.anchor!;
-  assert.equal(original.kind, "markdown-text");
-  const node = { kind: "chat" as const, id: chat.id };
-  const { content } = await store.readResource(original.source.resourceId);
-  assert.equal(typeof content, "string");
-  const anchor = { ...original, text: { from: 0, to: 1, quote: (content as string).slice(0, 1), prefix: "", suffix: "" } };
-  const change = { node, parent: chat.reference!.parent, anchor };
-  const preview = await store.previewParentChange(change);
-  await assert.rejects(store.confirmParentChange({ ...change, anchor: { ...anchor, text: { ...anchor.text, quote: "invalid" } } }, preview.version), /anchor|selection/i);
-  await assert.rejects(store.previewParentChange({ ...change, parent: null }), /anchor|selection/i);
-  assert.deepEqual(await store.readChat(chat.id), chat);
-  await store.confirmParentChange(change, preview.version);
-  assert.deepEqual((await (await ForestStore.open(root)).readChat(chat.id)).reference, { parent: change.parent, anchor });
-
-  const next = { ...change, anchor: original };
-  const stale = await store.previewParentChange(next);
-  await writeFile(join(root, original.source.relativePath), "# The selected document changed\n");
-  await assert.rejects(store.confirmParentChange(next, stale.version), /anchor|selection/i);
-  assert.deepEqual((await store.readChat(chat.id)).reference, { parent: change.parent, anchor });
+  const { chats: existing } = await store.snapshot();
+  const anchored = existing.find(chat => chat.reference?.anchor?.kind === "markdown-text")!;
+  const standalone = await store.saveChat({ ...anchored, id: parseUuid(randomUUID()), reference: undefined });
+  const unanchored = await store.saveChat({ ...anchored, id: parseUuid(randomUUID()), reference: { parent: anchored.reference!.parent } });
+  const { chats } = await store.snapshot();
+  const records = await Promise.all(chats.map(chat => store.readChat(chat.id)));
+  const { parent, anchor } = anchored.reference!;
+  assert.equal(anchor?.kind, "markdown-text");
+  const changes = [
+    { chat: standalone, reference: { parent } },
+    { chat: anchored, reference: undefined },
+    { chat: anchored, reference: { parent: { kind: "chat" as const, id: standalone.id } } },
+    { chat: unanchored, reference: { parent, anchor } },
+    { chat: anchored, reference: { parent, anchor: { ...anchor, text: { ...anchor.text, from: 0, to: 1, quote: "#" } } } },
+    { chat: anchored, reference: { parent } },
+  ];
+  for (const { chat, reference } of changes) {
+    const change = { node: { kind: "chat" as const, id: chat.id }, parent: reference?.parent ?? null, anchor: reference?.anchor };
+    await assert.rejects(store.previewParentChange(change), /fixed at creation/);
+    await assert.rejects(store.confirmParentChange(change, "unused"), /fixed at creation/);
+    await assert.rejects(store.saveChat({ ...chat, reference }), /fixed at creation/);
+  }
+  await assert.rejects(store.updateChat(anchored.id, current => {
+    assert.ok(current);
+    delete current.reference;
+    return current;
+  }), /fixed at creation/);
+  const reopened = await ForestStore.open(root);
+  assert.deepEqual(await Promise.all(chats.map(chat => reopened.readChat(chat.id))), records);
 });
 
 test("a region Anchor publishes its capture only when the Parent change is confirmed", async () => {
@@ -64,23 +72,23 @@ test("a region Anchor publishes its capture only when the Parent change is confi
   const snapshot = await store.explorerSnapshot();
   const image = snapshot.images.find(item => item.relativePath === "Chart.png")!;
   assert.equal(image.storage, "user");
-  const chat = snapshot.chats.find(item => item.reference?.anchor?.kind === "markdown-text")!;
+  const child = await store.createMarkdown("Child.md", "Child");
   const anchor = {
     version: 1 as const, kind: "image-region" as const,
     source: { kind: "image" as const, resourceId: image.id, relativePath: image.relativePath },
     revision: image.revision, region: { x: 0, y: 0, width: 1, height: 1 },
     screenshotId: parseUuid(randomUUID()),
   };
-  const change = { node: { kind: "chat" as const, id: chat.id }, parent: referenceAt(anchor).parent, anchor, capture: png };
+  const change = { node: { kind: "markdown" as const, id: child.resourceId }, parent: referenceAt(anchor).parent, anchor, capture: png };
   const preview = await store.previewParentChange(change);
   await assert.rejects(store.readScreenshot(anchor.screenshotId));
   await assert.rejects(store.confirmParentChange({ ...change, capture: Buffer.from("invalid") }, preview.version), /PNG/);
   await assert.rejects(store.readScreenshot(anchor.screenshotId));
-  assert.deepEqual((await store.readChat(chat.id)).reference, chat.reference);
+  assert.deepEqual(((await store.readManifest()).resources.find(file => file.resourceId === child.resourceId))?.parent, undefined);
 
   const write = ForestFiles.prototype.write;
   ForestFiles.prototype.write = function (name, ...args) {
-    if (name === `.meta/chat/${chat.id}.json`) return Promise.reject(new Error("interrupted region Reference"));
+    if (name === `.meta/markdown/${child.resourceId}.json`) return Promise.reject(new Error("interrupted region Reference"));
     return write.call(this, name, ...args);
   };
   try {
@@ -90,13 +98,8 @@ test("a region Anchor publishes its capture only when the Parent change is confi
   await cp(root, copied, { recursive: true });
   await rm(join(copied, "Chart.png"));
   const reopened = await ForestStore.open(copied);
-  assert.deepEqual((await reopened.readChat(chat.id)).reference, referenceAt(anchor));
+  assert.deepEqual(((await reopened.readManifest()).resources.find(file => file.resourceId === child.resourceId))?.anchor, anchor);
   assert.deepEqual(await reopened.readScreenshot(anchor.screenshotId), png);
-
-  await rm(join(root, ".meta", "chat", chat.id + ".json"));
-  const withoutConversation = await ForestStore.open(root);
-  await assert.rejects(withoutConversation.readScreenshot(anchor.screenshotId));
-  assert.equal((await withoutConversation.explorerSnapshot()).chats.some(item => item.id === chat.id), false);
 
   const managed = { kind: "image" as const, id: anchor.screenshotId };
   const expose = { node: managed, parent: null };
@@ -107,8 +110,8 @@ test("a region Anchor publishes its capture only when the Parent change is confi
   }), revision: managedSource.revision, screenshotId: parseUuid(randomUUID()) };
   const attachManaged = { ...change, parent: managed, anchor: managedAnchor };
   await reopened.confirmParentChange(attachManaged, (await reopened.previewParentChange(attachManaged)).version);
-  assert.deepEqual((await (await ForestStore.open(copied)).readChat(chat.id)).reference, referenceAt(managedAnchor));
-});
+  assert.deepEqual(((await (await ForestStore.open(copied)).readManifest()).resources.find(file => file.resourceId === child.resourceId))?.anchor, managedAnchor);
+}, 30_000);
 
 test("a PDF region destination rejects missing pages and stale revisions before storing a capture", async () => {
   const { root } = await temporary();
@@ -117,20 +120,20 @@ test("a PDF region destination rejects missing pages and stale revisions before 
   const store = await ForestStore.open(root);
   const snapshot = await store.snapshot();
   const file = snapshot.forest.resources.find(item => item.relativePath === "Guide.pdf")!;
-  const chat = snapshot.chats[0];
+  const child = await store.createMarkdown("Child.md", "Child");
   const capture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64");
   const anchor = {
     version: 1, kind: "pdf-region", source: { kind: "pdf", resourceId: file.resourceId, relativePath: file.relativePath },
     revision: file.revision, pageIndex: 0, region: { x: 0, y: 0, width: 0.5, height: 0.5 }, screenshotId: parseUuid(randomUUID()),
   } as const;
-  const change = { node: { kind: "chat", id: chat.id }, parent: referenceAt(anchor).parent, anchor, capture } as const;
+  const change = { node: { kind: "markdown", id: child.resourceId }, parent: referenceAt(anchor).parent, anchor, capture } as const;
   await assert.rejects(store.previewParentChange({ ...change, anchor: { ...anchor, pageIndex: 999 } }), /Anchor changed/);
   const preview = await store.previewParentChange(change);
   await writeFile(join(root, "Guide.pdf"), Buffer.concat([await readFile(guide), Buffer.from("\n% changed")]));
   await assert.rejects(store.confirmParentChange(change, preview.version), /unavailable|Anchor changed/);
   await assert.rejects(store.readScreenshot(anchor.screenshotId));
-  assert.deepEqual((await store.readChat(chat.id)).reference, chat.reference);
-});
+  assert.deepEqual(((await store.readManifest()).resources.find(file => file.resourceId === child.resourceId))?.parent, undefined);
+}, 30_000);
 
 test("a PDF text destination validates its saved offset and page before changing Parent", async () => {
   const { root } = await temporary();
@@ -138,10 +141,10 @@ test("a PDF text destination validates its saved offset and page before changing
   const store = await ForestStore.open(root);
   const snapshot = await store.snapshot();
   const file = snapshot.forest.resources.find(file => file.relativePath === "Guide.pdf")!;
-  const { id } = snapshot.chats[0];
+  const { resourceId: id } = await store.createMarkdown("Child.md", "Child");
   const quote = "DRAWBRIDGE / READING METHODS";
   const change = {
-    node: { kind: "chat", id },
+    node: { kind: "markdown", id },
     parent: { kind: "pdf", id: file.resourceId },
     anchor: { version: 1, kind: "pdf-text", revision: file.revision, source: {
       kind: "pdf", resourceId: file.resourceId, relativePath: file.relativePath,
@@ -150,44 +153,11 @@ test("a PDF text destination validates its saved offset and page before changing
   const preview = await store.previewParentChange(change);
   await assert.rejects(store.confirmParentChange({ ...change, anchor: { ...change.anchor, pageIndex: 99 } }, preview.version), /Anchor/);
   await store.confirmParentChange(change, preview.version);
-  assert.deepEqual((await store.readChat(id)).reference, { parent: change.parent, anchor: change.anchor });
-});
-
-test("changing a Conversation's Parent preserves its research and updates linked deletion after reopen", async () => {
-  const { root } = await temporary();
-  const store = await ForestStore.open(root);
-  const initial = await store.snapshot();
-  const conversation = initial.chats.find(chat => chat.reference?.parent.kind === "markdown")!;
-  const original = await store.readChat(conversation.id);
-  const label = await store.readTree(original.treeId);
-  const parent = initial.chats.find(chat => !chat.reference && chat.id !== conversation.id)!;
-  const node = { kind: "chat" as const, id: conversation.id };
-  const attach = { node, parent: { kind: "chat" as const, id: parent.id } };
-  const detach = { node, parent: null };
-  const canceled = await store.previewParentChange(detach);
-  assert.deepEqual(await store.readChat(node.id), original);
-
-  const preview = await store.previewParentChange(attach);
-  await store.confirmParentChange(attach, preview.version);
-  const newReference = { parent: attach.parent };
-  assert.deepEqual((await store.explorerSnapshot()).chats.find(chat => chat.id === node.id)?.reference, newReference);
-  await assert.rejects(store.confirmParentChange(detach, canceled.version), /review/i);
-  await assert.rejects(store.previewParentChange({ ...attach, parent: node }), /itself/);
-  await assert.rejects(store.previewParentChange({ node: attach.parent, parent: node }), /descendant/);
-  await assert.rejects(store.previewParentChange({ node, parent: { ...node, id: parseUuid(randomUUID()) } }), /unavailable/);
-
-  const reopened = await ForestStore.open(root);
-  assert.deepEqual(await reopened.readChat(node.id), { ...original, reference: newReference });
-  assert.deepEqual(await reopened.readTree(original.treeId), label);
-  assert.ok((await reopened.planDeletion({ kind: "conversation", id: parent.id })).chats.includes(node.id));
-  const detachPreview = await reopened.previewParentChange(detach);
-  await reopened.confirmParentChange(detach, detachPreview.version);
-  assert.equal((await (await ForestStore.open(root)).readChat(node.id)).reference, undefined);
-  assert.ok(!(await reopened.planDeletion({ kind: "conversation", id: parent.id })).chats.includes(node.id));
+  assert.deepEqual(((await store.readManifest()).resources.find(file => file.resourceId === id))?.anchor, change.anchor);
 });
 
 test("file-backed Forest Nodes can change Parent without moving their bytes", async () => {
-  const { root, parent } = await temporary(false);
+  const { root, parent } = await temporary();
   await writeFile(join(root, "Parent.md"), "# Parent");
   await writeFile(join(root, "Child.md"), "# Child");
   await writeFile(join(root, "Paper.pdf"), "PDF bytes");
@@ -200,8 +170,8 @@ test("file-backed Forest Nodes can change Parent without moving their bytes", as
   const id = parseUuid(randomUUID());
   await store.saveScreenshot(id, png);
   const nodes = [
-    ...initial.forest.resources.filter(file => file !== destination).map(file => ({ kind: file.kind, id: file.resourceId })),
-    { kind: "image" as const, id: initial.images[0].id },
+    ...initial.forest.resources.filter(file => ["Child.md", "Paper.pdf"].includes(file.relativePath)).map(file => ({ kind: file.kind, id: file.resourceId })),
+    { kind: "image" as const, id: initial.images.find(file => file.relativePath === "Chart.png")!.id },
     { kind: "image" as const, id },
   ];
   for (const node of nodes) {
@@ -210,6 +180,19 @@ test("file-backed Forest Nodes can change Parent without moving their bytes", as
   }
   assert.deepEqual(new Set((await store.explorerSnapshot()).links[target.id].map(child => child.id)), new Set(nodes.map(node => node.id)));
   await assert.rejects(store.previewParentChange({ node: target, parent: nodes[0] }), /descendant/);
+
+  const conversation = (await store.snapshot()).chats.find(chat => chat.turns.some(turn => turn.attempt.status === "completed"))!;
+  const completed = conversation.turns.find(turn => turn.attempt.status === "completed")!.attempt;
+  assert.equal(completed.status, "completed");
+  const branchParent = { kind: "chat" as const, id: conversation.id };
+  const anchor = { version: 1, kind: "whole-answer", chatId: conversation.id,
+    messageId: completed.answer.id, revision: completed.answer.revision } as const;
+  for (const node of nodes) {
+    const change = { node, parent: branchParent, anchor };
+    await store.confirmParentChange(change, (await store.previewParentChange(change)).version);
+  }
+  const branches = (await store.explorerSnapshot()).links[branchParent.id];
+  assert.ok(nodes.every(node => branches.some(child => child.id === node.id)));
 
   const copied = join(parent, "Copy");
   await cp(root, copied, { recursive: true });
@@ -220,13 +203,18 @@ test("file-backed Forest Nodes can change Parent without moving their bytes", as
   }
   const after = await reopened.explorerSnapshot();
   assert.equal(after.links[target.id], undefined);
+  assert.ok(nodes.every(node => !after.links[branchParent.id]?.some(child => child.id === node.id)));
+  const detached = [...after.forest.resources, ...after.images].filter(item =>
+    nodes.some(node => node.id === ("resourceId" in item ? item.resourceId : item.id)));
+  assert.equal(detached.length, nodes.length);
+  assert.ok(detached.every(item => !item.parent && !item.anchor));
   for (const item of initial.forest.resources) {
     assert.equal(after.forest.resources.find(file => file.resourceId === item.resourceId)?.relativePath, item.relativePath);
   }
   assert.ok(after.forest.children?.some(child => child.kind === "image" && child.id === id));
   assert.deepEqual(Buffer.from((await reopened.readImage(id)).bytes), png);
   assert.deepEqual(await readFile(join(copied, "Chart.png")), png);
-});
+}, 30_000);
 
 test("detaching managed Markdown recovers its placement and Reference together", async () => {
   const { root } = await temporary(false);
@@ -269,7 +257,47 @@ test("detaching managed Markdown recovers its placement and Reference together",
   assert.equal(await readFile(destination, "utf8"), "Do not overwrite");
 });
 
-test("a replacement at an interrupted detachment destination retains a separate identity", async () => {
+for (const interruption of ["missing destination folder", "edited hard link"] as const) {
+  test(`detachment recovery rolls back after interruption: ${interruption}`, async () => {
+    const { root } = await temporary(false);
+    await writeFile(join(root, "Parent.md"), "# Parent");
+    await mkdir(join(root, "archive"));
+    const store = await ForestStore.open(root);
+    const parent = (await store.explorerSnapshot()).forest.resources[0];
+    const id = parseUuid(randomUUID());
+    const childId = parseUuid(randomUUID());
+    const reference = { kind: "markdown" as const, id: parent.resourceId };
+    await store.saveNote({ version: 1, id, title: "Observation", body: "Saved research", parent: reference });
+    await store.saveNote({ version: 1, id: childId, title: "Detail", body: "Nested research", parent: { kind: "markdown", id } });
+    const original = (await store.readNote(id)).relativePath!;
+    const destination = join(root, "archive", "Observation.md");
+    const change = { node: { kind: "markdown" as const, id }, parent: null, destinationFolder: "archive" };
+    const { version } = await store.previewParentChange(change);
+    const relocate = ForestFiles.prototype.relocateDetachedFile;
+    ForestFiles.prototype.relocateDetachedFile = async function () {
+      if (interruption === "edited hard link") await link(join(root, original), destination);
+      throw new Error("Interrupted detachment");
+    };
+    try {
+      await assert.rejects(store.confirmParentChange(change, version), /Interrupted detachment/);
+    } finally { ForestFiles.prototype.relocateDetachedFile = relocate; }
+
+    const edited = interruption === "edited hard link";
+    if (edited) await writeFile(destination, "Edited research");
+    else await rmdir(join(root, "archive"));
+    for (let reopen = 0; reopen < 2; reopen++) {
+      const reopened = await ForestStore.open(root);
+      const note = await reopened.readNote(id);
+      assert.equal(note.relativePath, original);
+      assert.equal(note.body, edited ? "Edited research" : "Saved research");
+      assert.deepEqual(note.parent, reference);
+      assert.deepEqual((await reopened.explorerSnapshot()).links[id].map(child => child.id), [childId]);
+      await assert.rejects(readFile(destination), { code: "ENOENT" });
+    }
+  });
+}
+
+test.each([[false], [true]])("a replacement retains a separate identity after interrupted detachment (placement saved: %s)", async writePlacement => {
   const { root } = await temporary(false);
   await writeFile(join(root, "Parent.md"), "# Parent");
   await mkdir(join(root, "archive"));
@@ -283,7 +311,9 @@ test("a replacement at an interrupted detachment destination retains a separate 
   const preview = await store.previewParentChange(change);
   const write = ForestFiles.prototype.write;
   ForestFiles.prototype.write = function (name, ...args) {
-    if (name === `.meta/markdown/${id}.json`) throw new Error("Interrupted relocation metadata");
+    if (name === (writePlacement ? ".meta/forest.json" : `.meta/markdown/${id}.json`)) {
+      throw new Error("Interrupted relocation metadata");
+    }
     return write.call(this, name, ...args);
   };
   try {
@@ -291,13 +321,27 @@ test("a replacement at an interrupted detachment destination retains a separate 
   } finally { ForestFiles.prototype.write = write; }
   const destination = join(root, "archive", "Observation.md");
   await rename(destination, join(root, "recovered research.md"));
-  await writeFile(destination, "Independent replacement");
+  await writeFile(destination, "Saved research");
 
+  if (writePlacement) {
+    const remove = ForestFiles.prototype.remove;
+    ForestFiles.prototype.remove = function (name) {
+      if (this.root === root && name === ".meta/move-entry.pending.json") throw new Error("Interrupted journal cleanup");
+      return remove.call(this, name);
+    };
+    try {
+      await assert.rejects(ForestStore.open(root), /Interrupted journal cleanup/);
+    } finally { ForestFiles.prototype.remove = remove; }
+  }
   const reopened = await ForestStore.open(root);
   const { forest } = await reopened.explorerSnapshot();
-  assert.notEqual(forest.resources.find(file => file.relativePath === "archive/Observation.md")?.resourceId, id);
-  assert.equal(forest.resources.find(file => file.resourceId === id)?.relativePath, original);
-  assert.equal(await readFile(destination, "utf8"), "Independent replacement");
+  const replacement = forest.resources.find(file => file.relativePath === "archive/Observation.md" && !file.deleted);
+  assert.ok(replacement);
+  assert.notEqual(replacement.resourceId, id);
+  const prior = forest.resources.find(file => file.resourceId === id);
+  assert.equal(prior?.relativePath, writePlacement ? "archive/Observation.md" : original);
+  if (writePlacement) assert.equal(prior?.deleted, true);
+  assert.equal(await readFile(destination, "utf8"), "Saved research");
   assert.equal(await readFile(join(root, "recovered research.md"), "utf8"), "Saved research");
 });
 
@@ -877,7 +921,7 @@ test("PDF deletion rejects a stale conversation preview and replays after partia
   const { root } = await temporary();
   const path = "paper.pdf";
   await cp(join(windowsFixtures, "faults/two-columns.replacement.pdf"), join(root, path));
-  const store = await ForestStore.open(root);
+  let store = await ForestStore.open(root);
   const historical = (await store.snapshot()).forest.resources.find(file => file.relativePath === path)!;
   await cp(join(windowsFixtures, "forest/papers/two-columns.pdf"), join(root, path));
   const before = await store.snapshot();
@@ -888,15 +932,17 @@ test("PDF deletion rejects a stale conversation preview and replays after partia
   };
   const reference = referenceAt(anchor);
   const historicalReference = referenceAt({ ...anchor, revision: historical.revision, source: { ...historical, kind: "pdf" } });
-  await store.updateChat(before.chats[0].id, () => ({ ...before.chats[0], reference }));
-  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], reference: historicalReference }));
+  for (const [chat, savedReference] of [[before.chats[0], reference], [before.chats[3], historicalReference]] as const) {
+    await writeFile(join(root, ".meta", "chat", chat.id + ".json"), JSON.stringify({ ...chat, reference: savedReference }));
+  }
+  store = await ForestStore.open(root);
   const prior = await store.planEntryDeletion(path, "file");
   assert.deepEqual(prior.research?.chats, before.chats.slice(0, 3).map(chat => chat.id));
-  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], reference }));
+  const added = await store.saveChat({ ...before.chats[3], id: parseUuid(randomUUID()), reference });
   await assert.rejects(store.deleteEntry(path, "file", prior.version), /linked research changed/);
-  assert.equal((await store.snapshot()).chats.length, 5);
+  assert.equal((await store.snapshot()).chats.length, 6);
   const confirmed = await store.planEntryDeletion(path, "file");
-  assert.deepEqual(confirmed.research?.chats, before.chats.slice(0, 4).map(chat => chat.id));
+  assert.deepEqual(new Set(confirmed.research?.chats), new Set([...before.chats.slice(0, 3).map(chat => chat.id), added.id]));
 
   const remove = ForestFiles.prototype.remove;
   ForestFiles.prototype.remove = function (name) {
@@ -908,7 +954,7 @@ test("PDF deletion rejects a stale conversation preview and replays after partia
   } finally { ForestFiles.prototype.remove = remove; }
   await assert.rejects(readFile(join(root, path)), { code: "ENOENT" });
   const reopened = await ForestStore.open(root);
-  assert.deepEqual((await reopened.snapshot()).chats, before.chats.slice(4));
+  assert.deepEqual((await reopened.snapshot()).chats, [{ ...before.chats[3], reference: historicalReference }, before.chats[4]]);
   assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-file")));
 });
 

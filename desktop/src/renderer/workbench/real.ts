@@ -243,9 +243,6 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
     const items: ContextAction[] = [];
-    if (target?.kind === "conversation") {
-      items.push({ label: "Change parent", run: () => openParentChange({ kind: "chat", id: parseUuid(target.id) }) });
-    }
     if (host.saveNodeNote && target?.kind === "conversation") {
       items.push({ label: "Add Markdown document", run: () => noteDialog({ kind: "chat", id: parseUuid(target.id) }, undefined, explorer) });
     } else if (host.saveNodeNote && target?.kind === "file" && target.id) {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { ForestStore } from "../../store/forest-store";
+import { parseUuid } from "../../shared/forest-contracts";
 import type { ChatProviderRequest, ModelProvider, ProviderReply, ChatProviderAnswer } from "../../shared/provider-contracts";
 import { branchAnswerFixture, markdownEditsFixture } from "../../shared/provider-fixtures";
 import { ForestJobs } from "./forest-jobs";
@@ -60,84 +61,78 @@ test("the first question labels new chats until model generation settles, with i
   });
 });
 
-test("reparenting waits for cancellation, then retry uses the new Parent and detachment uses only own history", async () => {
-  await withForest(async store => {
-    const mock = new MockProvider(0);
-    const entered = Promise.withResolvers<void>();
+test("a follow-up and retry keep the Conversation's saved passage and its Parent's Source Context", async () => {
+  await withForest(async (store, dir) => {
     const requests: ChatProviderRequest[] = [];
-    const jobs = new ForestJobs(store, { propose: mock.propose.bind(mock), async answer(request, signal) {
-      requests.push(request);
-      if (request.messages.at(-1)?.text === "Waiting question" && requests.length === 3) {
-        entered.resolve();
-        await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
-        return { status: "canceled" };
-      }
-      return { status: "completed", answer: { text: "Saved answer", citations: [] } };
-    } });
-    const child = await jobs.ask(null, "Child history");
+    const mock = new MockProvider(0);
+    const provider: ModelProvider = {
+      propose: mock.propose.bind(mock),
+      async answer(request) {
+        requests.push(request);
+        if (requests.length === 3) return { status: "canceled" };
+        return { status: "completed", answer: { text: "A focused answer.", citations: [] } };
+      },
+    };
+    const jobs = new ForestJobs(store, provider);
+    const parent = await jobs.ask(null, "Parent opening question");
     await idle(jobs);
-    const parent = await jobs.ask(null, "Parent history");
+    await store.updateConversationSourceContext(parent.chatId, "selected-message");
+    const attempt = (await store.readChat(parent.chatId)).turns[0].attempt;
+    if (attempt.status !== "completed") throw new Error("Expected Parent answer");
+    const anchor = { version: 1, kind: "chat-text", chatId: parent.chatId, messageId: attempt.answer.id,
+      revision: attempt.answer.revision, text: { from: 2, to: 9, quote: "focused", prefix: "A ", suffix: " answer." } } as const;
+    const { chatId } = await jobs.ask({ kind: "branch", anchor }, "Child opening question");
     await idle(jobs);
-    const historicalTurn = (await store.readChat(child.chatId)).turns[0];
-    const node = { kind: "chat" as const, id: child.chatId };
-    const attach = { node, parent: { kind: "chat" as const, id: parent.chatId } };
-    const { version } = await store.previewParentChange(attach);
-    const waiting = await jobs.ask(null, "Waiting question", child.chatId);
-    await entered.promise;
-    try {
-      await expect(store.confirmParentChange(attach, version)).rejects.toThrow("Cancel the queued or running attempt");
-    } finally {
-      await jobs.cancel(waiting.attemptId);
-      await idle(jobs);
+    const prior = await store.readChat(chatId);
+    const reopened = await ForestStore.open(dir);
+    const change = { node: { kind: "chat" as const, id: chatId }, parent: prior.reference!.parent };
+    await expect(reopened.confirmParentChange(change, "unused")).rejects.toThrow("fixed at creation");
+    const continued = new ForestJobs(reopened, provider);
+    const next = await continued.ask(null, "Continue the child history", chatId);
+    await idle(continued);
+    await continued.retry(chatId, next.questionId, next.attemptId);
+    await idle(continued);
+    for (const request of requests.slice(2)) {
+      expect(request.messages.map(message => message.text)).toEqual([
+        "A <focus>focused</focus> answer.", "Child opening question", "A focused answer.", "Continue the child history",
+      ]);
     }
-    await store.confirmParentChange(attach, version);
-    await jobs.retry(child.chatId, waiting.questionId, waiting.attemptId);
-    await idle(jobs);
-    expect(requests[3].messages.filter(message => message.role === "user").map(message => message.text))
-      .toEqual(["Parent history", "Child history", "Waiting question"]);
-
-    const detach = { node, parent: null };
-    await store.confirmParentChange(detach, (await store.previewParentChange(detach)).version);
-    await jobs.ask(null, "Detached question", child.chatId);
-    await idle(jobs);
-    expect(requests[4].messages.filter(message => message.role === "user").map(message => message.text))
-      .toEqual(["Child history", "Waiting question", "Detached question"]);
-    expect((await store.readChat(child.chatId)).turns[0]).toEqual(historicalTurn);
+    const saved = await reopened.readChat(chatId);
+    expect(saved.reference).toEqual(prior.reference);
+    expect(saved.turns[0]).toEqual(prior.turns[0]);
   });
 });
 
-test("reparenting at a Conversation passage uses the selected message and preserves earlier Turns", async () => {
-  await withForest(async store => {
+test("a Conversation created at a PDF region sends the capture and the Parent page range on follow-up", async () => {
+  await withForest(async (store, dir) => {
+    await cp(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(dir, "Guide.pdf"));
+    const file = (await store.snapshot()).forest.resources.find(item => item.relativePath === "Guide.pdf")!;
+    await store.updatePdfSourceContext(file.resourceId, { kind: "pdf", from: 1, to: 1 }, file.revision);
     const requests: ChatProviderRequest[] = [];
     const mock = new MockProvider(0);
     const jobs = new ForestJobs(store, {
       propose: mock.propose.bind(mock),
       async answer(request) {
         requests.push(request);
-        return { status: "completed", answer: { text: "A focused answer.", citations: [] } };
+        return { status: "completed", answer: { text: "Saved answer.", citations: [] } };
       },
     });
-    const child = await jobs.ask(null, "Child opening question");
+    const capture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64");
+    const anchor = { version: 1, kind: "pdf-region", source: { kind: "pdf", resourceId: file.resourceId, relativePath: file.relativePath },
+        revision: file.revision, pageIndex: 0, region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+        screenshotId: parseUuid(crypto.randomUUID()) } as const;
+    await store.saveScreenshot(anchor.screenshotId, capture, anchor);
+    const { chatId } = await jobs.ask({ kind: "source", anchor }, "Prior question");
     await idle(jobs);
-    const parent = await jobs.ask(null, "Parent opening question");
+    const prior = (await store.readChat(chatId)).turns[0];
+    await jobs.ask(null, "Use the saved Parent region", chatId);
     await idle(jobs);
-    await store.updateConversationSourceContext(parent.chatId, "selected-message");
-    const prior = (await store.readChat(child.chatId)).turns;
-    const attempt = (await store.readChat(parent.chatId)).turns[0].attempt;
-    if (attempt.status !== "completed") throw new Error("Expected Parent answer");
-    const change = {
-      node: { kind: "chat", id: child.chatId },
-      parent: { kind: "chat", id: parent.chatId },
-      anchor: { version: 1, kind: "chat-text", chatId: parent.chatId, messageId: attempt.answer.id,
-        revision: attempt.answer.revision, text: { from: 2, to: 9, quote: "focused", prefix: "A ", suffix: " answer." } },
-    } as const;
-    await store.confirmParentChange(change, (await store.previewParentChange(change)).version);
-    await jobs.ask(null, "Continue the child history", child.chatId);
-    await idle(jobs);
-    expect(requests.at(-1)?.messages.map(message => message.text)).toEqual([
-      "A <focus>focused</focus> answer.", "Child opening question", "A focused answer.", "Continue the child history",
+    const request = requests.at(-1);
+    expect(request?.evidence).toMatchObject([
+      { kind: "image", page: 1, bytes: capture },
+      { kind: "text", location: { kind: "pdf", page: 1 } },
     ]);
-    expect((await store.readChat(child.chatId)).turns.slice(0, 1)).toEqual(prior);
+    expect((await store.readChat(chatId)).turns[0]).toEqual(prior);
   });
 });
 
