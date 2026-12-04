@@ -53,6 +53,7 @@ try {
   await page.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
   await app.evaluate(({ BrowserWindow, dialog }, upload) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1000, 650);
+    BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false);
     function file(id, filename, bytes, purpose = "user_data", expires_at) {
       return { id: "file-api-" + id, filename, bytes, purpose, created_at: 1796313600, expires_at, object: "file" };
     }
@@ -246,23 +247,27 @@ try {
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
     "--user-data-dir=" + profile], env, timeout: 15000 });
   const restarted = await app.firstWindow();
+  restarted.setDefaultTimeout(10000);
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1000, 650);
+    BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false);
     globalThis.providerRequestsAfterRestart = 0;
     globalThis.fetch = async () => {
       globalThis.providerRequestsAfterRestart += 1;
       throw new Error("Unexpected provider request after restart");
     };
   });
-  await restarted.locator("#resume-forest").click();
-  await restarted.waitForFunction(() => document.title.startsWith("First Forest"));
+  await button(restarted, "First Forest").press("Enter");
+  await restarted.waitForFunction(() =>
+    document.title.startsWith("First Forest") || document.querySelector("#forest-status")?.textContent);
+  assert.equal(await restarted.locator("#forest-status").textContent(), "");
   const restartedSession = (await restarted.evaluate(() => window.drawbridge.restoreForest())).sessionId;
   const traffic = await showView(restarted, "Provider traffic");
   const searchTraffic = traffic.getByRole("searchbox", { name: "Search Provider traffic" });
   for (const scope of ["app", "forest"]) {
     await searchTraffic.fill(uploadIds[scope]);
     const inspect = traffic.locator('[data-call-id="' + uploadIds[scope] + '"]');
-    await traffic.locator("tr", { has: inspect })
+    await inspect.locator("xpath=ancestor::tr")
       .getByText(scope === "app" ? "App-wide" : "Forest", { exact: true }).waitFor();
     await inspect.click();
   }
@@ -278,6 +283,7 @@ try {
   assert.equal(await detailTabs.count(), 1);
   assert.equal(await restarted.evaluate(({ id, sessionId }) => window.drawbridge.readModelCall(id, sessionId, "forest"),
     { id: uploadIds.forest, sessionId: restartedSession }), undefined);
+  assert.ok(await restarted.evaluate(id => window.drawbridge.readModelCall(id, undefined, "app"), uploadIds.app));
   assert.equal(await app.evaluate(() => globalThis.providerRequestsAfterRestart), 0);
   assert.equal(await readFile(upload, "utf8"), uploadBytes);
   console.log("Provider Store covered account details, file management, and upload overlay focus. Provider traffic kept Home and Forest requests scoped through a Forest switch, Conversation file selection, app restart, and scoped clear.");
