@@ -100,7 +100,7 @@ function callPayload(sessionId?: string, wire = false) {
     content.hidden = !current;
     request.setAttribute("aria-pressed", String(payload === "Request"));
     response.setAttribute("aria-pressed", String(payload === "Response"));
-    request.disabled = !live && !fallback?.snapshot;
+    request.disabled = fallback ? !fallback.snapshot : !live;
     response.disabled = !current?.hasResponse && !(wire && (current?.status === "failed" || current?.status === "canceled"));
     const nextKey = current && JSON.stringify([current.id, payload, live, current.hasResponse, current.status, current.finishedAt]);
     if (nextKey === loadKey) return;
