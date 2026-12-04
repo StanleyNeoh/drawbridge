@@ -218,22 +218,26 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function choosingAnchorIn(id: string) {
     return anchorDestination?.parent.id === id;
   }
-  function useParentAnchor(anchor: PassageAnchorV1) {
+  async function useParentAnchor(anchor: PassageAnchorV1, capture?: Blob) {
     const destination = anchorDestination;
     const parent = referenceAt(anchor).parent;
     if (destination?.parent.kind === parent.kind && destination.parent.id === parent.id) {
-      openParentChange(destination.node, anchor);
+      try {
+        const bytes = capture && new Uint8Array(await capture.arrayBuffer());
+        if (anchorDestination === destination) openParentChange(destination.node, anchor, bytes);
+      } catch (reason) { report(fileActionError(reason)); }
     }
   }
-  function openParentChange(node: ForestNodeRef, anchor?: PassageAnchorV1) {
+  function openParentChange(node: ForestNodeRef, anchor?: PassageAnchorV1, capture?: Uint8Array) {
     stopChoosingAnchor();
     changeParentDialog(anchor ? workspace : explorer, node, () => session, host,
       () => update().catch(reason => report(fileActionError(reason))), parent => {
         anchorDestination = { node, parent };
-        anchorInstructions.textContent = "Right-click the destination text or message in " + title(parent.id) + " and choose Use as destination Anchor. ";
+        const selection = parent.kind === "image" ? "region" : parent.kind === "pdf" ? "text or region" : "text or message";
+        anchorInstructions.textContent = "Right-click the destination " + selection + " in " + title(parent.id) + " and choose Use as destination Anchor. ";
         anchorPicker.hidden = false;
         activateFromExplorer(() => open(parent.id));
-      }, anchor);
+      }, anchor, capture);
   }
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
@@ -668,8 +672,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     }
     const view = createReader({
       removePassage: remove,
-      canUseParentAnchor: anchor => anchor.kind === "pdf-text" && choosingAnchorIn(file.resourceId),
-      useParentAnchor: selected => useParentAnchor(selected.anchor),
+      canUseParentAnchor: () => choosingAnchorIn(file.resourceId),
+      useParentAnchor: selected => { void useParentAnchor(selected.anchor, selected.capture); },
       previewText,
       file, load: () => host.readResource(file.resourceId), saved: readerState.get(file.resourceId),
       sourceContext: () => resource(file.resourceId)?.sourceContext,
@@ -974,13 +978,17 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
 
   const resourceViews = { pdf: makePdf, markdown: makeMarkdown } satisfies Record<"pdf" | "markdown", (file: ResourceRecord) => PanelContent>;
 
-  async function captureImage(id: string, region: ImageRegion, capture: Blob, revision: ImageRegionAnchorV1["revision"]): Promise<ImageRegionAnchorV1> {
+  function imageRegionAnchor(id: string, region: ImageRegion, revision: ImageRegionAnchorV1["revision"]): ImageRegionAnchorV1 {
     const record = image(id);
-    if (!record || record.storage !== "user" || !host.saveRegion) throw new Error("Image storage is unavailable.");
+    if (!record || record.storage !== "user") throw new Error("Image storage is unavailable.");
     if (record.revision !== revision) throw new Error("The image changed. Select its region again.");
-    const anchor: ImageRegionAnchorV1 = { version: 1, kind: "image-region",
+    return { version: 1, kind: "image-region",
       source: { kind: "image", resourceId: record.id, relativePath: record.relativePath },
       revision, region, screenshotId: parseUuid(crypto.randomUUID()) };
+  }
+  async function captureImage(id: string, region: ImageRegion, capture: Blob, revision: ImageRegionAnchorV1["revision"]): Promise<ImageRegionAnchorV1> {
+    if (!host.saveRegion) throw new Error("Image storage is unavailable.");
+    const anchor = imageRegionAnchor(id, region, revision);
     await host.saveRegion(anchor.screenshotId, new Uint8Array(await capture.arrayBuffer()), anchor);
     return anchor;
   }
@@ -997,6 +1005,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         if (!host.readImage) return Promise.reject(new Error("Image storage is unavailable."));
         return host.readImage(id);
       }, {
+        canUseParentAnchor: () => choosingAnchorIn(id),
+        async useParentAnchor(region, capture, revision) { await useParentAnchor(imageRegionAnchor(id, region, revision), capture); },
         async note(region, body, capture, revision) { await savePassage(await captureImage(id, region, capture, revision), body); },
         async explain(region, question, capture, revision) { await explain({ kind: "source", anchor: await captureImage(id, region, capture, revision) }, question); },
         recognize: host.runMedia ? async (region, capture, revision) => {

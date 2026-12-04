@@ -18,7 +18,8 @@ function destinations(session: ForestSession) {
 }
 
 export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, session: () => ForestSession,
-  host: ForestWorkbenchApi, refresh: () => Promise<void>, chooseAnchor: (parent: ForestNodeRef) => void, initialAnchor?: PassageAnchorV1) {
+  host: ForestWorkbenchApi, refresh: () => Promise<void>, chooseAnchor: (parent: ForestNodeRef) => void,
+  initialAnchor?: PassageAnchorV1, initialCapture?: Uint8Array) {
   const dialog = makeDialog(root, "Change parent");
   const field = element("label", "wb-detail-field", "Destination");
   const select = element("select");
@@ -31,16 +32,25 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
     select.add(new Option(label, candidate.id));
   }
   let anchor = initialAnchor;
+  let capture = initialCapture;
   if (anchor) select.value = referenceAt(anchor).parent.id;
   field.append(select);
   const selection = element("p");
+  const regionPreview = element("img", "wb-parent-region-preview");
+  regionPreview.alt = "Selected region";
+  regionPreview.hidden = !capture;
+  const regionUrl = capture && URL.createObjectURL(new Blob([new Uint8Array(capture)], { type: "image/png" }));
+  if (regionUrl) {
+    regionPreview.src = regionUrl;
+    dialog.addEventListener("close", () => URL.revokeObjectURL(regionUrl), { once: true });
+  }
   const status = element("p");
   status.setAttribute("role", "status");
   const error = element("p");
   error.setAttribute("role", "alert");
   let pending: { change: ParentChange; version: string } | undefined;
   const preview = button("Preview destination", async () => {
-    const change = { node, parent: candidates.get(select.value) ?? null, ...(anchor && { anchor }) };
+    const change = { node, parent: candidates.get(select.value) ?? null, ...(anchor && { anchor }), ...(capture && { capture }) };
     reset();
     select.disabled = preview.disabled = choose.disabled = true;
     try {
@@ -76,9 +86,11 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   });
   function updateSelection() {
     const parent = candidates.get(select.value);
-    choose.disabled = !parent || parent.kind === "image";
+    choose.disabled = !parent;
     selection.hidden = !anchor;
-    selection.textContent = anchor ? "Anchor: " + ("text" in anchor ? visiblePassageText(anchor.text) : "Selected answer") : "";
+    selection.textContent = anchor ? "Anchor: " + ("text" in anchor ? visiblePassageText(anchor.text)
+      : anchor.kind === "pdf-region" ? "Selected region on page " + (anchor.pageIndex + 1)
+      : anchor.kind === "image-region" ? "Selected image region" : "Selected answer") : "";
   }
   function reset() {
     pending = undefined;
@@ -88,11 +100,16 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   function showError(reason: unknown) {
     error.textContent = (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
   }
-  select.addEventListener("change", () => { anchor = undefined; reset(); updateSelection(); });
+  select.addEventListener("change", () => {
+    anchor = capture = undefined;
+    regionPreview.hidden = true;
+    reset();
+    updateSelection();
+  });
   dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
   const actions = element("footer", "wb-dialog-actions");
   actions.append(cancel, choose, preview, confirm);
-  dialog.append(field, selection, status, error, actions);
+  dialog.append(field, selection, regionPreview, status, error, actions);
   reset();
   updateSelection();
   dialog.showModal();

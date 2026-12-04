@@ -11,6 +11,8 @@ type ImageActions = {
   note(region: ImageRegion, body: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
   explain(region: ImageRegion, question: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
   recognize?(region: ImageRegion, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
+  canUseParentAnchor?(): boolean;
+  useParentAnchor?(region: ImageRegion, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
 };
 const rasterTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -154,14 +156,20 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
     passageActions(panel, x, y, {
       async note(body) { await actions.note(region, body, await capture(), revision); },
       async explain(question) { await actions.explain(region, question, await capture(), revision); },
-      more: actions.recognize ? [{ label: "Recognize text with DeepSeek", run() {
-        void capture().then(blob => actions.recognize!(region, blob, revision)).catch(error => {
+      more: [
+        ...(actions.canUseParentAnchor?.() && actions.useParentAnchor ? [{ label: "Use as destination Anchor",
+          run: () => runWithCapture(actions.useParentAnchor!) }] : []),
+        ...(actions.recognize ? [{ label: "Recognize text with DeepSeek",
+          run: () => runWithCapture(actions.recognize!) }] : []),
+      ],
+      restoreFocus: () => surface.focus({ preventScroll: true }),
+    });
+    function runWithCapture(action: NonNullable<ImageActions["useParentAnchor"]>) {
+        void capture().then(blob => action(region!, blob, revision)).catch(error => {
           status.textContent = String(error);
           status.hidden = false;
         });
-      } }] : [],
-      restoreFocus: () => surface.focus({ preventScroll: true }),
-    });
+    }
   }
   surface.addEventListener("contextmenu", event => {
     if (!selection || !actions) return;

@@ -580,6 +580,7 @@ button.wb-reader-mark { pointer-events: auto; cursor: pointer; }
 .wb-ancestors button { margin: 4px; }
 .wb-note-dialog { max-height: 80vh; max-width: min(640px,92vw); }
 .wb-note-dialog h2 { margin-bottom: 8px; }
+.wb-parent-region-preview { max-width: 100%; max-height: 35vh; object-fit: contain; }
 .wb-chat-details { width: min(340px, 82vw); }
 .wb-chat-details form { grid-template-columns: minmax(0,1fr); gap: 12px; }
 .wb-history .aui-user-message-content { background: transparent; padding: 0; }

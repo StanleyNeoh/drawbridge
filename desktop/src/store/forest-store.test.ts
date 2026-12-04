@@ -55,6 +55,35 @@ test("changing an Anchor within the same Parent validates the location and prese
   assert.deepEqual((await store.readChat(chat.id)).reference, { parent: change.parent, anchor });
 });
 
+test("a region Anchor publishes its capture only when the Parent change is confirmed", async () => {
+  const { root, parent } = await temporary();
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64");
+  await writeFile(join(root, "Chart.png"), png);
+  const store = await ForestStore.open(root);
+  const snapshot = await store.explorerSnapshot();
+  const image = snapshot.images.find(item => item.relativePath === "Chart.png")!;
+  const chat = snapshot.chats.find(item => item.reference?.anchor?.kind === "markdown-text")!;
+  const anchor = {
+    version: 1 as const, kind: "image-region" as const,
+    source: { kind: "image" as const, resourceId: image.id, relativePath: image.relativePath },
+    revision: image.revision, region: { x: 0, y: 0, width: 1, height: 1 },
+    screenshotId: parseUuid(randomUUID()),
+  };
+  const change = { node: { kind: "chat" as const, id: chat.id }, parent: referenceAt(anchor).parent, anchor, capture: png };
+  const preview = await store.previewParentChange(change);
+  await assert.rejects(store.readScreenshot(anchor.screenshotId));
+  await assert.rejects(store.confirmParentChange({ ...change, capture: Buffer.from("invalid") }, preview.version), /PNG/);
+  await assert.rejects(store.readScreenshot(anchor.screenshotId));
+  assert.deepEqual((await store.readChat(chat.id)).reference, chat.reference);
+
+  await store.confirmParentChange(change, preview.version);
+  const copied = join(parent, "Copied forest");
+  await cp(root, copied, { recursive: true });
+  const reopened = await ForestStore.open(copied);
+  assert.deepEqual((await reopened.readChat(chat.id)).reference, referenceAt(anchor));
+  assert.deepEqual(await reopened.readScreenshot(anchor.screenshotId), png);
+});
+
 test("changing a Conversation's Parent preserves its research and updates linked deletion after reopen", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);

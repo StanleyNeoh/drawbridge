@@ -7,7 +7,8 @@ import {
   type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
   type TreeRecordV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
-import { pdfPageText } from "../research/nodes/pdf";
+import { pdfPageCount, pdfPageText } from "../research/nodes/pdf";
+import { imageMetadataDirectory, managedImagePath } from "../shared/image-records";
 import { conversation } from "../research/nodes/conversation";
 import { validRange } from "../research/context/ranges";
 import { ForestFiles, missing } from "./files";
@@ -30,6 +31,8 @@ const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
 const transactionPath = ".meta/create-chat.pending.json";
 const cheatsheetJournal = ".meta/create-cheatsheet.pending.json";
+const regionParentJournal = ".meta/change-region-parent.pending.json";
+const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
 // Retain the journal path and file record format for pending deletions from older versions.
 const entryDeletionJournal = ".meta/delete-file.pending.json";
 type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage; finishedAt: string };
@@ -118,6 +121,7 @@ export class ForestStore {
       await store.childNotes.recover();
       await store.recoverMove();
       await store.recoverCheatsheet();
+      await store.recoverRegionParentChange();
       await store.recoverEntryDeletion();
       await archiveStandaloneAnchors(files);
       await prepareManagedImages(files);
@@ -145,6 +149,7 @@ export class ForestStore {
         await this.childNotes.recover();
         await this.recoverMove();
         await this.recoverCheatsheet();
+        await this.recoverRegionParentChange();
         await this.recoverEntryDeletion();
       }
       return fn();
@@ -428,15 +433,46 @@ export class ForestStore {
 
   confirmParentChange(change: ParentChange, expectedVersion: string) {
     return this.serial(async () => {
-      const { forest, chat, reference, version } = await this.parentChangePlan(change);
-      if (version !== expectedVersion) throw new Error("The forest hierarchy changed. Review the destination again.");
-      const next = { ...chat, reference };
-      await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
-      await this.chatIndex.updated(forest, next);
+      const plan = await this.parentChangePlan(change);
+      if (plan.version !== expectedVersion) throw new Error("The forest hierarchy changed. Review the destination again.");
+      if (!plan.capture) return this.commitParentChange(plan);
+      const { anchor, bytes } = plan.capture;
+      if (await this.entryExists(managedImagePath(anchor.screenshotId))
+        || await this.entryExists(`${imageMetadataDirectory}/${anchor.screenshotId}.json`)) {
+        throw new Error("The Anchor capture already exists. Select the destination again.");
+      }
+      await this.files.write(regionParentJournal, json({
+        change: { node: change.node, parent: change.parent, anchor }, capture: bytes.toString("base64"),
+      }), { createOnly: true });
+      await this.publishRegionParentChange(plan);
     });
   }
 
-  private async parentChangePlan(change: ParentChange) {
+  private async commitParentChange({ forest, chat, reference }: Awaited<ReturnType<ForestStore["parentChangePlan"]>>) {
+    const next = { ...chat, reference };
+    if (reference) delete next.folder;
+    await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
+    await this.chatIndex.updated(forest, next);
+  }
+
+  private async recoverRegionParentChange() {
+    let pending;
+    try { pending = await this.jsonFile(regionParentJournal); } catch (error) { if (missing(error)) return; throw error; }
+    const { change, capture } = pending as { change: ParentChange; capture: string };
+    if (typeof capture !== "string") throw new Error("Invalid pending region Anchor capture");
+    const plan = await this.parentChangePlan({ ...change, capture: Buffer.from(capture, "base64") }, true);
+    await this.publishRegionParentChange(plan);
+  }
+
+  private async publishRegionParentChange(plan: Awaited<ReturnType<ForestStore["parentChangePlan"]>>) {
+    if (!plan.capture) throw new Error("Missing pending region Anchor capture");
+    const { anchor, bytes } = plan.capture;
+    await this.writeRegionCapture(anchor, bytes);
+    await this.commitParentChange(plan);
+    await this.files.remove(regionParentJournal);
+  }
+
+  private async parentChangePlan(change: ParentChange, recoveringRegion = false) {
     const node = parseForestNodeRef(change.node);
     const parent = change.parent === null ? null : parseForestNodeRef(change.parent);
     if (node.kind !== "chat") throw new Error("This parent change is unavailable");
@@ -475,17 +511,26 @@ export class ForestStore {
       ancestry.push([current, entry.reference, entry.path]);
       current = entry.reference?.parent ?? null;
     }
-    const anchor = change.anchor === undefined ? undefined : await this.parentChangeAnchor(parent, change.anchor);
+    const anchor = change.anchor === undefined ? undefined : await this.parentChangeAnchor(parent, change.anchor, recoveringRegion);
     const reference = parent ? { parent, ...(anchor && { anchor }) } : undefined;
-    const version = createHash("sha256").update(json([forest.id, node, chat.reference, reference, ancestry])).digest("hex");
-    return { forest, chat, reference, version };
+    let capture;
+    if (anchor?.kind === "pdf-region" || anchor?.kind === "image-region") {
+      if (!(change.capture instanceof Uint8Array) || change.capture.byteLength > 32 * 1024 * 1024
+        || !Buffer.from(change.capture.subarray(0, pngSignature.length)).equals(pngSignature)) {
+        throw new Error("The region Anchor requires a PNG capture.");
+      }
+      capture = { anchor, bytes: Buffer.from(change.capture) };
+    } else if (change.capture !== undefined) throw new Error("A capture requires a region Anchor.");
+    const captureRevision = capture && createHash("sha256").update(capture.bytes).digest("hex");
+    const version = createHash("sha256").update(json([forest.id, node, chat.reference, reference, ancestry, captureRevision])).digest("hex");
+    return { forest, chat, reference, capture, version };
   }
 
-  private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1) {
+  private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1, recoveringRegion: boolean) {
     const anchor = records.anchor(value);
     const target = referenceAt(anchor).parent;
     if (parent?.kind !== target.kind || parent.id !== target.id) throw new Error("The Anchor must belong to the chosen Parent.");
-    if (anchor.kind === "image-region" || anchor.kind === "pdf-region") throw new Error("This Anchor is unavailable for changing Parent.");
+    if (recoveringRegion && (anchor.kind === "image-region" || anchor.kind === "pdf-region")) return anchor;
     const stale = () => new Error("The Anchor changed or is unavailable. Select the destination again.");
     if (anchor.kind === "chat-text" || anchor.kind === "whole-answer") {
       try { conversation(await this.readChat(anchor.chatId), anchor.messageId, anchor); }
@@ -494,6 +539,11 @@ export class ForestStore {
     }
     const { resource, content } = await this.readResource(parent.id).catch(() => { throw stale(); });
     if (resource.revision !== anchor.revision || resource.relativePath !== anchor.source.relativePath) throw stale();
+    if (anchor.kind === "image-region" && resource.kind === "image") return anchor;
+    if (anchor.kind === "pdf-region" && resource.kind === "pdf" && typeof content !== "string") {
+      if (anchor.pageIndex >= await pdfPageCount(content).catch(() => { throw stale(); })) throw stale();
+      return anchor;
+    }
     let text: string;
     if (anchor.kind === "markdown-text" && typeof content === "string") text = content;
     else if (anchor.kind === "pdf-text" && typeof content !== "string" && anchor.extractionVersion === "pdfjs-textlayer-v1") {
@@ -957,12 +1007,16 @@ export class ForestStore {
       if ((anchor.kind !== "pdf-region" && anchor.kind !== "image-region") || anchor.screenshotId !== id) {
         throw new Error("Screenshot does not match its source region");
       }
-      const { source: { resourceId }, revision, region } = anchor;
-      const sourceRegion = { sourceId: resourceId, sourceRevision: revision, region };
-      return saveManagedScreenshot(this.files, id, png, anchor.kind === "pdf-region"
-        ? { ...sourceRegion, kind: "pdf-region", pageIndex: anchor.pageIndex }
-        : { ...sourceRegion, kind: "image-region" });
+      return this.writeRegionCapture(anchor, png);
     });
+  }
+
+  private writeRegionCapture(anchor: Extract<PassageAnchorV1, { kind: "pdf-region" | "image-region" }>, png: Uint8Array) {
+    const { source: { resourceId }, revision, region } = anchor;
+    const sourceRegion = { sourceId: resourceId, sourceRevision: revision, region };
+    return saveManagedScreenshot(this.files, anchor.screenshotId, png, anchor.kind === "pdf-region"
+      ? { ...sourceRegion, kind: "pdf-region", pageIndex: anchor.pageIndex }
+      : { ...sourceRegion, kind: "image-region" });
   }
 
   saveTree(tree: TreeRecordV1) {
