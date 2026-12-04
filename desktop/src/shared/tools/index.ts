@@ -3,12 +3,14 @@ import { expandSourceContext } from "./expand-source-context";
 import { createMarkdownFile } from "./create-markdown-file";
 import { requestAnchorContext } from "./request-anchor-context";
 import { proposeMarkdownEdits } from "./propose-markdown-edits";
+import { ocrToMarkdown } from "./ocr-to-markdown";
 
 export const toolDefinitions = {
   [expandSourceContext.name]: expandSourceContext,
   [createMarkdownFile.name]: createMarkdownFile,
   [requestAnchorContext.name]: requestAnchorContext,
   [proposeMarkdownEdits.name]: proposeMarkdownEdits,
+  [ocrToMarkdown.name]: ocrToMarkdown,
 };
 
 export type ToolName = keyof typeof toolDefinitions;

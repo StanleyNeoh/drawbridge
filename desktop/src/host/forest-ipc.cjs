@@ -47,7 +47,13 @@ function registerForestHandlers(profile, getWindow, trusted) {
       });
       try {
         const store = await ForestStore.open(root);
-        services = { store, jobs: new ForestJobs(store, model.provider), discovery: new DiscoveryService(store),
+        const recognizeImage = async (bytes, name, signal) => {
+          const account = model.filesAccount();
+          if (!account.hasKey) throw new Error("Add a DeepSeek API key in Settings.");
+          const result = await model.media(account.revision, { kind: "ocr" }, signal, { bytes, name });
+          return result.text;
+        };
+        services = { store, jobs: new ForestJobs(store, model.provider, recognizeImage), discovery: new DiscoveryService(store),
           webResearch: new WebResearch(root, model.webResearch, () => model.filesAccount().revision), proposals: new Map(), lock };
         await services.jobs.recoverInterrupted();
         stores.set(root, services);

@@ -194,6 +194,18 @@ try {
   assert.equal(await conversationMenu.getByRole("menuitem", { name: "Change parent", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
 
+  await button(explorer, "Renamed.png").click();
+  await button(imagePane, "Ask about this image").click();
+  const imageDraft = page.getByRole("tabpanel", { name: "Unanchored conversation", exact: true });
+  const wholeQuestion = "Could you read the entire chart?";
+  await imageDraft.getByRole("textbox", { name: "Question", exact: true }).fill(wholeQuestion);
+  await button(imageDraft, "Send question").click();
+  await page.getByText("The mock model cannot interpret the supplied image.", { exact: true }).waitFor();
+  await button(explorer, wholeQuestion).waitFor();
+  const wholeImageConversation = (await getForest()).chats.find(chat => chat.title === wholeQuestion);
+  assert.deepEqual(wholeImageConversation?.reference?.parent, { kind: "image", id: original.id });
+  assert.equal(wholeImageConversation.reference.anchor, undefined);
+
   const reading = (await getForest()).forest.resources.find(resource => resource.relativePath === "Reading.md");
   assert.ok(reading);
   await button(explorer, "Reading.md").click();
