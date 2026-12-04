@@ -186,7 +186,9 @@ try {
   if (await time.getAttribute("aria-sort") === "descending") await time.getByRole("button").press("Enter");
   assert.equal(await time.getAttribute("aria-sort"), "ascending");
   assert.ok(result.oldest.includes(await rowButtons.first().getAttribute("data-call-id")));
-  await rowButtons.nth(1).press("Enter");
+  const inspectedId = await rowButtons.nth(1).getAttribute("data-call-id");
+  const inspectedRow = rowButtons.nth(1).locator("xpath=ancestor::tr");
+  await inspectedRow.getByText(inspectedId, { exact: true }).click();
   const detail = page.getByRole("tabpanel", { name: "Provider traffic details", exact: true });
   await detail.waitFor();
   const listBox = await panelGroup(modelCalls).boundingBox();

@@ -8,5 +8,7 @@
 .wb-data-table td { overflow-wrap: anywhere; }
 .wb-data-table td input { width: 100%; min-width: 4rem; }
 .wb-data-table tr[data-selected] { background: var(--wb-selected); }
+.wb-data-table tr[data-activates] { cursor: pointer; }
+.wb-data-table tr[data-activates]:hover { background: var(--wb-hover); }
 .db-workbench .wb-data-table-sort { border: 0; background: none; color: inherit; font: inherit; font-weight: 650; white-space: nowrap; }
 .wb-data-table-empty { color: var(--muted); margin: 8px 4px; }

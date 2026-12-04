@@ -320,7 +320,7 @@ function modelCallsPanel(workspace: HTMLElement, placement?: "right", sessionId?
       (before === undefined || call.startedAt <= before));
     table.render(<DataTable key={tableVersion} label="Provider traffic" data={candidates} columns={columns}
       getRowId={callId} searchLabel="Search Provider traffic" emptyMessage="No Provider traffic." noMatchesMessage="No matching requests."
-      selectedRowId={selected} options={tableOptions} />);
+      selectedRowId={selected} onRowActivate={inspect} options={tableOptions} />);
     status.textContent = error;
     status.hidden = !error;
     all.hidden = !selection;

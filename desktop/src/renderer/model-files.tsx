@@ -92,7 +92,7 @@ function createModelFiles(owner: HTMLElement, sessionId?: string) {
     }
     tableHost.hidden = !account?.hasKey;
     root.render(<DataTable label="Provider files" data={files} columns={columns} getRowId={rowId}
-      searchLabel="Search provider files" emptyMessage="No provider files." selectedRowId={selected} />);
+      searchLabel="Search provider files" emptyMessage="No provider files." selectedRowId={selected} onRowActivate={openDetails} />);
   }
 
   function toggleAccount() {

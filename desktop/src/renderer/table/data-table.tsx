@@ -34,6 +34,7 @@ type DataTableProps<T extends RowData> = {
   noMatchesMessage?: string;
   initialPageSize?: number;
   selectedRowId?: string;
+  onRowActivate?(row: T): void;
   options?: DataTableOptions<T>;
   controls?(table: DataTableInstance<T>): ReactNode;
   renderTable?(table: DataTableInstance<T>, state: { showFilters: boolean }): ReactNode;
@@ -41,7 +42,7 @@ type DataTableProps<T extends RowData> = {
 
 export function DataTable<T extends RowData>({
   label, data, columns, getRowId, searchLabel = "Search", emptyMessage = "No rows.",
-  noMatchesMessage = "No matching rows.", initialPageSize = 25, selectedRowId, options, controls, renderTable,
+  noMatchesMessage = "No matching rows.", initialPageSize = 25, selectedRowId, onRowActivate, options, controls, renderTable,
 }: DataTableProps<T>) {
   const [showFilters, setShowFilters] = useState(false);
   const table = useTable({
@@ -96,7 +97,13 @@ export function DataTable<T extends RowData>({
               onChange={event => { column.setFilterValue(event.target.value); table.setPageIndex(0); }} />}
           </td>)}</tr>}
         </thead>
-        <tbody>{rows.map(row => <tr key={row.id} data-selected={row.id === selectedRowId || undefined}>
+        <tbody>{rows.map(row => <tr key={row.id} data-selected={row.id === selectedRowId || undefined}
+          data-activates={onRowActivate ? "" : undefined}
+          onClick={onRowActivate && (event => {
+            const target = event.target as Element;
+            if (target.closest?.("button, input, select, textarea, a")) return;
+            onRowActivate(row.original);
+          })}>
           {row.getVisibleCells().map(cell => <td key={cell.id}><table.FlexRender cell={cell} /></td>)}
         </tr>)}</tbody>
       </table>}
