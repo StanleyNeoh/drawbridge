@@ -121,7 +121,7 @@ function callPayload(sessionId?: string, wire = false) {
       const call = record ?? fallback;
       const snapshot = call?.snapshot;
       const text = snapshot?.response ?? call?.savedText;
-      const data = !call?.request && call?.savedText === undefined && text !== undefined ? parseJson(text) : undefined;
+      const data = (!wire || !call?.request) && call?.savedText === undefined && text !== undefined ? parseJson(text) : undefined;
       const summary = call?.usage ?? (snapshot?.provider === "deepseek" ? deepSeekUsage(data) : undefined);
       if (wire && call) {
         for (const [label, value] of [
