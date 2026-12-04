@@ -2,15 +2,17 @@ import { webUrl, type EvidenceHistory, type EvidenceSource, type WebActivity, ty
 import type { HostedContinuation } from "../shared/provider-contracts";
 import { parseHostedResearchResponse } from "../research/prompts/research-reply";
 import type { ToolName } from "../shared/tools";
-import { webSearch } from "../shared/tools/web-search";
 
 type Obj = Record<string, unknown>;
 const object = (value: unknown): Obj => value !== null && typeof value === "object" ? value as Obj : {};
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const string = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value : undefined;
 
+export const flashSearchTools = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }] as const;
+
 export function hostedConfiguration(model: string) {
-  if (model === "deepseek-flash" || model === "deepseek-v4-pro") return webSearch.configurations[model];
+  if (model === "deepseek-flash") return { endpoint: "chat/completions", tools: flashSearchTools } as const;
+  if (model === "deepseek-v4-pro") return { endpoint: "responses", tools: [{ type: "web_search" }] } as const;
   throw new Error("Unsupported hosted search model");
 }
 

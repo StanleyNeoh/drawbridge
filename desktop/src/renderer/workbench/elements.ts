@@ -40,6 +40,7 @@ const iconPaths: Record<string, string> = {
   next: "M9 5l7 7-7 7",
   more: "M5 12h.01 M12 12h.01 M19 12h.01",
   download: "M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5",
+  upload: "M12 16V4m-5 5 5-5 5 5 M4 16v5h16v-5",
   file: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",
   folder: "M3 6h7l2 3h9v10H3z",
   "folder-open": "M3 19V6h7l2 3h8v3 M3 19l3-7h16l-3 7z",

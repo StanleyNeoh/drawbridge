@@ -42,6 +42,11 @@ function settings(value: unknown, partial = false) {
     check(!partial && isConversationContextMode(value.conversationContextMode));
   }
   if ("toolPreferences" in value) {
+    object(value.toolPreferences);
+    for (const preferences of Object.values(value.toolPreferences)) {
+      object(preferences);
+      delete preferences.web_search;
+    }
     validateToolPreferences(value.toolPreferences);
   }
   if ("sourceContext" in value) {

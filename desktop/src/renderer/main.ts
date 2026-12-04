@@ -6,7 +6,7 @@ import { mountWorkbenchDock } from "./workbench/workbench-panel";
 import { element, setButtonIcon } from "./workbench/elements";
 import { mountHeaderMenu } from "./views";
 import { closeModelCalls, showModelCalls } from "./chat/model-calls";
-import { showModelFiles } from "./model-files";
+import { showProviderStore } from "./model-files";
 import type { ModelFilesApi } from "../shared/model-files";
 import type { WebResearchApi } from "../shared/web-research";
 import type { DeepSeekAccountDetails } from "../shared/model-account";
@@ -140,7 +140,7 @@ function closeHomeWindows() {
 setButtonIcon(documentationButton, "info");
 documentationButton.addEventListener("click", () => showDocumentation());
 views.register({ label: "Documentation", show: () => showDocumentation() });
-views.register({ label: "Model files", show: () => showWorkbenchTool(showModelFiles) });
+views.register({ label: "Provider Store", show: () => showWorkbenchTool(showProviderStore) });
 const forestIsVisible = () => !!workbench && !workbenchPanel.hidden;
 for (const [label, page] of [["Provider tools", undefined], ["Document and speech tools", "ocr"],
   ["Web research", "web"]] as const) {
