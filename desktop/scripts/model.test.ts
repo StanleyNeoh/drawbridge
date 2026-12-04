@@ -82,6 +82,26 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
   }
 });
 
+test("clearing traffic while a multipart request is being captured keeps the cleared history empty", async () => {
+  const upload = new FormData();
+  upload.append("file", new File(["Source document."], "source.txt"));
+  const capture = Promise.withResolvers<ArrayBuffer>();
+  const sent = Promise.withResolvers<void>();
+  const file = upload.get("file") as File;
+  Object.defineProperty(file, "arrayBuffer", { value: () => capture.promise });
+  const history = new ModelCallHistory();
+  const request = history.request(async () => {
+    sent.resolve();
+    return Response.json({ object: "file", id: "file-api-fixture" });
+  }, { feature: "Provider Store upload" }, undefined, ({ transport }) =>
+    transport("https://api.deepseek.com/files", { method: "POST", body: upload }));
+  await sent.promise;
+  await history.clear();
+  capture.resolve(new TextEncoder().encode("Source document.").buffer as ArrayBuffer);
+  expect((await request).ok).toBe(true);
+  expect(await history.list()).toEqual([]);
+});
+
 test("live transport restricts destinations, separates credentials, and validates structured replies", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-"));
   let code = 200;

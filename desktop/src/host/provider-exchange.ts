@@ -148,15 +148,17 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
   const redact = trafficRedactor(secrets.flatMap(secret => [secret, encodeURIComponent(secret), Buffer.from(secret, "utf8").toString("latin1")]));
   const mediaType = headers.get("content-type") ?? "application/octet-stream";
   call.endpoint = redact(address.pathname.slice(1));
-  const persisted = requestBody(init.body, mediaType, redact).catch(() => {
+  const request = { method: init.method ?? "GET", url: redact(address.toString()), headers: safeHeaders(headers, redact) };
+  call.request = request;
+  const persisted = start({ ...call }).catch(() => console.warn("Could not start Provider traffic record"));
+  const copy = requestBody(init.body, mediaType, redact).catch(() => {
     console.warn("Could not copy Provider request payload");
     return undefined;
   }).then(body => {
-    call.request = { method: init.method ?? "GET", url: redact(address.toString()), headers: safeHeaders(headers, redact), body };
+    call.request = { ...request, body };
     if (body?.kind === "json" && body.data && typeof body.data === "object" && "model" in body.data &&
       typeof body.data.model === "string") call.model = body.data.model;
-    return start({ ...call, status: "running" });
-  }).catch(() => console.warn("Could not start Provider traffic record"));
+  });
   let drain: (() => Promise<void>) | undefined;
 
   const response = (async () => {
@@ -187,7 +189,7 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
     }
   })();
   const finish = async () => {
-    await persisted;
+    await Promise.all([persisted, copy]);
     await drain?.().catch(() => console.warn("Could not finish copying Provider response payload"));
     if (init.signal?.aborted) call.status = init.signal.reason?.name === "TimeoutError" ? "failed" : "canceled";
     call.finishedAt = Date.now();

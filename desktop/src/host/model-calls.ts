@@ -99,8 +99,8 @@ class TrafficStore {
   }
 
   start(call: ModelCall) {
-    this.active.add(call.id);
     return this.serial(async () => {
+      this.active.add(call.id);
       await this.persist(call);
       this.changed();
     });
@@ -212,7 +212,13 @@ export class ModelCallHistory {
           else if (call.status === "completed" && (status === "failed" || failure)) call.status = "failed";
         }
         if (call.snapshot?.response) {
-          try { call.usage = deepSeekUsage(JSON.parse(call.snapshot.response)); } catch { /* An unstructured response has no usage. */ }
+          try {
+            const response = JSON.parse(call.snapshot.response);
+            call.usage = deepSeekUsage(response);
+            if (Array.isArray(response?.choices) || Array.isArray(response?.output)) {
+              if (typeof response.id === "string" && response.id) call.providerRequestId ??= response.id;
+            }
+          } catch { /* An unstructured response has no usage or request ID. */ }
         }
         await store.finish(call).catch(() => console.warn("Could not finish Provider traffic record"));
       }));

@@ -85,7 +85,12 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   const editHint = status.textContent;
   const previewHint = previewStatus.textContent;
   const currentStatus = () => rendered ? previewStatus : status;
-  root.querySelector("h1")!.textContent = file.name;
+  const title = root.querySelector("h1")!;
+  function setTitle(name: string) {
+    title.textContent = name;
+    title.title = name;
+  }
+  setTitle(file.name);
   const ask = iconButton("Ask about this document", "message", () => {
     void file.ask().catch(error => { currentStatus().textContent = String(error); });
   }, "md-icon");
@@ -444,7 +449,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   });
   return {
     refreshDocument: ownerEvents.refresh,
-    relocate(name: string) { root.querySelector("h1")!.textContent = name; },
+    relocate: setTitle,
     focus: () => rendered ? rendered.focus() : editors.focus(),
     refreshPassages() {
       for (const view of editors.views()) if (view.dom.isConnected) view.dispatch({effects: refreshSavedPassages.of()});

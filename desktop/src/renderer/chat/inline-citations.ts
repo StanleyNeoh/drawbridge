@@ -5,7 +5,7 @@ import type { VFile } from "vfile";
 export interface InlineCitations {
   original: string;
   ends: number[];
-  destinations: Array<{ kind: "local" | "web" | "mixed"; tooltip?: string; dialog?: boolean }>;
+  destinations: Array<{ kind: "local" | "web" | "mixed"; tooltip?: string }>;
 }
 
 export function inlineCitationMarkers({ original, ends, destinations }: InlineCitations) {
@@ -33,7 +33,7 @@ export function inlineCitationMarkers({ original, ends, destinations }: InlineCi
       return { type: "element", tagName: "button", properties: {
         type: "button", className: ["wb-inline-citation"], dataCitationIndex: index, dataCitationKind: kind,
         ariaLabel: `Citation ${index + 1}`, ariaDescription: { local: "Local source", web: "Web source", mixed: "Local and web sources" }[kind],
-        ariaHasPopup: destination?.dialog ? "dialog" : undefined, dataIconTooltip: destination?.tooltip,
+        dataIconTooltip: destination?.tooltip,
       }, children };
     };
     const take = (offset: number) => {

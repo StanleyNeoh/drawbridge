@@ -163,7 +163,7 @@ export function AnswerEvidence({ history, text, renderAnswer, openSource, openIm
     destinations: markers.map(({ sources }) => {
       if (sources.size > 1) {
         const web = [...sources].filter(source => source.kind === "web").length;
-        return { kind: web === sources.size ? "web" : web ? "mixed" : "local", dialog: true };
+        return { kind: web === sources.size ? "web" : web ? "mixed" : "local" };
       }
       const [source] = sources;
       return source.kind === "web" ? { kind: "web", tooltip: source.url } : { kind: "local" };

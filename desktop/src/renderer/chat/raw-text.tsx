@@ -100,7 +100,7 @@ function JsonNode({ name, value, depth, expansion }: { name?: string; value: unk
   }
   return <div className="wb-json-value">{key}
     {typeof value === "string"
-      ? <button className="wb-raw-inspect" type="button" aria-haspopup="dialog" aria-label={"Inspect text: " + preview(value)}
+      ? <button className="wb-raw-inspect" type="button" aria-label={"Inspect text: " + preview(value)}
         onClick={event => openViewer(event.currentTarget, "Text viewer", <TextViewer text={value} />)}>{preview(value)}</button>
       : JSON.stringify(value)}
   </div>;
