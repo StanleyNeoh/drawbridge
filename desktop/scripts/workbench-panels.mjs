@@ -14,8 +14,9 @@ export async function openDockedPanel(page, trigger, title) {
 }
 
 export async function closeDockedPanel(panel) {
+  const id = await panel.getAttribute("id");
   await panel.locator(".wb-tool-panel").press("Escape");
-  await panel.waitFor({ state: "detached" });
+  await panel.page().locator(`[id="${id}"]`).waitFor({ state: "detached" });
 }
 
 export async function openDesktopPanel(app, trigger, title) {

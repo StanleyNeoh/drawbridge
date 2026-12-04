@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { ArrowUpRightIcon } from "lucide-react";
 import type { ChatAttemptV1 } from "../../shared/forest-contracts";
 import { deepSeekUsage, type DeepSeekUsage } from "../../shared/deepseek-usage";
 import { savedConversationCalls, type ModelCall, type ModelCallConversation, type ModelCallSummary, type TrafficBody } from "../../shared/model-calls";
@@ -25,7 +26,7 @@ const usageFields = [
 
 function destination(call: ModelCallSummary) {
   if (call.provider === "mock") return "Local mock";
-  if (call.provider === "deepseek") return "DeepSeek · POST /" + (call.endpoint ?? "chat/completions");
+  if (call.provider === "deepseek") return "DeepSeek · /" + (call.endpoint ?? "chat/completions");
   return "Saved reply";
 }
 
@@ -99,7 +100,7 @@ function callPayload(sessionId?: string, wire = false) {
     request.setAttribute("aria-pressed", String(payload === "Request"));
     response.setAttribute("aria-pressed", String(payload === "Response"));
     request.disabled = !live && !fallback?.snapshot;
-    response.disabled = !current?.hasResponse && !(wire && current?.status === "failed");
+    response.disabled = !current?.hasResponse && !(wire && (current?.status === "failed" || current?.status === "canceled"));
     const nextKey = current && JSON.stringify([current.id, payload, live, current.hasResponse, current.status, current.finishedAt]);
     if (nextKey === loadKey) return;
     loadKey = nextKey;
@@ -122,7 +123,7 @@ function callPayload(sessionId?: string, wire = false) {
       if (wire && call) {
         for (const [label, value] of [
           ["Drawbridge request ID", call.id], ["Provider request ID", call.providerRequestId],
-          ["Time", stamp(call.startedAt)], ["Status", call.status], ["Model", call.model], ["Feature", call.feature],
+          ["Time", stamp(call.startedAt)], ["Status", call.status], ["Provider", provider(call)], ["Model", call.model], ["Feature", call.feature],
           ["Initiator", call.initiator ?? call.conversation?.label], ["History", scopeLabel(call)], ["Source", sourceLabel(call)],
         ] as const) {
           if (value) metadata.append(element("dt", undefined, label), element("dd", undefined, value));
@@ -185,6 +186,7 @@ function openDetail(workspace: HTMLElement, call: ModelCallSummary, relativeTo: 
   const host = window.drawbridge;
   const payload = callPayload(sessionId, true);
   let closed = false;
+  let inHistory = !fallback;
   const docked = workbenchPanel(workspace, {
     title: "Provider traffic details", placement: "right", relativeTo,
     onClose() {
@@ -202,10 +204,16 @@ function openDetail(workspace: HTMLElement, call: ModelCallSummary, relativeTo: 
   const initial = fallback ?? call;
   payload.update(initial, fallback, true);
   async function refresh() {
-    const record = await host.readModelCall(call.id, sessionId, call.scope).catch(() => undefined);
-    if (closed) return;
-    unavailable.hidden = Boolean(record || fallback);
-    payload.update(record ?? fallback, fallback, Boolean(record));
+    try {
+      const record = await host.readModelCall(call.id, sessionId, call.scope);
+      if (closed) return;
+      if (!record && inHistory) { docked.close(); return; }
+      inHistory ||= Boolean(record);
+      unavailable.hidden = Boolean(record || fallback);
+      payload.update(record ?? fallback, fallback, Boolean(record));
+    } catch {
+      if (!closed) unavailable.hidden = false;
+    }
   }
   return { panel: docked, scope: call.scope };
 }
@@ -275,8 +283,10 @@ function modelCallsPanel(workspace: HTMLElement, placement?: "right", sessionId?
     column.accessor(scopeLabel, { id: "history", header: "History" }),
     column.accessor(sourceLabel, { id: "source", header: "Source" }),
     column.display({ id: "inspect", header: "Details", cell: ({ row }) =>
-      <button type="button" data-call-id={row.id} aria-label={`Inspect ${initiator(row.original)}`}
-        aria-pressed={selected === row.id} onClick={() => inspect(row.original)}>Open</button> }),
+      <button type="button" className="wb-button wb-icon-button" data-call-id={row.id} aria-label={`Inspect ${initiator(row.original)}`}
+        data-icon-tooltip="Open request details" aria-pressed={selected === row.id} onClick={() => inspect(row.original)}>
+        <ArrowUpRightIcon size={16} aria-hidden="true" />
+      </button> }),
   ]);
 
   function inspect(call: ModelCallSummary) {
