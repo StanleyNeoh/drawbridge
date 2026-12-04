@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld("drawbridge", {
   planEntryDeletion: (session, ...args) => ipcRenderer.invoke("forest:plan-entry-deletion", session, ...args),
   deleteEntry: (session, ...args) => ipcRenderer.invoke("forest:delete-entry", session, ...args),
   moveChat: (session, ...args) => ipcRenderer.invoke("forest:move-chat", session, ...args),
+  previewParentChange: (session, ...args) => ipcRenderer.invoke("forest:preview-parent-change", session, ...args),
+  confirmParentChange: (session, ...args) => ipcRenderer.invoke("forest:confirm-parent-change", session, ...args),
   createEntry: (session, ...args) => ipcRenderer.invoke("forest:create-entry", session, ...args),
   readChat: (session, ...args) => ipcRenderer.invoke("forest:chat", session, ...args),
   search: (session, ...args) => ipcRenderer.invoke("forest:search", session, ...args),

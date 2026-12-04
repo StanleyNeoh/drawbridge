@@ -3,9 +3,9 @@ import { realpath } from "node:fs/promises";
 import { extname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  parseDocumentRevision, parseForestRelativePath, parseResourceRef, parseUuid,
+  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid,
   type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
-  type TreeRecordV1, type DeletionTarget,
+  type TreeRecordV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
 import { ForestFiles, missing } from "./files";
 import * as records from "./records";
@@ -20,7 +20,7 @@ import { rebuildLinks, rootEntries } from "./forest-indexes";
 import { deleteUserImagesAt, imageFilename, imageResources, observeUserImage, readUserImage, reconcileUserImages, relocateUserImages,
   type ObservedImage } from "./user-images";
 import { hasImageStorage, prepareManagedImages, readManagedScreenshot, saveManagedScreenshot } from "./managed-images";
-import { ChildNotes, childFolderMoves } from "./child-notes";
+import { ChildNotes, childFolderMoves, noteParent } from "./child-notes";
 import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfPageRange } from "../shared/nodes";
 
 const manifestPath = ".meta/forest.json";
@@ -417,6 +417,64 @@ export class ForestStore {
         await this.chatIndex.updated(forest, next);
       }
     });
+  }
+
+  previewParentChange(change: ParentChange): Promise<ParentChangePreview> {
+    return this.serial(async () => ({ version: (await this.parentChangePlan(change)).version }));
+  }
+
+  confirmParentChange(change: ParentChange, expectedVersion: string) {
+    return this.serial(async () => {
+      const { forest, chat, reference, version } = await this.parentChangePlan(change);
+      if (version !== expectedVersion) throw new Error("The forest hierarchy changed. Review the destination again.");
+      const next = { ...chat, reference };
+      await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
+      await this.chatIndex.updated(forest, next);
+    });
+  }
+
+  private async parentChangePlan(change: ParentChange) {
+    const node = parseForestNodeRef(change.node);
+    const parent = change.parent === null ? null : parseForestNodeRef(change.parent);
+    if (node.kind !== "chat" || change.anchor !== undefined) throw new Error("This parent change is unavailable");
+    const workspace = await this.collectWorkspace();
+    const { forest } = workspace;
+    const chats = await this.chatIndex.list(forest, workspace.warnings);
+    if (!chats.some(chat => chat.id === node.id)) throw new Error("The conversation is unavailable");
+    const chat = await this.readChat(node.id);
+    if (chat.turns.some(({ attempt }) => attempt.status === "queued" || attempt.status === "running")) {
+      throw new Error("Cancel the queued or running attempt before changing the Parent.");
+    }
+
+    const nodes = new Map<string, { kind: ForestNodeRef["kind"]; reference?: ForestReference; path?: string }>();
+    for (const item of chats) nodes.set(item.id, { kind: "chat", reference: item.reference });
+    const available = new Set(workspace.availableResourceIds);
+    for (const item of forest.resources) {
+      if (available.has(item.resourceId)) nodes.set(item.resourceId, {
+        kind: item.kind, reference: item.parent && { parent: item.parent, anchor: item.anchor }, path: item.relativePath,
+      });
+    }
+    for (const item of workspace.notes) {
+      nodes.set(item.id, { kind: "markdown", reference: { parent: noteParent(item), anchor: item.anchor }, path: item.relativePath });
+    }
+    for (const item of workspace.images) nodes.set(item.id, {
+      kind: "image", reference: item.parent && { parent: item.parent, anchor: item.anchor }, path: item.relativePath,
+    });
+
+    const ancestors = new Set<string>();
+    const ancestry: unknown[] = [];
+    for (let current = parent; current; ) {
+      if (current.id === node.id) throw new Error(ancestors.size ? "A node cannot move under its descendant." : "A node cannot parent itself.");
+      if (ancestors.has(current.id)) throw new Error("The destination has a cyclic ancestry.");
+      ancestors.add(current.id);
+      const entry = nodes.get(current.id);
+      if (!entry || entry.kind !== current.kind) throw new Error("The destination or one of its Parents is unavailable.");
+      ancestry.push([current, entry.reference, entry.path]);
+      current = entry.reference?.parent ?? null;
+    }
+    const reference = parent ? { parent } : undefined;
+    const version = createHash("sha256").update(json([forest.id, node, chat.reference, reference, ancestry])).digest("hex");
+    return { forest, chat, reference, version };
   }
 
   createExplorerItem(destination: unknown, name: unknown, kind: unknown) {

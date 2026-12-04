@@ -239,6 +239,16 @@ export interface ForestReference {
   anchor?: PassageAnchorV1;
 }
 
+export interface ParentChange {
+  node: ForestNodeRef;
+  parent: ForestNodeRef | null;
+  anchor?: PassageAnchorV1;
+}
+
+export interface ParentChangePreview {
+  version: string;
+}
+
 export function referenceAt(anchor: PassageAnchorV1): ForestReference {
   const parent: ForestNodeRef = "source" in anchor
     ? { kind: anchor.source.kind, id: anchor.source.resourceId }

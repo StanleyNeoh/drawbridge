@@ -10,7 +10,7 @@ import type { ConversationContextMode, PdfPageRange } from "../../shared/nodes";
 import { conversationContextLabels, isConversationContextMode } from "../../shared/nodes/conversation";
 import type { ImageRecord } from "../../shared/image-records";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
-import { visiblePassageText, type DeletionTarget, type PdfRegionAnchorV1 } from "../../shared/forest-contracts";
+import { visiblePassageText, type DeletionTarget, type ParentChange, type ParentChangePreview, type PdfRegionAnchorV1 } from "../../shared/forest-contracts";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../markdown/preview";
 import { passageHover } from "../workbench/passage-hover";
@@ -51,6 +51,8 @@ export interface ForestWorkbenchApi {
   planEntryDeletion(path: string, kind: "file" | "folder"): Promise<{ version: string; research?: DeletionPlan }>;
   deleteEntry(path: string, kind: "file" | "folder", version: string): Promise<void>;
   moveChat(id: string, folder: string): Promise<void>;
+  previewParentChange(change: ParentChange): Promise<ParentChangePreview>;
+  confirmParentChange(change: ParentChange, version: string): Promise<void>;
   createEntry(folder: string, name: string, kind: "file" | "folder"): Promise<void>;
   readChat(id: string): Promise<ChatRecordV1>;
   search(query: string, resourceId: string, kind: string, unavailable: boolean): Promise<SearchMatch[]>;
@@ -99,17 +101,20 @@ interface ConversationOptions {
   removePassage?(anchor:PassageAnchorV1):void;
   chat?: ChatRecordV1;
   summary?: ChatSummary;
-  source?: ResourceRecord;
   open(id: string): void;
-  openSource?(): void;
+  openSource(anchor: PassageAnchorV1): void;
+  related(): {
+    anchor?: PassageAnchorV1;
+    source?: { id: string; label: string };
+    unavailable: boolean;
+    ancestors: ChatSummary[];
+  };
   openedAt: number;
   openModelCalls(selection: ModelCallSelection): void;
-  sourceUnavailable?: boolean;
   branch?(anchor: ChatTextAnchorV1): void;
   explain?(anchor:ChatTextAnchorV1, question:string): Promise<void>;
   note?(anchor: PassageAnchorV1, body:string): Promise<void>;
   retry?(questionId: string, attemptId: string): Promise<void>;
-  ancestors?(): ChatSummary[];
   updateDetails?(label?: string, bookmarked?: boolean): Promise<void>;
   updateSourceContext(mode: ConversationContextMode | null): Promise<void>;
   draftTitle: string;
@@ -287,14 +292,13 @@ export function createConversation(options: ConversationOptions) {
     finally { input.disabled = save.disabled = false; }
   });
   const sourceStatus = element("span", "wb-page-number", "Source unavailable");
-  sourceStatus.hidden = !options.sourceUnavailable;
   const actions = element("div", "wb-conversation-actions");
   sourceBar.append(label, rename, sourceStatus, actions);
-  const source = options.openSource && iconButton("Jump to anchor", "link", options.openSource);
-  if (source) {
-    source.disabled = !!options.sourceUnavailable;
-    actions.append(source);
-  }
+  const source = iconButton("Jump to anchor", "link", () => {
+    const { anchor } = options.related();
+    if (anchor) options.openSource(anchor);
+  });
+  actions.append(source);
   const debug = iconButton("Debug", "debug", () => {
     if (summary) options.openModelCalls({ kind: "conversation", conversation: { id: summary.id, label: chatTitle(summary) }, openedAt: options.openedAt });
   });
@@ -354,35 +358,41 @@ export function createConversation(options: ConversationOptions) {
     bookmark.setAttribute("aria-pressed", String(next.bookmarked));
     setButtonIcon(bookmark, next.bookmarked ? "bookmark-remove" : "bookmark");
     labelIconButton(bookmark, "Bookmark conversation", next.bookmarked ? "Remove conversation bookmark" : "Bookmark conversation");
-    for (const entry of options.ancestors?.() ?? []) {
-      const link = ancestorLinks.get(entry.id);
-      if (link && link.textContent !== chatTitle(entry)) link.textContent = chatTitle(entry);
-    }
+    updateRelated();
   }
   bookmark.hidden = true;
   actions.append(debug, bookmark, renameButton, contextButton);
   panel.append(sourceBar);
   const relatedBar = element("div", "wb-panel-bar wb-conversation-related");
-  let fileLink: HTMLButtonElement | undefined;
-  if (!source && options.source) {
-    const file = options.source;
-    fileLink = button(file.relativePath, () => options.open(file.resourceId), "wb-source-link");
-    fileLink.disabled = !!options.sourceUnavailable;
-    relatedBar.append(fileLink);
-  }
-  const ancestorLinks = new Map<string, HTMLButtonElement>();
-  const ancestors = options.ancestors?.() ?? [];
-  if (ancestors.length) {
-    const path = element("details","wb-ancestors");
-    path.append(element("summary",undefined,"Ancestor path"));
-    for (const entry of ancestors) {
-      const link = button(chatTitle(entry), () => options.open(entry.id), "wb-source-link");
-      ancestorLinks.set(entry.id, link);
-      path.append(link);
+  let relatedSignature: string | undefined;
+  function updateRelated() {
+    const { anchor, source: file, unavailable, ancestors } = options.related();
+    source.hidden = !anchor;
+    source.disabled = unavailable;
+    sourceStatus.hidden = !unavailable;
+    const activeFile = anchor ? undefined : file;
+    const links = ancestors.map(entry => [entry.id, chatTitle(entry)] as const);
+    const signature = JSON.stringify([activeFile, unavailable, links]);
+    if (signature === relatedSignature) return;
+    relatedSignature = signature;
+    const expanded = relatedBar.querySelector("details")?.open ?? false;
+    relatedBar.replaceChildren();
+    if (activeFile) {
+      const link = button(activeFile.label, () => options.open(activeFile.id), "wb-source-link");
+      link.disabled = unavailable;
+      relatedBar.append(link);
     }
-    relatedBar.append(path);
+    if (links.length) {
+      const path = element("details", "wb-ancestors");
+      path.open = expanded;
+      path.append(element("summary", undefined, "Ancestor path"));
+      for (const [id, title] of links) path.append(button(title, () => options.open(id), "wb-source-link"));
+      relatedBar.append(path);
+    }
+    relatedBar.hidden = !relatedBar.childElementCount;
   }
-  if (relatedBar.childElementCount) panel.append(relatedBar);
+  panel.append(relatedBar);
+  updateRelated();
   if (summary) updateSummary(summary);
   const container = element("div", "wb-thread-host");
   const loading = element("p", "wb-reply-status", "Loading conversation…");
@@ -666,11 +676,7 @@ export function createConversation(options: ConversationOptions) {
   });
   renderObserver.observe(history, { childList: true, subtree: true });
   return { element: panel, update, updateSummary, refreshDocument: ownerEvents.refresh, failed(reason: unknown) { loading.hidden = true; showError(reason); },
-    relocate(relativePath: string, available: boolean) {
-      if (fileLink) { fileLink.textContent = relativePath; fileLink.disabled = !available; }
-      if (source) source.disabled = !available;
-      sourceStatus.hidden = available;
-    }, dispose() {
+    dispose() {
     picker?.close();
     disposed = true;
     renderObserver.disconnect();

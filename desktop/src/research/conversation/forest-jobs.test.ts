@@ -60,6 +60,52 @@ test("the first question labels new chats until model generation settles, with i
   });
 });
 
+test("reparenting waits for cancellation, then retry uses the new Parent and detachment uses only own history", async () => {
+  await withForest(async store => {
+    const mock = new MockProvider(0);
+    const entered = Promise.withResolvers<void>();
+    const requests: ChatProviderRequest[] = [];
+    const jobs = new ForestJobs(store, { propose: mock.propose.bind(mock), async answer(request, signal) {
+      requests.push(request);
+      if (request.messages.at(-1)?.text === "Waiting question" && requests.length === 3) {
+        entered.resolve();
+        await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+        return { status: "canceled" };
+      }
+      return { status: "completed", answer: { text: "Saved answer", citations: [] } };
+    } });
+    const child = await jobs.ask(null, "Child history");
+    await idle(jobs);
+    const parent = await jobs.ask(null, "Parent history");
+    await idle(jobs);
+    const historicalTurn = (await store.readChat(child.chatId)).turns[0];
+    const node = { kind: "chat" as const, id: child.chatId };
+    const attach = { node, parent: { kind: "chat" as const, id: parent.chatId } };
+    const { version } = await store.previewParentChange(attach);
+    const waiting = await jobs.ask(null, "Waiting question", child.chatId);
+    await entered.promise;
+    try {
+      await expect(store.confirmParentChange(attach, version)).rejects.toThrow("Cancel the queued or running attempt");
+    } finally {
+      await jobs.cancel(waiting.attemptId);
+      await idle(jobs);
+    }
+    await store.confirmParentChange(attach, version);
+    await jobs.retry(child.chatId, waiting.questionId, waiting.attemptId);
+    await idle(jobs);
+    expect(requests[3].messages.filter(message => message.role === "user").map(message => message.text))
+      .toEqual(["Parent history", "Child history", "Waiting question"]);
+
+    const detach = { node, parent: null };
+    await store.confirmParentChange(detach, (await store.previewParentChange(detach)).version);
+    await jobs.ask(null, "Detached question", child.chatId);
+    await idle(jobs);
+    expect(requests[4].messages.filter(message => message.role === "user").map(message => message.text))
+      .toEqual(["Child history", "Waiting question", "Detached question"]);
+    expect((await store.readChat(child.chatId)).turns[0]).toEqual(historicalTurn);
+  });
+});
+
 test("branches inherit forest defaults and use migrated parent conversation settings", async () => {
   await withForest(async (store, dir) => {
     const requests: ChatProviderRequest[] = [];

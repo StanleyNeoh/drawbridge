@@ -29,6 +29,39 @@ afterEach(async () => {
   }
 });
 
+test("changing a Conversation's Parent preserves its research and updates linked deletion after reopen", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const initial = await store.snapshot();
+  const conversation = initial.chats.find(chat => chat.reference?.parent.kind === "markdown")!;
+  const original = await store.readChat(conversation.id);
+  const label = await store.readTree(original.treeId);
+  const parent = initial.chats.find(chat => !chat.reference && chat.id !== conversation.id)!;
+  const node = { kind: "chat" as const, id: conversation.id };
+  const attach = { node, parent: { kind: "chat" as const, id: parent.id } };
+  const detach = { node, parent: null };
+  const canceled = await store.previewParentChange(detach);
+  assert.deepEqual(await store.readChat(node.id), original);
+
+  const preview = await store.previewParentChange(attach);
+  await store.confirmParentChange(attach, preview.version);
+  const newReference = { parent: attach.parent };
+  assert.deepEqual((await store.explorerSnapshot()).chats.find(chat => chat.id === node.id)?.reference, newReference);
+  await assert.rejects(store.confirmParentChange(detach, canceled.version), /review/i);
+  await assert.rejects(store.previewParentChange({ ...attach, parent: node }), /itself/);
+  await assert.rejects(store.previewParentChange({ node: attach.parent, parent: node }), /descendant/);
+  await assert.rejects(store.previewParentChange({ node, parent: { ...node, id: parseUuid(randomUUID()) } }), /unavailable/);
+
+  const reopened = await ForestStore.open(root);
+  assert.deepEqual(await reopened.readChat(node.id), { ...original, reference: newReference });
+  assert.deepEqual(await reopened.readTree(original.treeId), label);
+  assert.ok((await reopened.planDeletion({ kind: "conversation", id: parent.id })).chats.includes(node.id));
+  const detachPreview = await reopened.previewParentChange(detach);
+  await reopened.confirmParentChange(detach, detachPreview.version);
+  assert.equal((await (await ForestStore.open(root)).readChat(node.id)).reference, undefined);
+  assert.ok(!(await reopened.planDeletion({ kind: "conversation", id: parent.id })).chats.includes(node.id));
+});
+
 test("folder relocation replays after a rename and preserves path boundaries and stable IDs", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);

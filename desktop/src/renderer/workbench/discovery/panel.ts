@@ -287,17 +287,19 @@ export function mountDiscovery(options: Controls) {
     view.query.focus();
   });
   let mindMap: ReturnType<typeof workbenchPanel> | undefined;
+  let refreshMap: (() => void) | undefined;
   const mapButton = iconButton("Mind map", "graph", () => {
     if (mindMap) { mindMap.show(); return; }
     const panel = workbenchPanel(mapButton, { title: "Mind map", className: "db-discovery discovery-map", placement: "tab",
-      onClose() { view.dispose(); mindMap = undefined; },
+      onClose() { view.dispose(); mindMap = undefined; refreshMap = undefined; },
       onShow() { view.show(); },
     });
     const view = mountMindMap(panel.content, options);
+    refreshMap = view.show;
     mindMap = panel;
     panel.show();
   });
   searchButton.disabled = mapButton.disabled = true;
   options.toolbar.append(searchButton, mapButton);
-  return { enable() { searchButton.disabled = mapButton.disabled = false; } };
+  return { enable() { searchButton.disabled = mapButton.disabled = false; }, refresh() { refreshMap?.(); } };
 }

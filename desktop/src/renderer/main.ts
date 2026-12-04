@@ -47,6 +47,8 @@ declare global {
       planEntryDeletion: Scoped<ForestApi["planEntryDeletion"]>;
       deleteEntry: Scoped<ForestApi["deleteEntry"]>;
       moveChat: Scoped<ForestApi["moveChat"]>;
+      previewParentChange: Scoped<ForestApi["previewParentChange"]>;
+      confirmParentChange: Scoped<ForestApi["confirmParentChange"]>;
       createEntry: Scoped<ForestApi["createEntry"]>;
       ask: Scoped<ForestApi["ask"]>;
       askTarget: Scoped<NonNullable<ForestApi["askTarget"]>>;
@@ -193,6 +195,8 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       planEntryDeletion: (...args) => host.planEntryDeletion(id, ...args),
       deleteEntry: (...args) => host.deleteEntry(id, ...args),
       moveChat: (...args) => host.moveChat(id, ...args),
+      previewParentChange: (...args) => host.previewParentChange(id, ...args),
+      confirmParentChange: (...args) => host.confirmParentChange(id, ...args),
       createEntry: (...args) => host.createEntry(id, ...args),
       complete: (...args) => host.complete(id, ...args),
       readResource: (...args) => host.readResource(id, ...args),

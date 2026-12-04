@@ -12,6 +12,7 @@ import { mediaTools } from "../reader/media-tools";
 import { anchorKey, renameConversation, confirmRemoval, makeDialog, removalList, showAnnotations } from "./annotations";
 import { drawForestTree, explorerMoves, type ExplorerTarget } from "./forest-explorer";
 import { contextKey, contextMenu, contextPoint, type ContextAction } from "./context-menu";
+import { changeParentDialog } from "./change-parent";
 import { parseUuid, visiblePassageText, type DeletionTarget, type ForestNodeRef } from "../../shared/forest-contracts";
 import { mountMarkdown } from "../markdown";
 import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
@@ -206,6 +207,11 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
     const items: ContextAction[] = [];
+    if (target?.kind === "conversation") {
+      items.push({ label: "Change parent", run: () =>
+        changeParentDialog(explorer, { kind: "chat", id: parseUuid(target.id) }, () => session, host,
+          () => update().catch(reason => report(fileActionError(reason)))) });
+    }
     if (host.saveNodeNote && target?.kind === "conversation") {
       items.push({ label: "Add Markdown document", run: () => noteDialog({ kind: "chat", id: parseUuid(target.id) }, undefined, explorer) });
     } else if (host.saveNodeNote && target?.kind === "file" && target.id) {
@@ -599,15 +605,15 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         view.update(file);
       }
       renderTree();
+      discovery.refresh();
       await Promise.all([...conversations].map(async ([id, view]) => {
-        const old = previous.get(id)?.latestAttempt;
+        const prior = previous.get(id);
+        const old = prior?.latestAttempt;
         const summary = chat(id);
         if (summary) view.updateSummary(summary);
         const nextAttempt = summary?.latestAttempt;
-        const source = sourceId(id);
-        const file = source && resource(source);
-        if (file) view.relocate(file.relativePath, next.availableResourceIds.includes(file.resourceId));
-        if (nextAttempt?.id !== old?.id || nextAttempt?.status !== old?.status || nextAttempt?.status === "running") await readConversation(id, true);
+        if (JSON.stringify(prior?.reference) !== JSON.stringify(summary?.reference) ||
+          nextAttempt?.id !== old?.id || nextAttempt?.status !== old?.status || nextAttempt?.status === "running") await readConversation(id, true);
         else view.update(transcripts.get(id));
       }));
       for (const view of readers.values()) view.draw();
@@ -814,30 +820,37 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     const openedAt = conversationStarts.get(id) ?? Date.now();
     const parent = sourceId(id);
     const conversation = chat(id);
-    const draft = drafts.get(id);
-    const reference = conversation?.reference;
-    const anchor = draft?.anchor ?? reference?.anchor;
-    const ancestors: ChatSummary[] = [];
-    let parentChat = draft?.kind === "branch" ? chat(draft.anchor.chatId)
-      : reference?.parent.kind === "chat" ? chat(reference.parent.id) : undefined;
-    while (parentChat && !ancestors.includes(parentChat)) {
-      ancestors.unshift(parentChat);
-      const next = parentChat.reference?.parent;
-      parentChat = next?.kind === "chat" ? chat(next.id) : undefined;
+    function related() {
+      const draft = drafts.get(id);
+      const reference = chat(id)?.reference;
+      const parent = sourceId(id);
+      const source = parent ? resource(parent) ?? image(parent) : undefined;
+      const ancestors: ChatSummary[] = [];
+      let parentChat = draft?.kind === "branch" ? chat(draft.anchor.chatId)
+        : reference?.parent.kind === "chat" ? chat(reference.parent.id) : undefined;
+      while (parentChat && !ancestors.includes(parentChat)) {
+        ancestors.unshift(parentChat);
+        const next = parentChat.reference?.parent;
+        parentChat = next?.kind === "chat" ? chat(next.id) : undefined;
+      }
+      return {
+        anchor: draft?.anchor ?? reference?.anchor,
+        source: parent && source ? { id: parent, label: source.relativePath } : undefined,
+        unavailable: !!parent && !!resource(parent) && !session.availableResourceIds.includes(parent),
+        ancestors,
+      };
     }
     const view = createConversation({
       removePassage: remove,
       onPassageContext: deletionContext,
       previewText,
-      summary: conversation, chat: transcripts.get(id), source: parent ? resource(parent) : undefined, open,
-      sourceUnavailable: !!parent && !!resource(parent) && !session.availableResourceIds.includes(parent),
-      openSource: anchor ? () => jump(anchor) : undefined,
+      summary: conversation, chat: transcripts.get(id), open, related,
+      openSource: anchor => { void jump(anchor); },
       openedAt,
       openModelCalls: selection => showModelCalls(workspace, selection),
       branch: host.askTarget ? anchor => openDraft({kind:"branch", anchor}) : undefined,
       explain: host.askTarget ? (anchor,question) => explain({kind:"branch",anchor},question) : undefined,
       note: savePassage,
-      ancestors: () => ancestors.map(entry => chat(entry.id) ?? entry),
       branches: () => session.chats.filter(c => c.reference?.parent.kind === "chat" && c.reference.parent.id === id)
         .map(chat => ({ chat, unread: unread.has(chat.id) })),
       marks: () => [

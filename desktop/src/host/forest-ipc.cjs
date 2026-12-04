@@ -198,6 +198,8 @@ function registerForestHandlers(profile, getWindow, trusted) {
   bound("plan-entry-deletion", (current, ...args) => current.store.planEntryDeletion(...args));
   bound("delete-entry", (current, ...args) => current.store.deleteEntry(...args));
   bound("move-chat", (current, ...args) => current.store.moveChat(...args));
+  bound("preview-parent-change", (current, ...args) => current.store.previewParentChange(...args));
+  bound("confirm-parent-change", (current, ...args) => current.store.confirmParentChange(...args));
   bound("create-entry", (current, ...args) => current.store.createExplorerItem(...args));
   bound("organize", (current, ...args) => current.discovery.organizeTree(...args));
   bound("links", current => current.discovery.cheatsheetLinks());
