@@ -167,8 +167,7 @@ test("branches inherit forest defaults and use migrated parent conversation sett
     const quote = answer.text.slice(0, 12);
     const target = { kind: "branch", anchor: { version: 1, kind: "chat-text", chatId: root.id,
       messageId: answer.id, revision: answer.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } } as const;
-    await store.updateResearchSettings(null, { conversationContextMode: "selected-message",
-      toolPreferences: { chat: { web_search: false } } });
+    await store.updateResearchSettings(null, { conversationContextMode: "selected-message" });
     const reopened = await ForestStore.open(dir);
     const continued = new ForestJobs(reopened, provider);
     await continued.ask(target, "Selected default");
