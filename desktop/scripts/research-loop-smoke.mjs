@@ -255,7 +255,7 @@ async function verifyToolSettings(page) {
     assert.equal(await web.count(), 0);
   }
   await page.keyboard.press("Escape");
-  const { sessionId, forest } = await page.evaluate(() => window.drawbridge.restoreForest());
+  const { sessionId, forest, images } = await page.evaluate(() => window.drawbridge.restoreForest());
   const parentTools = { chat: [], markdown: ["edit_inline"], pdf: ["request_anchor_context"], image: ["ocr_to_markdown"] };
   async function verifyRequest(chatId, kind) {
     const attempt = await completedAttempt(page, sessionId, chatId);
@@ -269,7 +269,9 @@ async function verifyToolSettings(page) {
     window.drawbridge.askTarget(sessionId, { kind: "unanchored-branch", chatId: rootId }, "Check Conversation Parent tools"), { sessionId, rootId });
   await verifyRequest(branch.chatId, "chat");
   for (const kind of ["markdown", "pdf", "image"]) {
-    const id = forest.resources.find(file => file.kind === kind).resourceId;
+    const id = kind === "image" ? images.find(file => file.relativePath === "chart.png")?.id
+      : forest.resources.find(file => file.kind === kind)?.resourceId;
+    assert.ok(id, "Missing " + kind + " tool fixture");
     const receipt = await page.evaluate(({ sessionId, id, kind }) =>
       window.drawbridge.ask(sessionId, id, "Check " + kind + " tools"), { sessionId, id, kind });
     await verifyRequest(receipt.chatId, kind);
