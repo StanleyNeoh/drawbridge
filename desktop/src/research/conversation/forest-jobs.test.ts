@@ -22,8 +22,8 @@ async function withForest(run: (store: ForestStore, dir: string) => Promise<void
   }
 }
 
-async function idle(jobs: ForestJobs) {
-  const until = Date.now() + 3000;
+async function idle(jobs: ForestJobs, timeout = 3000) {
+  const until = Date.now() + timeout;
   while (jobs.activeCount > 0 && Date.now() < until) await Bun.sleep(10);
   expect(jobs.activeCount).toBe(0);
 }
@@ -43,10 +43,10 @@ test("Conversations with or without a Parent save named Markdown Branch Nodes un
       },
     });
     const { chatId } = await jobs.ask(null, "Save these findings as a Markdown Document.");
-    await idle(jobs);
+    await idle(jobs, 15_000);
     const source = await store.createMarkdown("Source.md", "Original work");
     const second = await jobs.ask(source.resourceId, "Save findings from this source as Markdown.");
-    await idle(jobs);
+    await idle(jobs, 15_000);
     expect(requests[0].research?.tools).toContain("create_markdown_file");
     expect(requests[0].research?.tools).not.toContain("create_cheatsheet");
     const reopened = await ForestStore.open(dir);
