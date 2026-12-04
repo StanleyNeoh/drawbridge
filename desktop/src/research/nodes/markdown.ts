@@ -1,6 +1,6 @@
 import { parser } from "@lezer/markdown";
 import { visiblePassageText, type QuotedRange } from "../../shared/forest-contracts";
-import { markdownAnchorLinks } from "../../shared/markdown-anchors";
+import { renderMarkdownAnchorLabels } from "../../shared/markdown-anchors";
 import { excerpt, focused, fullRange, maximumExcerpt } from "../context/ranges";
 import type { SourceInput } from "../context/source-input";
 
@@ -26,16 +26,7 @@ export async function retrieveMarkdown({ content, original, file, revision, add,
   const source = { resourceId: file.resourceId, relativePath: file.relativePath };
   if (root?.kind === "markdown" && !expansion && (!original || original.kind === "markdown-text" && original.redirectPath)) {
     const active = original?.kind === "markdown-text" ? original.redirectPath : undefined;
-    let rendered = "";
-    let from = 0;
-    let selection: { from: number; to: number } | undefined;
-    for (const link of markdownAnchorLinks(content)) {
-      rendered += content.slice(from, link.from);
-      if (link.path === active && !selection) selection = { from: rendered.length, to: rendered.length + link.label.length };
-      rendered += link.label;
-      from = link.to;
-    }
-    rendered += content.slice(from);
+    const { text: rendered, focus: selection } = renderMarkdownAnchorLabels(content, active);
     if (active && !selection) result.history.skipped.push(file.relativePath + " (Anchor location unavailable)");
     if (rendered.trim()) add({ version: 1, kind: "markdown-text", source: { ...source, kind: "markdown" }, revision, text: fullRange(content) },
       [1, content.split("\n").length], rendered, selection ? focused(rendered, selection) : rendered);

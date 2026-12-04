@@ -71,6 +71,7 @@ declare global {
       cancelDeepSeekMedia: Scoped<NonNullable<ForestApi["cancelMedia"]>>;
       saveMediaMarkdown: Scoped<NonNullable<ForestApi["saveMediaMarkdown"]>>;
       writeMarkdown: Scoped<ForestApi["writeMarkdown"]>;
+      reviewMarkdownEdit: Scoped<ForestApi["reviewMarkdownEdit"]>;
       recoverMarkdown: Scoped<ForestApi["recoverMarkdown"]>;
       onFlush(handler: () => Promise<void>): void;
       proposeMarkdown: Scoped<ForestApi["proposeMarkdown"]>;
@@ -225,6 +226,7 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       cancelMedia: (...args) => host.cancelDeepSeekMedia(id, ...args),
       saveMediaMarkdown: (...args) => host.saveMediaMarkdown(id, ...args),
       writeMarkdown: (...args) => host.writeMarkdown(id, ...args),
+      reviewMarkdownEdit: (...args) => host.reviewMarkdownEdit(id, ...args),
       recoverMarkdown: (...args) => host.recoverMarkdown(id, ...args),
       proposeMarkdown: (...args) => host.proposeMarkdown(id, ...args),
       cancelProposal: requestId => host.cancelProposal(id, requestId),

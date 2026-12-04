@@ -49,3 +49,14 @@
 .wb-activity-hits { margin-top: 4px; }
 .wb-activity-hits summary { cursor: pointer; }
 .wb-activity-hits ul { padding-inline-start: 16px; margin-block: 4px 0; }
+.wb-inline-edit { margin-block: 10px; }
+.wb-inline-edit h4 { margin: 0; font-size: 13px; }
+.wb-inline-edit-diff > :is(del, ins) {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 4px 8px;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+}
+.wb-inline-edit-diff del { background: var(--wb-warning-bg); color: var(--wb-warning-ink); }
+.wb-inline-edit-diff ins { background: var(--wb-selected); }

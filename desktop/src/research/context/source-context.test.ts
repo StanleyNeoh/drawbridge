@@ -293,7 +293,7 @@ test("PDF requests use saved offsets after reopening, allow a same-Turn override
   });
 });
 
-test("anchored Markdown sends the whole file with focus and reports supplied ranges", async () => {
+test("anchored Markdown sends the whole file with focus and offers inline editing", async () => {
   await withStore(async store => {
     const document = "# Study\n\nInitial claim.\n\nA second paragraph already in scope.\n\n## Results\n\nMeasured rainfall was 24 mm.";
     const file = await store.createMarkdown("rain.md", document);
@@ -305,14 +305,6 @@ test("anchored Markdown sends the whole file with focus and reports supplied ran
     const requests: ChatProviderRequest[] = [];
     const provider: ModelProvider = { propose: new MockProvider(0).propose, async answer(request) {
       requests.push(structuredClone(request));
-      if (requests.length === 1) return { status: "completed", answer: { text: "", citations: [], research: {
-        answerMarkdown: "", localCitations: [], toolCalls: [
-          { name: "expand_source_context", sourceId: "source-1", range: { unit: "line", from: 1, to: 9 } },
-          { name: "expand_source_context", sourceId: "source-1", range: { unit: "page", from: 1, to: 1 } },
-          { name: "expand_source_context", sourceId: "source-1", range: { unit: "line", from: 10, to: 12 } },
-          { name: "expand_source_context", sourceId: "other-file", range: { unit: "line", from: 1, to: 1 } },
-        ],
-      } } };
       const text = request.evidence.some(item => item.kind === "text" && item.text.includes("24 mm")) ? "It was 24 mm." : "Unavailable.";
       return { status: "completed", answer: { text, citations: [] } };
     } };
@@ -321,9 +313,8 @@ test("anchored Markdown sends the whole file with focus and reports supplied ran
     await wait(() => jobs.activeCount === 0);
     expect(requests[0].evidence).toEqual([{ id: "source-1", kind: "text",
       location: { kind: "markdown", lines: [1, 9] }, text: document.replace(quote, `<focus>${quote}</focus>`) }]);
-    expect(requests[1].evidence).toEqual(requests[0].evidence);
-    expect(requests[1].contextStatus).toContain("source-1 line 1–9 (already supplied or empty)");
-    expect(requests[1].contextStatus).toHaveLength(4);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].research?.tools).toEqual(["create_markdown_file", "edit_inline"]);
     const chat = await store.readChat(receipt.chatId);
     expect(chat.reference).toMatchObject({ parent: { kind: "markdown", id: file.resourceId },
       anchor: { ...anchor, redirectPath: expect.stringMatching(/^\.meta\/redirects\//) } });
@@ -348,7 +339,7 @@ test("context for a long selection retains the heading and bounds the supplied t
   });
 });
 
-test("the hosted follow-up preserves Unicode and math with web and local citations", async () => {
+test("hosted answers preserve Unicode and math with web and local citations", async () => {
   await withStore(async store => {
     const file = await store.createMarkdown("mixed.md", "# Prompt\n\nInitial question.\n\n## Result\n\nThe trial yielded 24 mm.");
     let hostedRounds = 0, clarificationCalls = 0;
@@ -361,19 +352,14 @@ test("the hosted follow-up preserves Unicode and math with web and local citatio
       },
       async answerHosted(request) {
         hostedRounds++;
-        if (hostedRounds === 1) {
-          expect(request.evidence.map(item => item.id)).toEqual(["source-1"]);
-          return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations: [], toolCalls: [
-            { name: "expand_source_context", sourceId: "source-1", range: { unit: "line", from: 5, to: 7 } },
-          ] }, web: { sources: [], searches: [{ query: "trial results", status: "completed" }],
-            activity: [{ kind: "search", queries: ["trial results"], status: "completed", hits: [] }] } } };
-        }
         expect(request.evidence[0]).toMatchObject({ id: "source-1", text: expect.stringContaining("24 mm.") });
         const start = Array.from(answerText.slice(0, answerText.indexOf("Research"))).length;
         const answer = hostedAnswer({ status: "completed", output: [{ type: "message", role: "assistant", content: [{
           type: "output_text", text: answerText, annotations: [{ type: "url_citation", url: website, start_index: start, end_index: Array.from(answerText).length }],
         }] }] }, "responses");
-        return { status: "completed", answer: { ...answer, research: { answerMarkdown: answerText, toolCalls: [], localCitations: [
+        return { status: "completed", answer: { ...answer,
+          web: { sources: answer.web?.sources ?? [], searches: [{ query: "trial results", status: "completed" }],
+            activity: [{ kind: "search", queries: ["trial results"], status: "completed", hits: [] }] }, research: { answerMarkdown: answerText, toolCalls: [], localCitations: [
           { answerQuote: "The trial yielded $24$ mm.", evidence: [{ sourceId: "source-1", quote: "yielded 24 mm" }] },
           { answerQuote: "Research continues.", evidence: [{ sourceId: "invented-source", quote: "Initial question." }] },
         ] } } };
@@ -385,7 +371,7 @@ test("the hosted follow-up preserves Unicode and math with web and local citatio
     await wait(() => jobs.activeCount === 0);
     const attempt = (await store.readChat(chatId)).turns[0].attempt;
     if (attempt.status !== "completed") throw new Error("Expected mixed answer");
-    expect(hostedRounds).toBe(2);
+    expect(hostedRounds).toBe(1);
     expect(clarificationCalls).toBe(0);
     expect(attempt.answer.text).toBe(answerText);
     expect(attempt.evidence?.searches).toEqual([{ query: "trial results", status: "completed" }]);

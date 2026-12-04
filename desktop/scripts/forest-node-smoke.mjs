@@ -102,6 +102,33 @@ try {
   await unavailable.getByText(/Unavailable/).waitFor();
   await button(unavailable, "Close").click();
   await writeFile(redirectPath, destinations);
+  await anchorLink.click();
+  const editConversation = page.getByRole("tabpanel", { name: redirectBranch.title, exact: true });
+  async function askInlineEdit(question) {
+    const input = editConversation.getByRole("textbox", { name: "Question", exact: true });
+    await input.fill(question);
+    await button(editConversation, "Send question").click();
+  }
+  const editQuestion = 'Replace "A passage with a branch." with "A revised passage."';
+  const originalText = await readFile(path.join(forest, "Redirect.md"), "utf8");
+  await askInlineEdit(editQuestion);
+  const review = editConversation.getByRole("region", { name: "Proposed Markdown edits" });
+  await review.getByText("A revised passage.", { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText);
+  await button(review, "Discard edits").click();
+  await editConversation.getByText("Markdown edits discarded.", { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText);
+  await askInlineEdit(editQuestion);
+  await button(review, "Accept edits").click();
+  await editConversation.getByText("Markdown edits accepted.", { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText.replace("A passage with a branch.", "A revised passage."));
+  await askInlineEdit("Summarize the revised document");
+  await page.waitForFunction(async ({ sessionId, id }) => {
+    const chat = await window.drawbridge.readChat(sessionId, id);
+    const last = chat.turns.at(-1);
+    return last.question.text === "Summarize the revised document" && last.attempt.status === "completed" &&
+      last.attempt.requests[0].body.evidence[0].text === "Before\n\n<focus>A revised passage.</focus>\n\nAfter\n";
+  }, { sessionId: (await getForest()).sessionId, id: redirectBranch.id });
   await verifyImage("Chart.png");
   const explorer = page.getByRole("navigation", { name: "Research forest" });
   assert.equal(await button(explorer, "Hidden chart.png").count(), 0);

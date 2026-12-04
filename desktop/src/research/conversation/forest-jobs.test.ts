@@ -410,16 +410,19 @@ test("Markdown preview evidence uses the displayed selection and cites its raw r
     const receipt = await jobs.ask({kind:"source", anchor}, question);
     await idle(jobs);
     const saved = await (await ForestStore.open(dir)).readChat(receipt.chatId);
-    expect(saved.reference?.anchor).toEqual(anchor);
+    expect(saved.reference?.anchor).toMatchObject({ ...anchor, redirectPath: expect.any(String) });
     const {attempt} = saved.turns[0];
     const prompt = question;
     const context = document.replace(quote, "<focus>" + quote + "</focus>");
     expect(attempt.requests?.[0]).toMatchObject({ prompt, body:{
       messages:[{role:"user", text:prompt}], evidence:[{id:"source-1", kind:"text", text:context}],
     } });
-    expect(attempt.evidence?.sources[0]).toMatchObject({anchor:{text:{from:0, to:document.length, quote:document}}});
+    const raw = (await store.readResource(file.resourceId)).content as string;
+    expect(attempt.evidence?.sources[0]).toMatchObject({anchor:{text:{from:0, to:raw.length, quote:raw}}});
     // An unsupported display string in a portable forest cannot supply new evidence.
-    const forged = {...anchor, text:{...text, visibleQuote:"a different passage"}};
+    const secondFile = await store.createMarkdown("forged.md", document);
+    const forged = {...anchor, revision: secondFile.revision, source: {...anchor.source,
+      resourceId: secondFile.resourceId, relativePath: secondFile.relativePath}, text:{...text, visibleQuote:"a different passage"}};
     const second = await jobs.ask({kind:"source", anchor:forged}, question);
     await idle(jobs);
     const snapshot = (await store.readChat(second.chatId)).turns[0].attempt.requests?.[0];
@@ -524,3 +527,72 @@ test("a Markdown branch follows its current link label after reopening the Fores
     }
   });
 });
+test("a Markdown Parent changes only when a Conversation edit is accepted", async () => {
+  await withForest(async (store, dir) => {
+    const requests: ChatProviderRequest[] = [];
+    const provider: ModelProvider = {
+      propose: new MockProvider(0).propose,
+      async answer(request) {
+        requests.push(request);
+        const edit = request.messages.at(-1)!.text.startsWith("Edit");
+        return { status: "completed", answer: { text: edit ? "" : "Answer", citations: [],
+          ...(edit && { research: { answerMarkdown: "", localCitations: [], toolCalls: [
+            { name: "edit_inline", changes: [
+              { before: "north bed [dry]", replacement: "north bed [damp]" },
+              { before: "After", replacement: "Later" },
+            ] },
+          ] } }),
+        } };
+      },
+    };
+    const source = await store.createMarkdown("garden.md", "Before\n\nnorth bed [dry]\n\nAfter\n");
+    const anchor = { version: 1, kind: "markdown-text", source: { ...source, kind: "markdown" }, revision: source.revision,
+      text: { from: 8, to: 23, quote: "north bed [dry]", prefix: "Before\n\n", suffix: "\n\nAfter\n" } } as const;
+    const jobs = new ForestJobs(store, provider);
+    const { chatId, attemptId } = await jobs.ask({ kind: "source", anchor }, "Edit the wording");
+    await idle(jobs);
+
+    const reopened = await ForestStore.open(dir);
+    const initial = await reopened.readChat(chatId);
+    const saved = initial.reference?.anchor;
+    if (saved?.kind !== "markdown-text") throw new Error("Missing Markdown Anchor");
+    const raw = 'Before\n\n[[' + saved.redirectPath + '|north bed [dry\\]]]\n\nAfter\n';
+    expect(requests[0].research?.tools).toEqual(["create_markdown_file", "edit_inline"]);
+    expect(initial.turns[0].attempt).toMatchObject({ status: "completed", markdownEdit: {
+      status: "pending", edits: [
+        { before: "north bed [dry\\]", replacement: "north bed [damp\\]" },
+        { before: "After", replacement: "Later" },
+      ],
+    } });
+    const unchanged = (await reopened.readResource(source.resourceId)).content;
+    expect(unchanged).toBe(raw);
+
+    await reopened.reviewMarkdownEdit(chatId, attemptId, "discard");
+    expect((await reopened.readResource(source.resourceId)).content).toBe(unchanged);
+    expect((await reopened.readChat(chatId)).turns[0].attempt).toMatchObject({ markdownEdit: { status: "discarded" } });
+
+    const resumed = new ForestJobs(reopened, provider);
+    const retried = await resumed.ask({ kind: "continue", chatId }, "Edit again");
+    await idle(resumed);
+    await reopened.reviewMarkdownEdit(chatId, retried.attemptId, "accept");
+    expect((await reopened.readResource(source.resourceId)).content).toBe(
+      'Before\n\n[[' + saved.redirectPath + '|north bed [damp\\]]]\n\nLater\n');
+    expect((await reopened.readChat(chatId)).turns[1].attempt).toMatchObject({ markdownEdit: { status: "accepted" } });
+    await resumed.ask({ kind: "continue", chatId }, "Summarize the current document");
+    await idle(resumed);
+    expect(requests[2].evidence).toMatchObject([{ text: "Before\n\n<focus>north bed [damp]</focus>\n\nLater\n" }]);
+  });
+}, 30_000);
+test("a pending Conversation edit cannot overwrite a newer Markdown revision", async () => {
+  await withForest(async store => {
+    const file = await store.createMarkdown("draft.md", "First draft.\n");
+    const jobs = new ForestJobs(store, new MockProvider(0));
+    const { chatId, attemptId } = await jobs.ask(file.resourceId, 'Replace "First draft." with "Second draft."');
+    await idle(jobs, 10_000);
+    await store.writeMarkdown(file.resourceId, file.revision, "Edited outside the Conversation.\n");
+    await expect(store.reviewMarkdownEdit(chatId, attemptId, "accept")).rejects.toThrow("Markdown changed on disk");
+    expect((await store.readResource(file.resourceId)).content).toBe("Edited outside the Conversation.\n");
+    expect((await store.readChat(chatId)).turns[0].attempt).toMatchObject({ markdownEdit: { status: "pending" } });
+    await store.reviewMarkdownEdit(chatId, attemptId, "discard");
+  });
+}, 30_000);

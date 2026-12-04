@@ -2,6 +2,7 @@ import { z } from "zod";
 import { nodeDefinitions } from "../../shared/nodes";
 import type { ChatProviderRequest } from "../../shared/provider-contracts";
 import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
+import { editInline } from "../../shared/tools/edit-inline";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
 import { requestAnchorContext } from "../../shared/tools/request-anchor-context";
 import type { ToolName } from "../../shared/tools";
@@ -19,6 +20,7 @@ function toolCallSchema(tools: readonly ToolName[]) {
     tools.includes(expandSourceContext.name) ? expandSourceContext.schema : z.never(),
     tools.includes(requestAnchorContext.name) ? requestAnchorContext.schema : z.never(),
     tools.includes(createMarkdownFile.name) ? createMarkdownFile.schema : z.never(),
+    tools.includes(editInline.name) ? editInline.schema : z.never(),
   ]);
 }
 
@@ -116,6 +118,7 @@ function structuredEnding(tools: readonly ToolName[]) {
     "Return one JSON object matching this schema.\n" + JSON.stringify(z.toJSONSchema(structuredSchema(tools))),
     "Include answerMarkdown, localCitations, and toolCalls. Use empty arrays when there are no citations or calls.",
     localCitationInstructions, expansion, requested, markdown,
+    tools.includes(editInline.name) && editInline.instructions,
     "Example JSON\n" + JSON.stringify(example, null, 2),
   ].filter(Boolean).join("\n\n");
 }
@@ -131,6 +134,7 @@ function hostedEnding(tools: readonly ToolName[]) {
     "Use hosted web search when it helps answer the question. Attach native web citations to the claims they support. Include a short source quote or section heading when you can identify it precisely.",
     expansion, requested,
     tools.includes(createMarkdownFile.name) && createMarkdownFile.instructions,
+    tools.includes(editInline.name) && editInline.instructions,
     `When answering, write the final Markdown followed by a <drawbridge> block on a new line.
 Use an empty toolCalls array when no Forest tool is needed. Include localCitations for claims supported by local evidence,
 or use an empty array. Keep native web citations in the Markdown.`,

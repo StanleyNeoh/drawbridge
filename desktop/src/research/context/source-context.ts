@@ -70,9 +70,13 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
     result.payload.push({ id, kind: "text", location, text: modelText ?? readable ?? anchor.text.quote });
   }
   const { resource, content } = await store.readResource(file.resourceId);
-  const currentMarkdown = resource.kind === "markdown" && root?.kind === "markdown" && !expansion &&
-    (!original || original.kind === "markdown-text" && original.redirectPath);
-  if (!currentMarkdown && resource.revision !== (original?.revision ?? file.revision)) { result.history.skipped.push(file.relativePath + " (revision changed)"); return; }
-  await sourceRetrieval[file.kind]({ store, result, file, revision: resource.revision, content, original, pages, root,
+  const currentMarkdown = resource.kind === "markdown" && root?.kind === "markdown" && !expansion;
+  const stale = resource.revision !== (original?.revision ?? file.revision);
+  if (stale && !currentMarkdown) { result.history.skipped.push(file.relativePath + " (revision changed)"); return; }
+  const staleQuote = stale && original?.kind === "markdown-text" && !original.redirectPath;
+  if (staleQuote) result.history.skipped.push(file.relativePath + " (Anchor location unavailable)");
+  await sourceRetrieval[file.kind]({ store, result, file, revision: resource.revision, content,
+    original: staleQuote ? undefined : original, pages, root,
     sourcePage, expansion, limit, question, signal, add });
+  if (resource.kind === "markdown" && typeof content === "string") return { revision: resource.revision, text: content };
 }

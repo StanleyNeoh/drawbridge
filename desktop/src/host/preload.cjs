@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld("drawbridge", {
       () => ipcRenderer.send("workspace:flushed", id, false));
   }),
   proposeMarkdown: (session, ...args) => ipcRenderer.invoke("forest:propose", session, ...args),
+  reviewMarkdownEdit: (session, ...args) => ipcRenderer.invoke("forest:review-markdown-edit", session, ...args),
   cancelProposal: (session, id) => ipcRenderer.invoke("forest:cancel-proposal", session, id),
   cancel: (session, id) => ipcRenderer.invoke("forest:cancel", session, id),
   retry: (session, chat, question, attempt) => ipcRenderer.invoke("forest:retry", session, chat, question, attempt),

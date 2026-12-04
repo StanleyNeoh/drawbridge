@@ -4,7 +4,7 @@ import { extname, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
-  type ChatAttemptV1, type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
+  type ChatAttemptV1, type ChatMessage, type DocumentRevision, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
   type TreeRecordV1, type MarkdownAnchorV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ForestRelativePath, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
 import { formatMarkdownAnchorLink, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath } from "../shared/markdown-anchors";
@@ -32,11 +32,13 @@ import { isNodeKind, validateToolPreferences, type ConversationContextMode, type
 const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
 const transactionPath = ".meta/create-chat.pending.json";
+const markdownEditJournal = ".meta/accept-markdown-edit.pending.json";
 const cheatsheetJournal = ".meta/create-cheatsheet.pending.json";
 const regionParentJournal = ".meta/change-region-parent.pending.json";
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
 // Retain the journal path and file record format for pending deletions from older versions.
 const entryDeletionJournal = ".meta/delete-file.pending.json";
+type MarkdownEditAcceptance = { chatId: UUID; attemptId: UUID; revision: DocumentRevision };
 type MarkdownOutput = { title: string; evidence: NonNullable<ChatAttemptV1["evidence"]>; conversationTitle?: string };
 type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage;
   finishedAt: string; output?: MarkdownOutput };
@@ -131,6 +133,7 @@ export class ForestStore {
       await store.childNotes.recover();
       await store.recoverMove();
       await store.recoverCheatsheet();
+      await store.recoverMarkdownEdit();
       await store.recoverRegionParentChange();
       await store.recoverEntryDeletion();
       await archiveStandaloneAnchors(files);
@@ -159,6 +162,7 @@ export class ForestStore {
         await this.childNotes.recover();
         await this.recoverMove();
         await this.recoverCheatsheet();
+        await this.recoverMarkdownEdit();
         await this.recoverRegionParentChange();
         await this.recoverEntryDeletion();
       }
@@ -923,27 +927,105 @@ export class ForestStore {
     return { resource: { ...resource, revision }, content };
   }
 
+  private async markdownForWriting(id: string, expectedRevision: string) {
+    parseDocumentRevision(expectedRevision);
+    const resourceId = parseUuid(id);
+    const forest = await this.manifest();
+    const resource = forest.resources.find(item => item.resourceId === resourceId);
+    if (!resource || resource.deleted || resource.kind !== "markdown") throw new Error("Markdown document is unavailable");
+    const bytes = await this.files.read(resource.relativePath);
+    const { content, revision } = document(bytes, "markdown");
+    if (revision !== expectedRevision) throw new Error("Markdown changed on disk. Reopen the file before saving.");
+    return { forest, resource, bytes, content: content as string };
+  }
+
+  private async saveMarkdownRevision(current: Awaited<ReturnType<ForestStore["markdownForWriting"]>>, text: string,
+    prepare?: (revision: DocumentRevision) => Promise<void>) {
+    const { forest, resource, bytes } = current;
+    const normalized = text.replace(/\r\n?/g, "\n");
+    const original = bytes.toString("utf8");
+    const replacement = original.includes("\r\n") && !/(?<!\r)\n/.test(original) ? normalized.replace(/\n/g, "\r\n") : normalized;
+    const { revision } = document(Buffer.from(replacement), "markdown");
+    await prepare?.(revision);
+    await this.files.write(resource.relativePath, replacement, { beforeCommit: async () => {
+      if (!bytes.equals(await this.files.read(resource.relativePath))) throw new Error("Markdown changed while saving");
+    } });
+    resource.revision = revision;
+    await this.writeManifest(forest);
+    return revision;
+  }
+
   writeMarkdown(id: string, expectedRevision: string, text: string) {
     return this.serial(async () => {
-      parseDocumentRevision(expectedRevision);
-      const resourceId = parseUuid(id);
       if (typeof text !== "string") throw new Error("Expected Markdown text");
-      const forest = await this.manifest();
-      const resource = forest.resources.find(item => item.resourceId === resourceId);
-      if (!resource || resource.deleted || resource.kind !== "markdown") throw new Error("Markdown document is unavailable");
-      const current = await this.files.read(resource.relativePath);
-      if (document(current, "markdown").revision !== expectedRevision) throw new Error("Markdown changed on disk. Reopen the file before saving.");
-      const normalized = text.replace(/\r\n?/g, "\n");
-      const original = current.toString("utf8");
-      const replacement = original.includes("\r\n") && !/(?<!\r)\n/.test(original) ? normalized.replace(/\n/g, "\r\n") : normalized;
-      await this.files.write(resource.relativePath, replacement, { beforeCommit: async () => {
-        if (!current.equals(await this.files.read(resource.relativePath))) throw new Error("Markdown changed while saving");
-      } });
-      const { revision } = document(Buffer.from(replacement), "markdown");
-      resource.revision = revision;
-      await this.writeManifest(forest);
-      return revision;
+      return this.saveMarkdownRevision(await this.markdownForWriting(id, expectedRevision), text);
     });
+  }
+
+  reviewMarkdownEdit(chatId: string, attemptId: string, decision: "accept" | "discard") {
+    return this.serial(async () => {
+      if (decision !== "accept" && decision !== "discard") throw new Error("Invalid Markdown edit decision");
+      const { chat, parent, proposal } = await this.markdownEdit(chatId, attemptId);
+      const status = decision === "accept" ? "accepted" : "discarded";
+      if (proposal.status === status) return;
+      if (proposal.status !== "pending") throw new Error("The Markdown edit was already reviewed.");
+      if (decision === "discard") {
+        proposal.status = status;
+        await this.writeReviewedChat(chat);
+        return;
+      }
+      const current = await this.markdownForWriting(parent.id, proposal.baseRevision);
+      let offset = 0;
+      let replacement = "";
+      for (const edit of proposal.edits) {
+        if (current.content.slice(edit.from, edit.to) !== edit.before) throw new Error("The proposed Markdown change no longer matches.");
+        replacement += current.content.slice(offset, edit.from) + edit.replacement;
+        offset = edit.to;
+      }
+      replacement += current.content.slice(offset);
+      await this.saveMarkdownRevision(current, replacement, async revision => {
+        const plan: MarkdownEditAcceptance = { chatId: chat.id, attemptId: parseUuid(attemptId), revision };
+        await this.files.write(markdownEditJournal, json(plan));
+      });
+      proposal.status = status;
+      await this.writeReviewedChat(chat);
+      await this.files.remove(markdownEditJournal);
+    });
+  }
+
+  private async markdownEdit(chatId: string, attemptId: string) {
+    const id = parseUuid(attemptId);
+    const chat = await this.readChat(parseUuid(chatId));
+    const parent = chat.reference?.parent;
+    const attempt = chat.turns.find(turn => turn.attempt.id === id)?.attempt;
+    if (parent?.kind !== "markdown" || attempt?.status !== "completed" || !attempt.markdownEdit) {
+      throw new Error("The Markdown edit is unavailable.");
+    }
+    return { chat, parent, proposal: attempt.markdownEdit };
+  }
+
+  private writeReviewedChat(chat: ChatRecordV1) {
+    return this.files.write(chatDirectory + "/" + chat.id + ".json", json(chat));
+  }
+
+  private async recoverMarkdownEdit() {
+    const plan = await this.jsonFile(markdownEditJournal).catch(error => {
+      if (!missing(error)) throw error;
+    }) as MarkdownEditAcceptance | undefined;
+    if (!plan) return;
+    const revision = parseDocumentRevision(plan.revision);
+    const { chat, parent, proposal } = await this.markdownEdit(plan.chatId, plan.attemptId);
+    if (proposal.status === "pending") {
+      const current = await this.readResource(parent.id).catch(error => {
+        if (!missing(error)) throw error;
+      });
+      if (current?.resource.revision === revision) {
+        proposal.status = "accepted";
+        await this.writeReviewedChat(chat);
+      }
+    }
+    // If the Parent write did not land, leave its proposal open for review.
+    await this.files.remove(markdownEditJournal);
   }
 
   createMarkdown(path: string, text: string, extraction?: { source: ResourceRecord; signal: AbortSignal }) {
