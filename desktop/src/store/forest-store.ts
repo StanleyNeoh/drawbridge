@@ -1547,14 +1547,14 @@ export class ForestStore {
     const alreadyPublished = redirect?.destinations.includes(destination) ?? false;
     const resource = forest.resources.find(item => item.resourceId === anchor.source.resourceId && item.kind === "markdown" && !item.deleted);
     // Once the redirect reaches disk, finish publishing its destination even if
-    // the Parent was removed or edited externally. Leave its current content intact.
+    // the Parent was removed or changed since the approved revision.
     if (!resource) return alreadyPublished;
     let current;
     try { current = await this.files.read(resource.relativePath); }
     catch (error) { if (missing(error)) return alreadyPublished; throw error; }
     const { content, revision } = document(current, "markdown");
     if (content !== text && revision !== anchor.revision && !alreadyPublished) return false;
-    resource.revision = content !== text && !alreadyPublished
+    resource.revision = content !== text && revision === anchor.revision
       ? await this.replaceMarkdown(resource.relativePath, current, text) : revision;
     if (!alreadyPublished) {
       const destinations = [...(redirect?.destinations ?? []), destination];
