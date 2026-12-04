@@ -1,5 +1,5 @@
 import { chatTitle, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
-import type { ForestNodeRef, ParentChange } from "../../shared/forest-contracts";
+import { referenceAt, visiblePassageText, type ForestNodeRef, type ParentChange, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import { makeDialog } from "./annotations";
 import { button, element } from "./elements";
 
@@ -18,10 +18,11 @@ function destinations(session: ForestSession) {
 }
 
 export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, session: () => ForestSession,
-  host: ForestWorkbenchApi, refresh: () => Promise<void>) {
+  host: ForestWorkbenchApi, refresh: () => Promise<void>, chooseAnchor: (parent: ForestNodeRef) => void, initialAnchor?: PassageAnchorV1) {
   const dialog = makeDialog(root, "Change parent");
   const field = element("label", "wb-detail-field", "Destination");
   const select = element("select");
+  select.setAttribute("aria-label", "Destination");
   const candidates = new Map<string, ForestNodeRef>();
   select.add(new Option("Make a Root Node", ""));
   for (const { node: candidate, label } of destinations(session())) {
@@ -29,6 +30,8 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
     candidates.set(candidate.id, candidate);
     select.add(new Option(label, candidate.id));
   }
+  let anchor = initialAnchor;
+  if (anchor) select.value = referenceAt(anchor).parent.id;
   field.append(select);
   const managed = node.kind === "markdown" ? session().notes?.find(note => note.id === node.id && note.relativePath) : undefined;
   const folderField = element("label", "wb-detail-field", "Folder for detached document");
@@ -38,6 +41,7 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
     if (path.split("/").every(part => !part.startsWith("_"))) folder.add(new Option(path, path));
   }
   folderField.append(folder);
+  const selection = element("p");
   const status = element("p");
   status.setAttribute("role", "status");
   const error = element("p");
@@ -45,9 +49,9 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   let pending: { change: ParentChange; version: string } | undefined;
   const preview = button("Preview destination", async () => {
     const parent = candidates.get(select.value) ?? null;
-    const change = { node, parent, ...(!parent && managed ? { destinationFolder: folder.value } : {}) };
+    const change = { node, parent, ...(anchor && { anchor }), ...(!parent && managed ? { destinationFolder: folder.value } : {}) };
     reset();
-    select.disabled = folder.disabled = preview.disabled = true;
+    select.disabled = folder.disabled = preview.disabled = choose.disabled = true;
     try {
       const { version } = await host.previewParentChange(change);
       pending = { change, version };
@@ -56,12 +60,12 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
           [folder.value, managed.relativePath?.split("/").at(-1)].filter(Boolean).join("/") : "");
       confirm.disabled = false;
     } catch (reason) { showError(reason); }
-    finally { select.disabled = folder.disabled = preview.disabled = false; }
+    finally { select.disabled = folder.disabled = preview.disabled = false; updateSelection(); }
   });
   const confirm = button("Confirm change", async () => {
     if (!pending) return;
     const { change, version } = pending;
-    select.disabled = folder.disabled = preview.disabled = confirm.disabled = cancel.disabled = true;
+    select.disabled = folder.disabled = preview.disabled = choose.disabled = confirm.disabled = cancel.disabled = true;
     try {
       await host.confirmParentChange(change, version);
       dialog.close();
@@ -69,11 +73,24 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
       reset();
       showError(reason);
       select.disabled = folder.disabled = preview.disabled = cancel.disabled = false;
+      updateSelection();
       return;
     }
     await refresh();
   });
   const cancel = button("Cancel", () => dialog.close());
+  const choose = button("Choose an Anchor", () => {
+    const parent = candidates.get(select.value);
+    if (!parent) return;
+    dialog.close();
+    chooseAnchor(parent);
+  });
+  function updateSelection() {
+    const parent = candidates.get(select.value);
+    choose.disabled = !parent || parent.kind === "image";
+    selection.hidden = !anchor;
+    selection.textContent = anchor ? "Anchor: " + ("text" in anchor ? visiblePassageText(anchor.text) : "Selected answer") : "";
+  }
   function reset() {
     pending = undefined;
     status.textContent = error.textContent = "";
@@ -83,13 +100,14 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   function showError(reason: unknown) {
     error.textContent = (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
   }
-  select.addEventListener("change", reset);
+  select.addEventListener("change", () => { anchor = undefined; reset(); updateSelection(); });
   folder.addEventListener("change", reset);
   dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
   const actions = element("footer", "wb-dialog-actions");
-  actions.append(cancel, preview, confirm);
-  dialog.append(field, folderField, status, error, actions);
+  actions.append(cancel, choose, preview, confirm);
+  dialog.append(field, folderField, selection, status, error, actions);
   reset();
+  updateSelection();
   dialog.showModal();
   select.focus();
 }

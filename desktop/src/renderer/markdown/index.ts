@@ -21,6 +21,8 @@ import { mountTaskThread } from "./task-thread";
 import { iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
 
 interface OpenDocument {
+  canUseParentAnchor?(): boolean;
+  useParentAnchor?(text: QuotedRange): Promise<void>;
   removePassage?(anchor: MarkdownAnchorV1): void;
   onPassageContext?(event: MouseEvent, anchor: MarkdownAnchorV1): void;
   savedPassages?(): SavedMarkdownPassage[];
@@ -143,6 +145,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       const restoreFocus = () => editors.focus(view);
       if (!empty) {
         const quote = {from, to, quote:text.slice(from,to), prefix:text.slice(Math.max(0,from-32),from), suffix:text.slice(to,to+32)};
+        more.push(...parentAnchorActions(quote));
         passageActions(root, x, y, {note:body=>file.note(quote,body), explain:question=>file.explain(quote,question), more, restoreFocus});
         return true;
       }
@@ -150,6 +153,11 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       return more.length > 0;
     },
   });
+  function parentAnchorActions(text: QuotedRange): ContextAction[] {
+    return file.canUseParentAnchor?.() && file.useParentAnchor
+      ? [{ label: "Use as destination Anchor", run: () => { void file.useParentAnchor!(text); } }]
+      : [];
+  }
   const previewPassage = passageHover(root);
   root.addEventListener("pointerover", event => {
     const marker = event.target instanceof Element && event.target.closest<HTMLElement>(".md-saved-passage");
@@ -238,7 +246,10 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
         const range = root.ownerDocument.getSelection()!.getRangeAt(0).getBoundingClientRect();
         passageActions(root, event.clientX || range.left, event.clientY || range.bottom, {
           note: body => file.note(text,body), explain: question => file.explain(text,question),
-          more: mark && file.removePassage ? [{label:"Delete passage",run:()=>file.removePassage!(mark.anchor)}] : [],
+          more: [
+            ...parentAnchorActions(text),
+            ...(mark && file.removePassage ? [{label:"Delete passage",run:()=>file.removePassage!(mark.anchor)}] : []),
+          ],
         });
       });
       releasePreviewKeys = passageKeyboard(article);
