@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
-import { annotate } from "./selected-passage.mjs";
+import { annotate, openPassage } from "./selected-passage.mjs";
 
 // From desktop, run bun run build and then bun scripts/forest-node-smoke.mjs.
 const desktop = path.resolve(import.meta.dirname, "..");
@@ -110,11 +110,20 @@ try {
   const conversation = (await getForest()).chats.find(chat => chat.reference?.parent.id === original.id);
   assert.ok(conversation?.reference?.anchor);
   const conversationRow = button(explorer, conversation.title);
-  async function previewParent(destination) {
+  async function jumpFromConversation() {
+    await conversationRow.click();
+    const header = page.locator(".wb-conversation-header").filter({ hasText: conversation.title });
+    await button(header, "Jump to anchor").click();
+  }
+  async function chooseParent(destination) {
     await conversationRow.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Change parent", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Change parent", exact: true });
-    await dialog.getByRole("combobox").selectOption(destination);
+    await dialog.getByLabel("Destination", { exact: true }).selectOption(destination);
+    return dialog;
+  }
+  async function previewParent(destination) {
+    const dialog = await chooseParent(destination);
     await button(dialog, "Preview destination").click();
     return dialog;
   }
@@ -181,14 +190,70 @@ try {
   const nested = (await getForest()).notes.find(entry => entry.body.trim() === nestedText);
   assert.equal(nested?.anchor.source.resourceId, data.id);
 
+  const chooseText = await chooseParent(reading.resourceId);
+  await button(chooseText, "Choose an Anchor").click();
+  const readingPreview = source.locator(".md-preview p").filter({ hasText: selectText });
+  await readingPreview.evaluate(paragraph => {
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  const passageMenu = await openPassage(page);
+  await passageMenu.getByRole("menuitem", { name: "Use as destination Anchor", exact: true }).click();
+  const textDialog = page.getByRole("dialog", { name: "Change parent", exact: true });
+  await button(textDialog, "Preview destination").click();
+  await textDialog.getByText("Anchor: " + selectText, { exact: true }).waitFor();
+  await textDialog.getByRole("status").filter({ hasText: /Reading\.md/ }).waitFor();
+  await button(textDialog, "Confirm change").click();
+  await textDialog.waitFor({ state: "hidden" });
+  await jumpFromConversation();
+  await page.waitForFunction(expected => getSelection().toString() === expected, selectText);
+
+  const imageStore = path.join(forest, ".meta", "image-store");
+  const capturesBefore = await readdir(imageStore);
+  async function previewImageAnchor() {
+    const chooseImage = await chooseParent(original.id);
+    await button(chooseImage, "Choose an Anchor").click();
+    await button(imagePane, "Select region").click();
+    const rect = await img.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 4, rect.y + rect.height / 4);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.up();
+    const menu = await openPassage(page, selectionBox);
+    await menu.getByRole("menuitem", { name: "Use as destination Anchor", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Change parent", exact: true });
+    await dialog.getByRole("img", { name: "Selected region", exact: true }).waitFor();
+    await button(dialog, "Preview destination").click();
+    await dialog.getByRole("status").filter({ hasText: /Renamed\.png/ }).waitFor();
+    return dialog;
+  }
+  const canceledRegion = await previewImageAnchor();
+  await button(canceledRegion, "Cancel").click();
+  assert.deepEqual(await readdir(imageStore), capturesBefore);
+  assert.equal((await getForest()).chats.find(chat => chat.id === conversation.id)?.reference?.anchor?.text.quote, selectText);
+
+  const attachedRegion = await previewImageAnchor();
+  await button(attachedRegion, "Confirm change").click();
+  await attachedRegion.waitFor({ state: "hidden" });
+  const imageChildren = explorer.locator(`.wb-node-children[data-path="${original.id}"]`);
+  await button(imageChildren, conversation.title).waitFor();
+  assert.equal((await readdir(imageStore)).length, capturesBefore.length + 1);
+
   await cp(forest, copied, { recursive: true });
   await choose(copied, "Open forest");
   await verifyImage("Renamed.png");
   assert.equal((await getForest()).images.find(file => file.relativePath === "figures/Renamed.png")?.id, original.id);
   const copiedNote = (await getForest()).notes.find(entry => entry.id === data.id);
   assert.equal(copiedNote?.anchor.text.quote, selectText);
-  assert.deepEqual((await getForest()).chats.find(chat => chat.id === conversation.id)?.reference,
-    { parent: { kind: "markdown", id: reading.resourceId } });
+  const copiedReference = (await getForest()).chats.find(chat => chat.id === conversation.id)?.reference;
+  assert.deepEqual(copiedReference?.parent, { kind: "image", id: original.id });
+  assert.equal(copiedReference?.anchor?.kind, "image-region");
+  await jumpFromConversation();
+  await selectionBox.waitFor();
+  const movedSelection = await selectionBox.boundingBox();
+  assert.ok(Math.abs(movedSelection.width - bounds.width * copiedReference.anchor.region.width) < 3);
   await button(noteGroup, "Markdown document · " + nestedText).waitFor();
   await imageNote.click();
   const imageNotePane = page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true });
@@ -196,7 +261,27 @@ try {
   await selectionBox.waitFor();
   const restored = await selectionBox.boundingBox();
   assert.ok(Math.abs(restored.width - bounds.width * imageNoteData.anchor.region.width) < 3);
-  console.log("Forest nodes passed native Explorer, region capture, reparenting preview and cancel, detach and reattach, return jumps, and forest copy checks.");
+
+  await note.click();
+  const noteJump = button(child.locator(".md-filebar"), "Jump to anchor");
+  await noteJump.waitFor();
+  await note.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Change parent", exact: true }).click();
+  const detachNote = page.getByRole("dialog", { name: "Change parent", exact: true });
+  await detachNote.getByLabel("Destination", { exact: true }).selectOption("");
+  await detachNote.getByLabel("Folder for detached document", { exact: true }).selectOption("figures");
+  await button(detachNote, "Preview destination").click();
+  const newPath = "figures/" + path.basename(data.relativePath);
+  await detachNote.getByRole("status").filter({ hasText: newPath }).waitFor();
+  await button(detachNote, "Confirm change").click();
+  await detachNote.waitFor({ state: "hidden" });
+  const detachedNote = (await getForest()).forest.resources.find(resource => resource.resourceId === data.id);
+  assert.equal(detachedNote?.relativePath, newPath);
+  assert.equal(detachedNote?.parent, undefined);
+  assert.match(await readFile(path.join(copied, newPath), "utf8"), /A note saved as a Markdown document\./);
+  assert.equal((await getForest()).notes.find(entry => entry.id === nested.id)?.anchor.source.resourceId, data.id);
+  await noteJump.waitFor({ state: "hidden" });
+  console.log("Forest nodes passed Explorer reparenting, text and region Anchors, preview cancellation, managed document relocation, return jumps, and forest copy checks.");
 } finally {
   await app?.close();
   const resolved = await realpath(scratch);
