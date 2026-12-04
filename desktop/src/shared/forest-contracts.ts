@@ -155,6 +155,8 @@ export type ChatParentV1 =
   | { kind: "source"; anchor: SourceAnchorV1 }
   | { kind: "branch"; anchor: ChatTextAnchorV1 };
 
+export type ChatDraft = ChatParentV1 | { kind: "unanchored-branch"; chatId: UUID };
+
 export type AttemptStatus = "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
 export type ProviderFailure = "timeout" | "invalid-key" | "rate-limit" | "content-filter" | "unavailable";
 
@@ -225,6 +227,8 @@ export interface ChatRecordV1 {
   id: UUID;
   treeId: UUID;
   reference?: ForestReference;
+  // A completed Parent answer bounds inherited history. Null records a Parent with no completed Turn.
+  parentHistoryThrough?: UUID | null;
   sourceContext?: ConversationSourceContext;
   label?: string;
   labelOrigin?: "pending" | "manual" | "generated";

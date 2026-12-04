@@ -32,7 +32,8 @@ export function conversationContext(chat: ChatRecordV1, questionId: UUID, parent
   if (!parent) return ownHistory;
   if (parent.id === chat.id) throw new Error("Invalid conversation parent");
   if (anchor && (!("chatId" in anchor) || anchor.chatId !== parent.id)) throw new Error("Invalid conversation anchor");
-  const history = conversation(parent, anchor?.messageId, anchor);
+  const cutoff = chat.parentHistoryThrough;
+  const history = cutoff === null ? [] : conversation(parent, anchor?.messageId ?? cutoff, anchor);
   const context = anchor && mode === "selected-message" ? history.slice(-1) : history;
   return [...context.map(item => ({ ...item, chatId: parent.id })), ...ownHistory];
 }

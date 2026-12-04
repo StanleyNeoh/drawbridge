@@ -24,12 +24,12 @@ import { entryWindowUrl } from "./entry-windows";
 import { persistentLayout } from "./layout";
 import { markdownChatLinks } from "../../research/discovery/service";
 import { isRasterise } from "../../research/writing/cheatsheet";
-import type { ChatParentV1, ChatRecordV1, ChatTextAnchorV1, ImageRegionAnchorV1, WholeAnswerAnchorV1, NoteRecordV1, PassageAnchorV1, ResourceRecord } from "../../shared/forest-contracts";
+import type { ChatDraft, ChatParentV1, ChatRecordV1, ChatTextAnchorV1, ImageRegionAnchorV1, WholeAnswerAnchorV1, NoteRecordV1, PassageAnchorV1, ResourceRecord } from "../../shared/forest-contracts";
 
 export type { ForestSession, ForestWorkbenchApi } from "../chat/conversation";
 
 type Snapshot = { version: 1; explorerOpen: boolean; dock: SerializedDockview; readers?: Record<string, ReaderState>;
-  drafts?: Record<string, ChatParentV1>; unread?:string[]; collapsedGroups?: string[]; selectedEntry?: string };
+  drafts?: Record<string, ChatDraft>; unread?:string[]; collapsedGroups?: string[]; selectedEntry?: string };
 const component = "forest-entry";
 const explorerId = "file-explorer";
 const explorerTitle = "File Explorer";
@@ -92,7 +92,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   const documents = new Map<string, Promise<{ editor: ReturnType<typeof mountMarkdown>; revision(): string;
     relocate(path: ResourceRecord["relativePath"]): boolean; refreshParent(): void }>>();
   const readerState = new Map<string, ReaderState>();
-  const drafts = new Map<string, ChatParentV1>();
+  const drafts = new Map<string, ChatDraft>();
   const unread = new Set<string>();
   const workspace = element("section", "db-workbench");
   workspace.setAttribute("aria-label", "Forest workbench");
@@ -243,6 +243,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
     const items: ContextAction[] = [];
+    if (host.askTarget && target?.kind === "conversation") {
+      items.push({ label: "Branch conversation", run: () => activateFromExplorer(() =>
+        openDraft({ kind: "unanchored-branch", chatId: parseUuid(target.id) })) });
+    }
     if (host.saveNodeNote && target?.kind === "conversation") {
       items.push({ label: "Add Markdown document", run: () => noteDialog({ kind: "chat", id: parseUuid(target.id) }, undefined, explorer) });
     } else if (host.saveNodeNote && target?.kind === "file" && target.id) {
@@ -415,6 +419,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   }
   function sourceId(id: string) {
     const draft = drafts.get(id);
+    if (draft?.kind === "unanchored-branch") return draft.chatId;
     if (draft) return draft.kind === "source" ? draft.anchor.source.resourceId : draft.anchor.chatId;
     if (id.startsWith(newChat + "/")) return id.slice(newChat.length + 1);
     const parent = chat(id)?.reference?.parent;
@@ -424,7 +429,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function valid(id: string) {
     return !!resource(id) || !!image(id) || !!chat(id) || drafts.has(id) || id === newChat || (id.startsWith(newChat + "/") && !!resource(sourceId(id)!));
   }
-  function openDraft(parent: ChatParentV1) {
+  function openDraft(parent: ChatDraft) {
     const id = newChat + "/" + crypto.randomUUID();
     drafts.set(id, parent); open(id);
   }
@@ -537,7 +542,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     const file = resource(id) ?? image(id);
     if (file) return file.relativePath.split("/").pop()!;
     const conversation = chat(id);
-    return conversation ? chatTitle(conversation) : drafts.has(id) ? "Anchored conversation" : sourceId(id) ? "Unanchored conversation" : "New chat";
+    if (conversation) return chatTitle(conversation);
+    const draft = drafts.get(id);
+    if (draft && draft.kind !== "unanchored-branch") return "Anchored conversation";
+    return sourceId(id) ? "Unanchored conversation" : "New chat";
   }
   function add(id: string, position?: AddPanelPositionOptions) {
     const explorerGroup = dock.getPanel(explorerId)?.group;
@@ -899,7 +907,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       const parent = sourceId(id);
       const source = parent ? resource(parent) ?? image(parent) : undefined;
       const ancestors: ChatSummary[] = [];
-      let parentChat = draft?.kind === "branch" ? chat(draft.anchor.chatId)
+      let parentChat = draft?.kind === "unanchored-branch" ? chat(draft.chatId)
+        : draft?.kind === "branch" ? chat(draft.anchor.chatId)
         : reference?.parent.kind === "chat" ? chat(reference.parent.id) : undefined;
       while (parentChat && !ancestors.includes(parentChat)) {
         ancestors.unshift(parentChat);
@@ -907,7 +916,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         parentChat = next?.kind === "chat" ? chat(next.id) : undefined;
       }
       return {
-        anchor: draft?.anchor ?? reference?.anchor,
+        anchor: (draft && "anchor" in draft ? draft.anchor : undefined) ?? reference?.anchor,
         source: parent && source ? { id: parent, label: source.relativePath } : undefined,
         unavailable: !!parent && !!resource(parent) && !session.availableResourceIds.includes(parent),
         ancestors,
@@ -1092,7 +1101,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         if (Array.isArray(layout.unread)) for(const id of layout.unread) if(chat(id)) unread.add(id);
         for (const [id,state] of Object.entries(layout.readers ?? {})) if (resource(id)) readerState.set(id,state);
         for (const [id,parent] of Object.entries(layout.drafts ?? {})) {
-          if (id.startsWith(newChat + "/") && parent?.anchor && (parent.kind === "branch" || parent.kind === "source")) drafts.set(id,parent);
+          if (!id.startsWith(newChat + "/")) continue;
+          if (parent?.kind === "unanchored-branch" && chat(parent.chatId) ||
+            (parent?.kind === "branch" || parent?.kind === "source") && parent.anchor) drafts.set(id, parent);
         }
         if (layout.version !== 1 || typeof layout.explorerOpen !== "boolean" || !layout.dock?.grid || !layout.dock.panels ||
           layout.dock.floatingGroups?.length || layout.dock.popoutGroups?.some(group => group.url !== entryWindowUrl) || layout.dock.edgeGroups ||

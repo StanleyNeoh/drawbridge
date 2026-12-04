@@ -1114,6 +1114,9 @@ export class ForestStore {
           !isDeepStrictEqual(result.reference?.anchor, savedReference?.anchor))) {
         throw new Error("A Conversation's Parent and Anchor are fixed at creation.");
       }
+      if (current && result.parentHistoryThrough !== current.parentHistoryThrough) {
+        throw new Error("A Conversation's inherited Parent history is fixed at creation.");
+      }
       await this.files.write(`${chatDirectory}/${parseUuid(id)}.json`, json(result));
       await this.chatIndex.updated(forest, result);
       return result;
