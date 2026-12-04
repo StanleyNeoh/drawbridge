@@ -46,6 +46,7 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
   const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "test-secret" };
   const controller = new AbortController();
   const reading = Promise.withResolvers<void>();
+  const partial = 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n';
   const request: ChatProviderRequest = { messages: [{ role: "user", text: "Inspect this." }], evidence: [] };
   let mode = "stream";
   try {
@@ -53,9 +54,8 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
       if (mode === "error") return Response.json({ error: "Unavailable" }, { status: 503 });
       const body = new ReadableStream({
         start(stream) {
-          stream.enqueue(new TextEncoder().encode("data: partial event\n\n"));
+          stream.enqueue(new TextEncoder().encode(partial));
           reading.resolve();
-          controller.signal.addEventListener("abort", () => stream.close(), { once: true });
         },
       });
       return new Response(body, { headers: { "content-type": "text/event-stream" } });
@@ -72,7 +72,7 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
     const [failed] = await host.history.list(other);
     expect(canceled.status).toBe("canceled");
     expect(await host.history.read(canceled.id, dir)).toMatchObject({
-      response: { status: 200, body: { kind: "text", text: "data: partial event\n\n" }, partial: true },
+      response: { status: 200, body: { kind: "text", text: partial }, partial: true },
     });
     expect(failed.status).toBe("failed");
     expect(await host.history.read(failed.id, other)).toMatchObject({ response: { status: 503, body: { kind: "json", data: { error: "Unavailable" } } } });
@@ -80,6 +80,26 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
     rmSync(dir, { recursive: true, force: true });
     rmSync(other, { recursive: true, force: true });
   }
+});
+
+test("clearing traffic while a multipart request is being captured keeps the cleared history empty", async () => {
+  const upload = new FormData();
+  upload.append("file", new File(["Source document."], "source.txt"));
+  const capture = Promise.withResolvers<ArrayBuffer>();
+  const sent = Promise.withResolvers<void>();
+  const file = upload.get("file") as File;
+  Object.defineProperty(file, "arrayBuffer", { value: () => capture.promise });
+  const history = new ModelCallHistory();
+  const request = history.request(async () => {
+    sent.resolve();
+    return Response.json({ object: "file", id: "file-api-fixture" });
+  }, { feature: "Provider Store upload" }, undefined, ({ transport }) =>
+    transport("https://api.deepseek.com/files", { method: "POST", body: upload }));
+  await sent.promise;
+  await history.clear();
+  capture.resolve(new TextEncoder().encode("Source document.").buffer as ArrayBuffer);
+  expect((await request).ok).toBe(true);
+  expect(await history.list()).toEqual([]);
 });
 
 test("live transport restricts destinations, separates credentials, and validates structured replies", async () => {

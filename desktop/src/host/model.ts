@@ -25,7 +25,7 @@ interface CredentialStorage {
 export function modelSettings(
   profile: string, mock: ModelProvider, safeStorage: CredentialStorage,
   transport: DeepSeekTransport = (url, init) => fetch(url, init),
-  history = new ModelCallHistory(undefined, profile),
+  history = new ModelCallHistory(),
   connectSpeech?: SpeechSocketConnect,
 ) {
   const file = path.join(profile, "provider.json");
@@ -113,7 +113,7 @@ export function modelSettings(
     if (provider !== "deepseek") throw new Error("Unknown provider credential");
     return settings.encrypted ? persist({ ...settings, encrypted: "" }) : status();
   }
-  async function attachment(id: string, root?: string, conversation?: ModelCallConversation) {
+  async function attachment(id: string, root?: string, conversation?: ModelCallConversation, signal?: AbortSignal) {
     function unavailable(message: string) {
       const error = new Error(message);
       error.name = "UnavailableModelFile";
@@ -123,10 +123,14 @@ export function modelSettings(
     try {
       const revision = credentialRevision;
       const file = await history.request(transport, { root, feature: "Conversation attachment", conversation }, undefined,
-        ({ transport }) => deepSeekFiles(transport, credential).read(revision, id));
+        ({ transport }) => deepSeekFiles(transport, revision => {
+          const current = credential(revision);
+          return signal ? { ...current, signal: AbortSignal.any([current.signal, signal]) } : current;
+        }).read(revision, id));
       if (file.expiresAt !== undefined && file.expiresAt <= Math.floor(Date.now() / 1000)) throw new Error();
       return { id: file.id, filename: file.filename };
     } catch {
+      signal?.throwIfAborted();
       throw unavailable("The attached DeepSeek file is unavailable. It may have expired, been deleted, or belong to another account.");
     }
   }
@@ -138,7 +142,7 @@ export function modelSettings(
     const revision = credentialRevision;
     for (const id of attachmentIds) {
       signal.throwIfAborted();
-      currentFiles.set(id, await attachment(id, root, conversation));
+      currentFiles.set(id, await attachment(id, root, conversation, signal));
     }
     if (attachmentIds.size && revision !== credentialRevision) {
       const error = new Error("The DeepSeek credential changed. Retry with the account that owns the attached file.");

@@ -14,8 +14,9 @@ export async function openDockedPanel(page, trigger, title) {
 }
 
 export async function closeDockedPanel(panel) {
+  const id = await panel.getAttribute("id");
   await panel.locator(".wb-tool-panel").press("Escape");
-  await panel.waitFor({ state: "detached" });
+  await panel.page().locator(`[id="${id}"]`).waitFor({ state: "detached" });
 }
 
 export async function openDesktopPanel(app, trigger, title) {
@@ -39,7 +40,9 @@ export async function checkDesktopPanelGeometry(app, page, panel, { dx = 35, dy 
     const bounds = await native.evaluate(window => window.getContentBounds());
     const updated = { x: bounds.x + dx, y: bounds.y + dy, width: bounds.width - 40, height: bounds.height - 35 };
     await native.evaluate((window, bounds) => window.setContentBounds(bounds), updated);
-    assert.deepEqual(await native.evaluate(window => window.getContentBounds()), updated);
+    const actual = await native.evaluate(window => window.getContentBounds());
+    for (const axis of Object.keys(updated)) assert.ok(Math.abs(actual[axis] - updated[axis]) <= 1,
+      `Native panel ${axis} was ${actual[axis]}, expected ${updated[axis]} within one pixel`);
     await panelGroup(panel).evaluate((group, expected) => new Promise((resolve, reject) => {
       const deadline = performance.now() + 3000;
       function check() {

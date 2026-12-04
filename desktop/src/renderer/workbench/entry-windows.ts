@@ -85,7 +85,8 @@ export function entryWindowControls(group: DockviewGroupPanel, api: () => Dockvi
   } };
 }
 
-export function mountEntryWindows(api: DockviewApi, rail: HTMLElement, save: () => void, mountWorkbench: (host: HTMLElement) => () => void) {
+export function mountEntryWindows(api: DockviewApi, rail: HTMLElement, save: () => void, mountWorkbench: (host: HTMLElement) => () => void,
+  onManualExpand?: (group: DockviewGroupPanel) => void) {
   const mounted = new Map<string, () => void>();
   const added = api.onDidAddPopoutGroup(({ id, window: child }) => {
     const doc = child.document;
@@ -107,6 +108,7 @@ export function mountEntryWindows(api: DockviewApi, rail: HTMLElement, save: () 
     const restore = collapsed.get(group);
     if (!restore) return false;
     restore.remove();
+    group.element.hidden = false;
     collapsed.delete(group);
     rail.hidden = !collapsed.size;
     return true;
@@ -115,6 +117,7 @@ export function mountEntryWindows(api: DockviewApi, rail: HTMLElement, save: () 
     if (!removeCollapsed(group)) return;
     group.api.setVisible(true);
     if (focus) {
+      onManualExpand?.(group);
       group.activePanel?.api.setActive();
       group.activePanel?.focus();
     }
@@ -122,6 +125,7 @@ export function mountEntryWindows(api: DockviewApi, rail: HTMLElement, save: () 
   }
   function collapse(group: DockviewGroupPanel, focus = true) {
     if (collapsed.has(group)) return;
+    const hadFocus = group.element.contains(group.element.ownerDocument.activeElement);
     const restore = button("", () => expand(group, true), "wb-button wb-collapsed-window");
     restore.setAttribute("aria-expanded", "false");
     rail.append(restore);
@@ -129,7 +133,9 @@ export function mountEntryWindows(api: DockviewApi, rail: HTMLElement, save: () 
     collapsed.set(group, restore);
     refreshTitles();
     if (group.api.isVisible) group.api.setVisible(false);
-    if (focus) { restore.focus(); save(); }
+    group.element.hidden = true;
+    if (focus || hadFocus) restore.focus();
+    if (focus) save();
   }
   function refreshTitles() {
     for (const [group, restore] of collapsed) {

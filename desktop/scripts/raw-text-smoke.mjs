@@ -78,7 +78,9 @@ async function checkRecursive(text) {
   await control(json, "Structured JSON").click();
   await control(json, "Expand all").click();
   await json.getByRole("button", { name: /^Inspect text: "# Nested Markdown/ }).click();
-  const nested = text.page().getByRole("tabpanel", { name: "Text viewer", exact: true }).filter({ hasText: "Nested Markdown" });
+  const nested = text.page().getByRole("tabpanel", { name: "Text viewer", exact: true }).filter({
+    has: text.page().getByRole("heading", { name: "Nested Markdown", exact: true }),
+  });
   await nested.getByRole("heading", { name: "Nested Markdown" }).waitFor();
   await control(nested, "JSON array (2)").click();
   const array = text.page().getByRole("tabpanel", { name: "JSON viewer", exact: true }).last();

@@ -90,7 +90,9 @@ test("invalid inputs, provider errors, cancellations, and credential changes pub
     await expect(research.run(revision(), randomUUID(), { kind: "search", query: "x".repeat(129) })).rejects.toThrow("valid query");
     expect(requests).toBe(0);
     const failures = [
-      { label: "rate limit", reason: "file request", response: () => new Response("hidden raw error", { status: 429 }) },
+      { label: "rate limit", reason: "file request", response: () => new Response("hidden raw error", {
+        status: 429, headers: { "Content-Type": "text/plain" },
+      }) },
       { label: "cancel", reason: "canceled", response: () => Response.json({ results: [hit] }) },
       { label: "rotation", reason: "credential changed", response: () => Response.json({ results: [hit] }) },
     ];
@@ -110,9 +112,13 @@ test("invalid inputs, provider errors, cancellations, and credential changes pub
       expect(await research.list()).toEqual([]);
     }
     expect(research.activeCount).toBe(0);
-    expect(await host.history.list(root)).toMatchObject([
+    const calls = await host.history.list(root);
+    expect(calls).toMatchObject([
       { status: "canceled" }, { status: "canceled" }, { status: "failed" },
     ]);
+    expect(await host.history.read(calls[2].id, root)).toMatchObject({
+      response: { status: 429, body: { kind: "text", text: "hidden raw error" } },
+    });
     expect(await host.history.list(other)).toEqual([]);
     expect(await host.history.list()).toEqual([]);
   } finally {

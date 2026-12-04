@@ -69,34 +69,59 @@ function responseFilename(headers: Headers) {
   return name && leafFilename(name);
 }
 
-async function responseBody(response: Response, signal: AbortSignal | null | undefined,
-  redact: (value: string) => string, fallback?: BinaryResponse): Promise<{ body?: TrafficBody; partial?: boolean }> {
+function responseCapture(response: Response, signal: AbortSignal | null | undefined, redact: (value: string) => string,
+  received: (body: TrafficBody | undefined, partial: boolean) => void, fallback?: BinaryResponse) {
   const reader = response.body?.getReader();
-  if (!reader) return {};
+  if (!reader) return { response, drain: async () => {} };
   const chunks: Uint8Array[] = [];
-  let partial = false;
-  function abort() { partial = true; void reader!.cancel().catch(() => {}); }
-  signal?.addEventListener("abort", abort, { once: true });
-  if (signal?.aborted) abort();
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      chunks.push(next.value);
-    }
-  } catch { partial = true; }
-  finally {
-    signal?.removeEventListener("abort", abort);
-    reader.releaseLock();
-  }
-  const bytes = Buffer.concat(chunks);
+  let finished = false;
   const mediaType = response.headers.get("content-type") ?? fallback?.mediaType ?? "";
   const textual = /^(?:text\/)|json|xml|x-www-form-urlencoded/i.test(mediaType);
-  const body = bytes.length || !partial
-    ? textual ? textBody(bytes.toString("utf8"), mediaType, redact)
-      : binary(bytes, mediaType || "application/octet-stream", redact, responseFilename(response.headers) ?? fallback?.filename)
-    : undefined;
-  return { body, ...(partial && { partial: true }) };
+  function finish(partial: boolean) {
+    if (finished) return;
+    finished = true;
+    signal?.removeEventListener("abort", abort);
+    const bytes = Buffer.concat(chunks);
+    const body = bytes.length || !partial
+      ? textual ? textBody(bytes.toString("utf8"), mediaType, redact)
+        : binary(bytes, mediaType || "application/octet-stream", redact, responseFilename(response.headers) ?? fallback?.filename)
+      : undefined;
+    received(body, partial);
+  }
+  function abort() {
+    finish(true);
+    void reader!.cancel().catch(() => {});
+  }
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(target) {
+      try {
+        const next = await reader.read();
+        if (next.done) { finish(false); target.close(); }
+        else { chunks.push(next.value.slice()); target.enqueue(next.value); }
+      } catch (error) {
+        finish(true);
+        target.error(error);
+      }
+    },
+    cancel(reason) {
+      finish(true);
+      return reader.cancel(reason);
+    },
+  }, { highWaterMark: 0 });
+  const observed = new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+  Object.defineProperties(observed, { url: { value: response.url }, type: { value: response.type },
+    redirected: { value: response.redirected } });
+  return { response: observed, async drain() {
+    // HTTP errors are sometimes returned without consuming their body.
+    if (finished) return;
+    if (!stream.locked) {
+      const remaining = stream.getReader();
+      try { while (!(await remaining.read()).done) { /* The stream copies received chunks. */ } }
+      finally { remaining.releaseLock(); }
+    } else abort();
+  } };
 }
 
 function withAbort<T>(pending: Promise<T>, signal: AbortSignal | null | undefined) {
@@ -125,16 +150,18 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
   const redact = trafficRedactor(secrets.flatMap(secret => [secret, encodeURIComponent(secret), Buffer.from(secret, "utf8").toString("latin1")]));
   const mediaType = headers.get("content-type") ?? "application/octet-stream";
   call.endpoint = redact(address.pathname.slice(1));
-  const persisted = requestBody(init.body, mediaType, redact).catch(() => {
+  const request = { method: init.method ?? "GET", url: redact(address.toString()), headers: safeHeaders(headers, redact) };
+  call.request = request;
+  const persisted = start({ ...call }).catch(() => console.warn("Could not start Provider traffic record"));
+  const copy = requestBody(init.body, mediaType, redact).catch(() => {
     console.warn("Could not copy Provider request payload");
     return undefined;
   }).then(body => {
-    call.request = { method: init.method ?? "GET", url: redact(address.toString()), headers: safeHeaders(headers, redact), body };
+    call.request = { ...request, body };
     if (body?.kind === "json" && body.data && typeof body.data === "object" && "model" in body.data &&
       typeof body.data.model === "string") call.model = body.data.model;
-    return start({ ...call, status: "running" });
-  }).catch(() => console.warn("Could not start Provider traffic record"));
-  let receive: Promise<unknown> | undefined;
+  });
+  let drain: (() => Promise<void>) | undefined;
 
   const response = (async () => {
     try {
@@ -144,25 +171,32 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
       if (call.providerRequestId) call.providerRequestId = redact(call.providerRequestId);
       call.response = { status: reply.status, headers: safeHeaders(reply.headers, redact) };
       call.status = reply.ok ? "completed" : "failed";
-      receive = (async () => responseBody(reply.clone(), init.signal, redact, reply.ok ? binaryResponse : undefined))().then(data => {
-        Object.assign(call.response!, data);
-        if (data.partial && call.status === "completed") call.status = "failed";
-        if (data.body?.kind !== "json") return;
-        call.providerRequestId ??= requestId(data.body.data);
-        call.usage = deepSeekUsage(data.body.data);
-      }).catch(() => console.warn("Could not copy Provider response payload"));
-      return reply;
+      try {
+        const captured = responseCapture(reply, init.signal, redact, (body, partial) => {
+          Object.assign(call.response!, { body, ...(partial && { partial: true }) });
+          if (body?.kind !== "json") return;
+          call.providerRequestId ??= requestId(body.data);
+          call.usage = deepSeekUsage(body.data);
+        }, reply.ok ? binaryResponse : undefined);
+        drain = captured.drain;
+        return captured.response;
+      } catch {
+        console.warn("Could not copy Provider response payload");
+        return reply;
+      }
     } catch (error) {
       call.status = init.signal?.aborted ? "canceled" : "failed";
       call.error = error instanceof Error ? redact(error.message) : "Provider request failed.";
       throw error;
     }
   })();
-  const done = Promise.all([persisted, response.then(() => receive, () => undefined)]).finally(() => {
+  const finish = async () => {
+    await Promise.all([persisted, copy]);
+    await drain?.().catch(() => console.warn("Could not finish copying Provider response payload"));
     if (init.signal?.aborted) call.status = init.signal.reason?.name === "TimeoutError" ? "failed" : "canceled";
     call.finishedAt = Date.now();
-  });
-  return { response, done };
+  };
+  return { response, finish };
 }
 
 export function captureSpeechSocket(call: ModelCall, key: string, start: (record: ModelCall) => Promise<void>) {

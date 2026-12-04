@@ -32,6 +32,7 @@ export async function* serverEvents(body: ReadableStream<Uint8Array>, signal: Ab
 export async function openAIStream(response: Response, endpoint: "responses" | "chat/completions", signal: AbortSignal) {
   if (!response.body) throw new Error("The model response has no stream");
   let text = "", finish = "", title = "";
+  let id: string | undefined;
   let annotations: unknown[] | undefined;
   let serverCalls: unknown[] | undefined;
   let usage: unknown;
@@ -41,7 +42,7 @@ export async function openAIStream(response: Response, endpoint: "responses" | "
         content: text, ...(title && { title }), ...(annotations && { annotations }),
         ...(serverCalls && { server_tool_calls: serverCalls }),
       };
-      return JSON.stringify({ choices: [{ finish_reason: finish, message }], usage });
+      return JSON.stringify({ id, choices: [{ finish_reason: finish, message }], usage });
     }
     const event = JSON.parse(frame);
     if (event.error || event.type === "error") throw new Error("DeepSeek returned a stream error");
@@ -54,6 +55,7 @@ export async function openAIStream(response: Response, endpoint: "responses" | "
       continue;
     }
     const choice = event.choices?.[0];
+    if (typeof event.id === "string" && event.id) id ??= event.id;
     if (typeof choice?.delta?.content === "string") text += choice.delta.content;
     if (typeof choice?.delta?.title === "string") title += choice.delta.title;
     // DeepSeek sends the complete calls and annotations in the finishing delta.
