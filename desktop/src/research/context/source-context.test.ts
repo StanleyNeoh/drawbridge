@@ -153,6 +153,85 @@ test("PDF retrieval records exact page spans and distinguishes image-only pages"
   });
 });
 
+test("reopened PDF roots apply the saved all-pages and page-window defaults", async () => {
+  await withStore(async (store, root) => {
+    await copyFile(fileURLToPath(new URL("../../../fixtures/windows/forest/papers/mixed-scan.pdf", import.meta.url)), join(root, "paper.pdf"));
+    const file = (await store.snapshot()).forest.resources[0];
+    const mock = new MockProvider(0);
+    const requests: ChatProviderRequest[] = [];
+    const provider: ModelProvider = { propose: mock.propose.bind(mock), answer(request, signal) {
+      requests.push(request);
+      return mock.answer(request, signal);
+    } };
+    const jobs = new ForestJobs(store, provider);
+    await jobs.ask(file.resourceId, "Default context");
+    await wait(() => jobs.activeCount === 0);
+    expect(requests[0].research?.source).toEqual({ kind: "pdf", mode: "page-window", before: 0, after: 0 });
+    expect((requests[0].contextStatus ?? []).join(" ")).not.toContain("no text layer");
+    await store.updateResearchSettings(null, { pageWindow: { before: 0, after: 0, allPages: true },
+      toolPreferences: { pdf: { expand_source_context: false } } });
+    const reopened = new ForestJobs(await ForestStore.open(root), provider);
+    await reopened.ask(file.resourceId, "Whole PDF context");
+    await wait(() => reopened.activeCount === 0);
+    expect(requests[1].research?.source).toEqual({ kind: "pdf", mode: "all-pages" });
+    expect(requests[1].research?.tools).not.toContain("expand_source_context");
+    expect(requests[1].contextStatus?.join(" ")).toContain("no text layer");
+  });
+});
+
+test("all-pages PDF roots send full pages beyond the excerpt limit with the saved focus", async () => {
+  await withStore(async (store, root) => {
+    const pageCount = 26;
+    const focus = "Focus near the end of the page.";
+    const lines = Array.from({ length: 90 }, (_, index) =>
+      `Line ${index + 1}. An item of source material presented for study and comparison.`);
+    const stream = ["BT /F1 10 Tf 12 TL 24 1536 Td", ...[...lines, focus].map(line => `(${line}) Tj T*`), "ET"].join("\n");
+    const pages = Array.from({ length: pageCount }, (_, index) => `${index + 5} 0 R`);
+    const objects = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      `<< /Type /Pages /Count ${pageCount} /Kids [${pages.join(" ")}] >>`,
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+      ...pages.map(() => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 620 1600] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>"),
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets = objects.map((object, index) => {
+      const offset = pdf.length;
+      pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+      return String(offset).padStart(10, "0") + " 00000 n ";
+    });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.join("\n")}\n`;
+    pdf += `trailer\n<< /Root 1 0 R /Size ${objects.length + 1} >>\nstartxref\n${xref}\n%%EOF\n`;
+    await writeFile(join(root, "long-paper.pdf"), pdf);
+    const file = (await store.snapshot()).forest.resources[0];
+    const initial = emptyResearch();
+    await retrieve(store, initial, file, undefined, "resource", "", new AbortController().signal,
+      { before: 0, after: 0 }, pageCount - 1);
+    const source = initial.history.sources[0];
+    if (source?.kind !== "local" || source.anchor.kind !== "pdf-text") throw new Error("Missing text on the final PDF page");
+    const from = source.anchor.text.quote.indexOf(focus);
+    expect(from).toBeGreaterThan(6000);
+    await store.updateResearchSettings(null, { pageWindow: { before: 0, after: 0, allPages: true } });
+    const requests: ChatProviderRequest[] = [];
+    const jobs = new ForestJobs(await ForestStore.open(root), {
+      propose: new MockProvider(0).propose,
+      async answer(request) {
+        requests.push(request);
+        return { status: "completed", answer: { text: "Read the complete document.", citations: [] } };
+      },
+    });
+    await jobs.ask({ kind: "source", anchor: { ...source.anchor,
+      text: { from, to: from + focus.length, quote: focus, prefix: "", suffix: "" } } }, "Consider the highlighted sentence.");
+    await wait(() => jobs.activeCount === 0);
+    expect(requests[0].evidence.map(item => item.kind === "text" ? item.location : undefined)).toEqual(
+      Array.from({ length: pageCount }, (_, index) => ({ kind: "pdf", page: index + 1 })),
+    );
+    expect(requests[0].evidence[0]).toMatchObject({ text: expect.stringContaining(focus) });
+    expect(requests[0].evidence.at(-1)).toMatchObject({ text: expect.stringContaining(`<focus>${focus}</focus>`) });
+  });
+});
+
 test("anchored Markdown sends the focused section and whole file and reports supplied ranges", async () => {
   await withStore(async store => {
     const document = "# Study\n\nInitial claim.\n\nA second paragraph already in scope.\n\n## Results\n\nMeasured rainfall was 24 mm.";

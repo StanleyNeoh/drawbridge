@@ -149,7 +149,7 @@ export function renderResearchPreview(article: HTMLElement, text: string) {
 
 /** Stored chat offsets refer to the original assistant message, including Markdown delimiters. */
 export function selectedPreviewQuote(article: HTMLElement): QuotedRange | undefined {
-  const selection = window.getSelection();
+  const selection = article.ownerDocument.getSelection();
   const map = mapping(article);
   if (!map || !selection?.rangeCount || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
@@ -174,7 +174,7 @@ export function previewRange(article: HTMLElement, saved: QuotedRange) {
   const runs = map.runs.filter(run => run.to > saved.from && run.from < saved.to);
   const first = runs[0], last = runs.at(-1);
   if (!first || !last) return;
-  const range = document.createRange();
+  const range = article.ownerDocument.createRange();
   if (first.node.nodeType === Node.TEXT_NODE) range.setStart(first.node, Math.max(0, saved.from - first.from));
   else range.setStartBefore(first.node);
   if (last.node.nodeType === Node.TEXT_NODE) range.setEnd(last.node, Math.min(saved.to, last.to) - last.from);

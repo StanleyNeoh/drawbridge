@@ -261,13 +261,14 @@ try {
   await fromPreview.getByRole("button",{name:"Question options"}).click();
   const { panel: inspector } = await openDesktopPanel(app,
     () => fallback.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
+  await inspector.getByRole("button", { name: "Raw JSON", exact: true }).click();
   const payload = JSON.parse(await inspector.locator("pre").textContent());
   assert.equal(payload.messages.at(-1).text,passageQuestion);
   const initialSection = gardenText.slice(0, gardenText.indexOf("\n## Conditions"));
   const withFocus = text => text.replace(rawPassage, "<focus>" + rawPassage + "</focus>");
   assert.deepEqual(payload.evidence.map(item => item.text), [withFocus(initialSection), withFocus(gardenText)]);
   await inspector.getByRole("button",{name:"Close"}).click();
-  await fromPreview.getByRole("button",{name:"readings/field-notes.md",exact:true}).click();
+  await fromPreview.getByRole("button",{name:"Jump to anchored source",exact:true}).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);
   await fallback.getByRole("button",{name:"Preview",exact:true}).click();
   console.log("Markdown Preview: saved note, hover, context, note/chat return, visible prompt and provider evidence verified across bold/plain text.");
@@ -343,12 +344,12 @@ try {
   await restoredForest.locator('#resume-forest').click();
   await restoredForest.getByRole("heading", { name: "Research A", exact: true }).waitFor();
   await restoredForest.getByRole("navigation",{name:"Research forest"}).getByRole("button",{name:passageQuestion,exact:true}).click();
-  await restoredForest.getByRole("tabpanel",{name:passageQuestion,exact:true}).getByRole("button",{name:"readings/field-notes.md",exact:true}).click();
+  await restoredForest.getByRole("tabpanel",{name:passageQuestion,exact:true}).getByRole("button",{name:"Jump to anchored source",exact:true}).click();
   await restoredForest.waitForFunction(expected => getSelection().toString() === expected,rawPassage);
   await restoredForest.getByRole("button",{name:"Preview",exact:true}).click();
   await checkHighlight(restoredForest);
   await restoredForest.getByRole("button",{name:"Preview",exact:true}).click();
-  await restoredForest.getByRole("button", { name: renamed, exact: true }).click();
+  await restoredForest.getByRole("navigation", { name: "Research forest" }).getByRole("button", { name: renamed, exact: true }).click();
   await restoredForest.locator(".wb-history [data-message-id]").filter({ hasText: /Mock response to/ }).first().waitFor();
   await restoredForest.locator(".wb-chat-panel:visible").getByRole("button", { name: "readings/field-notes.md", exact: true }).click();
   await restoredForest.getByRole("heading", { name: "readings/field-notes.md" }).waitFor();

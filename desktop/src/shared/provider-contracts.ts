@@ -75,6 +75,7 @@ export type ProviderReply<Answer> =
   | { status: "canceled" };
 
 export interface ModelProvider {
+  generateLabel?(question: string, signal: AbortSignal): Promise<string | undefined>;
   answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>>;
   answerHosted?: ModelProvider["answer"];
   clarifyCitations?(citations: CitationClarification[], signal: AbortSignal, inspect?: Parameters<ModelProvider["answer"]>[2]): Promise<string | undefined>;

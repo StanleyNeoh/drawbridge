@@ -53,6 +53,7 @@ function inProgress(attempt: ChatAttemptV1) {
 
 export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
+  private readonly labels = new Map<UUID, { controller: AbortController; done: Promise<void> }>();
   constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider()) {}
 
   async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope) {
@@ -80,11 +81,14 @@ export class ForestJobs {
       const id = uuid();
       let treeId = uuid();
       const parent: ChatParentV1 | null = target?.kind === "source" || target?.kind === "branch" ? target : null;
+      const record = { version: 1, id, parent, turns: [turn],
+        ...(this.provider.generateLabel ? { labelOrigin: "pending" } : {}),
+      } as const satisfies Omit<ChatRecordV1, "treeId">;
       if (parent?.kind === "branch") {
         const ancestor = await this.store.readChat(parseUuid(parent.anchor.chatId));
         conversation(ancestor, parseUuid(parent.anchor.messageId), parent.anchor);
         treeId = ancestor.treeId;
-        chat = await this.store.updateChat(id, () => ({ version: 1, id, treeId, parent, turns: [turn] }));
+        chat = await this.store.updateChat(id, () => ({ ...record, treeId }));
       } else {
         const resourceId = parent?.kind === "source" ? parent.anchor.source.resourceId : typeof resourceOrTarget === "string" ? resourceOrTarget : null;
         let tree: TreeRecordV1 = { version: 1, id: treeId, root: { kind: "chat", chatId: id }, title: turn.question.text.slice(0, 80), overrides: {} };
@@ -101,8 +105,9 @@ export class ForestJobs {
           const { kind, relativePath, resourceId: key } = resource;
           tree = { ...tree, root: { kind, relativePath, resourceId: key }, title: relativePath.split("/").at(-1)! };
         }
-        chat = await this.store.createChat({ version: 1, id, treeId, parent, turns: [turn] }, tree);
+        chat = await this.store.createChat({ ...record, treeId }, tree);
       }
+      if (chat.labelOrigin === "pending") this.generateLabel(chat);
     }
     return this.launch(chat, turn);
   }
@@ -131,7 +136,26 @@ export class ForestJobs {
     return receipt;
   }
 
-  get activeCount() { return this.active.size; }
+  private generateLabel(chat: ChatRecordV1) {
+    const controller = new AbortController();
+    const done = (async () => {
+      let generated: string | undefined;
+      try {
+        const reply = await this.provider.generateLabel!(chat.turns[0].question.text, controller.signal);
+        generated = reply?.trim().replace(/\s+/g, " ").slice(0, 80).trimEnd();
+      } catch { /* The saved first question already supplies a label. */ }
+      await this.store.updateChat(chat.id, old => {
+        const current = currentChat(old);
+        if (current.labelOrigin !== "pending") return current;
+        const label = controller.signal.aborted ? undefined : generated;
+        return { ...current, label, labelOrigin: label ? "generated" : undefined };
+      });
+    })().catch(() => {}).finally(() => this.labels.delete(chat.id));
+    this.labels.set(chat.id, { controller, done });
+  }
+
+  get activeCount() { return this.active.size + this.labels.size; }
+  get activeAnswers() { return this.active.size; }
 
   async cancel(attemptId: string) {
     const job = this.active.get(parseUuid(attemptId));
@@ -141,17 +165,20 @@ export class ForestJobs {
   }
 
   async cancelAll() {
-    await Promise.all([...this.active.keys()].map(id => this.cancel(id)));
+    const labels = [...this.labels.values()];
+    for (const { controller } of labels) controller.abort();
+    await Promise.all([...this.active.keys()].map(id => this.cancel(id)).concat(labels.map(({ done }) => done)));
   }
 
   // Invoke once when the host takes ownership of a forest, before accepting new jobs.
   async recoverInterrupted() {
     for (const chat of await this.store.chatSummaries()) {
       const status = chat.latestAttempt?.status;
-      if (status !== "queued" && status !== "running") continue;
+      if (status !== "queued" && status !== "running" && !chat.labelPending) continue;
       await this.store.updateChat(chat.id, old => {
         const record = currentChat(old);
-        return { ...record, turns: record.turns.map(turn => inProgress(turn.attempt) && !this.active.has(turn.attempt.id)
+        return { ...record, ...(record.labelOrigin === "pending" && !this.labels.has(record.id) ? { labelOrigin: undefined } : {}),
+          turns: record.turns.map(turn => inProgress(turn.attempt) && !this.active.has(turn.attempt.id)
           ? { ...turn, attempt: { ...turn.attempt, status: "interrupted", finishedAt: now() } } : turn) };
       });
     }
@@ -269,10 +296,10 @@ export class ForestJobs {
     const research = emptyResearch();
     const manifest = await this.store.readManifest();
     const tree = manifest.trees.find(tree => tree.id === chat.treeId)!;
-    const { root, history, branched } = await conversationContext(this.store, chat, job.questionId, tree.overrides.sourceContext);
+    const source = nodeDefinitions[tree.root.kind].sourceContext.resolve(tree.overrides.sourceContext, manifest.settings);
+    const { root, history, branched } = await conversationContext(this.store, chat, job.questionId, source.kind === "chat" ? source : undefined);
     const anchor = root.parent?.kind === "source" ? root.parent.anchor : undefined;
     const kind = chat.parent?.kind === "branch" ? "chat" : tree.root.kind;
-    const source = nodeDefinitions[tree.root.kind].sourceContext.resolve(tree.overrides.sourceContext, manifest.settings.pageWindow);
     const rootId = anchor?.source.resourceId ?? (tree.root.kind === "chat" ? null : tree.root.resourceId);
     const file = manifest.resources.find(record => record.resourceId === rootId);
     if (file && eligible(file, policy(manifest.settings, tree))) {

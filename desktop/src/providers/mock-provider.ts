@@ -37,6 +37,17 @@ function instructionOf(messages: ProviderMessage[]): string {
 export class MockProvider implements ModelProvider {
   constructor(private readonly delayMs = 350) {}
 
+  async generateLabel(question: string, signal: AbortSignal) {
+    await waitForReply(this.delayMs + 300, signal);
+    if (signal.aborted || failure(question)) return;
+    const lead = /^(?:please\s+)?(?:explain|describe|summari[sz]e|tell me about|what (?:is|are))\s+/i;
+    const trimmed = question.trim();
+    if (trimmed.length <= 64 && !lead.test(trimmed)) return trimmed;
+    const words = trimmed.replace(lead, "").replace(/[?!.]+$/, "").split(/\s+/);
+    const label = words.slice(0, 8).join(" ");
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  }
+
   async answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>> {
     const prompt = instructionOf(request.messages);
     const snapshot: ChatRequestSnapshot = { provider: "mock", prompt, body: {

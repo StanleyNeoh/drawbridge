@@ -153,10 +153,11 @@ function registerForestHandlers(profile, getWindow, trusted) {
   bound("research-settings", (current, tree, patch, revoke) => {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Invalid research settings");
     if (tree === null) {
-      if (Object.keys(patch).some(key => !["pageWindow", "toolPreferences"].includes(key))) throw new Error("Invalid forest research settings");
+      if (Object.keys(patch).some(key => !["pageWindow", "conversationContextMode", "toolPreferences"].includes(key))) throw new Error("Invalid forest research settings");
     } else {
       const scope = patch.sourceContext;
-      if (Object.keys(patch).length !== 1 || scope?.kind !== "chat" || !["selected-message", "full-history"].includes(scope.mode))
+      if (Object.keys(patch).length !== 1 || !Object.hasOwn(patch, "sourceContext") ||
+          (scope !== undefined && (scope?.kind !== "chat" || !["selected-message", "full-history"].includes(scope.mode))))
         throw new Error("Invalid conversation source context");
     }
     return current.store.updateResearchSettings(tree, patch, revoke === true);
@@ -207,7 +208,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
     writeProfile(current.layout, layout);
   });
   return {
-    hasActiveJobs: () => Array.from(stores.values()).some(entry => entry.jobs.activeCount || entry.proposals.size),
+    hasActiveJobs: () => Array.from(stores.values()).some(entry => entry.jobs.activeAnswers || entry.proposals.size),
     cancelAll: () => Promise.all(Array.from(stores.values(), entry => {
       for (const controller of entry.proposals.values()) controller.abort();
       return entry.jobs.cancelAll();

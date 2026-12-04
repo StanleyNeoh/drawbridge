@@ -1,5 +1,7 @@
 "use client";
 
+import { JsonViewer, parseJson } from "../chat/raw-text";
+
 import {
   forwardRef,
   memo,
@@ -254,6 +256,7 @@ function ToolFallbackArgs({
   argsText?: string;
 }) {
   if (!argsText) return null;
+  const data = parseJson(argsText);
 
   return (
     <div
@@ -261,9 +264,8 @@ function ToolFallbackArgs({
       className={cn("aui-tool-fallback-args", className)}
       {...props}
     >
-      <pre className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
-        {argsText}
-      </pre>
+      {data === undefined ? <pre className="aui-tool-fallback-args-value whitespace-pre-wrap">{argsText}</pre>
+        : <JsonViewer data={data} source={argsText} />}
     </div>
   );
 }
@@ -293,6 +295,8 @@ function ToolFallbackResult({
   result?: unknown;
 }) {
   if (result === undefined) return null;
+  const source = formatUnknownValue(result, 2);
+  const data = parseJson(source);
 
   return (
     <div
@@ -303,9 +307,8 @@ function ToolFallbackResult({
       <p className="aui-tool-fallback-result-header text-muted-foreground text-xs font-medium">
         Result:
       </p>
-      <pre className="aui-tool-fallback-result-content bg-muted/50 text-foreground/90 mt-1 rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
-        {formatUnknownValue(result, 2)}
-      </pre>
+      {data === undefined ? <pre className="aui-tool-fallback-result-content whitespace-pre-wrap">{source}</pre>
+        : <JsonViewer data={data} source={source} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { PageWindow } from "../forest-contracts";
+import type { ForestSettings, PageWindow } from "../forest-contracts";
 import type { ToolName } from "../tools";
 
 export type NodeKind = "chat" | "markdown" | "pdf";
@@ -11,6 +11,7 @@ export type RootSourceContext =
   | { kind: "chat"; mode: "selected-message" | "full-history" };
 
 export type EffectiveSourceContext = RootSourceContext
+  | { kind: "pdf"; mode: "all-pages" }
   | ({ kind: "pdf"; mode: "page-window" } & PageWindow);
 
 export interface NodeDefinition {
@@ -19,7 +20,7 @@ export interface NodeDefinition {
   sourceContext: {
     label: string;
     expansionUnit?: "page" | "line";
-    resolve(context: RootSourceContext | undefined, pageWindow: PageWindow | undefined): EffectiveSourceContext;
+    resolve(context: RootSourceContext | undefined, defaults: Pick<ForestSettings, "pageWindow" | "conversationContextMode"> | undefined): EffectiveSourceContext;
     instructions(context: EffectiveSourceContext): string;
   };
 }

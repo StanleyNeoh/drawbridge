@@ -147,7 +147,7 @@ try {
   const scanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
   await scanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
   await button("Appearance settings").click();
-  await button("Source context").click();
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: "PDF", exact: true }).click();
   await page.getByLabel("Pages after").fill("1");
   await button("Save source context").click();
   await page.getByText("Source context saved.", { exact: true }).waitFor();

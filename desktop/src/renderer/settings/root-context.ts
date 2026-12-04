@@ -23,21 +23,23 @@ function roots(session: ForestSession): Root[] {
 function field(label: string, input: HTMLElement) {
   const wrapper = element("div", "root-source-field");
   const caption = element("label", undefined, label);
-  input.id = "root-source-" + label.toLowerCase().replaceAll(" ", "-");
+  input.id = "root-source-" + crypto.randomUUID();
   caption.htmlFor = input.id;
   wrapper.append(caption, input);
   return wrapper;
 }
 
-export function mountRootContextSettings(area: HTMLElement, host: Host) {
+export function mountRootContextSettings(area: HTMLElement, kind: Exclude<NodeKind, "markdown">, host: Host) {
   const select = element("select");
   const details = element("div", "root-source-details");
   const status = element("output");
   status.setAttribute("role", "status");
-  area.append(field("Root node", select), details, status);
+  area.classList.add("root-source-settings");
+  area.append(element("h4", undefined, "Root overrides"), field("Root node", select), details, status);
   let sessionId: string | undefined;
   let entries: Root[] = [];
   let generation = 0;
+  let defaults: ForestSession["forest"]["settings"];
 
   function display() {
     const root = entries.find(item => item.id === select.value);
@@ -48,7 +50,7 @@ export function mountRootContextSettings(area: HTMLElement, host: Host) {
     if (!root || !session) return;
     const scope = element("select");
     const type = nodeDefinitions[root.kind].sourceContext;
-    const effective = type.resolve(root.scope, undefined);
+    const effective = type.resolve(root.scope, defaults);
     details.append(field("Scope", scope));
     if (effective.kind === "markdown") {
       scope.add(new Option(type.label, "whole-file"));
@@ -73,18 +75,19 @@ export function mountRootContextSettings(area: HTMLElement, host: Host) {
       });
     }
     if (effective.kind === "chat") {
+      scope.add(new Option("Use forest default", "default"));
       scope.add(new Option("Selected chat bubble", "selected-message"));
       scope.add(new Option("Full conversation history", "full-history"));
-      scope.value = effective.mode;
+      scope.value = root.scope ? effective.mode : "default";
       onSave(async () => {
         const mode = scope.value === "selected-message" ? "selected-message" : "full-history";
-        const sourceContext = { kind: "chat", mode } as const;
+        const sourceContext = scope.value === "default" ? undefined : { kind: "chat", mode } as const;
         await host.researchSettings(session, root.id, { sourceContext });
         root.scope = sourceContext;
       });
       return;
     }
-    scope.add(new Option("Around current page", "page-window"));
+    scope.add(new Option("Use forest default", "page-window"));
     scope.add(new Option(type.label, "range"));
     const explicit = "from" in effective;
     scope.value = explicit ? "range" : "page-window";
@@ -122,17 +125,15 @@ export function mountRootContextSettings(area: HTMLElement, host: Host) {
   select.addEventListener("change", display);
   return (session: ForestSession) => {
     const selected = sessionId === session.sessionId ? select.value : "";
-    const next = roots(session);
-    if (sessionId === session.sessionId && JSON.stringify(next) === JSON.stringify(entries)) return;
+    const next = roots(session).filter(entry => entry.kind === kind);
+    const unchanged = sessionId === session.sessionId && JSON.stringify(next) === JSON.stringify(entries) &&
+      defaults?.conversationContextMode === session.forest.settings.conversationContextMode;
+    defaults = session.forest.settings;
+    if (unchanged) return;
     sessionId = session.sessionId;
     entries = next;
     select.replaceChildren(new Option("Choose a root", ""));
-    for (const [kind, definition] of Object.entries(nodeDefinitions)) {
-      const group = element("optgroup");
-      group.label = definition.label;
-      for (const entry of entries.filter(entry => entry.kind === kind)) group.append(new Option(entry.title, entry.id));
-      if (group.childElementCount) select.append(group);
-    }
+    for (const entry of entries) select.add(new Option(entry.title, entry.id));
     if (entries.some(entry => entry.id === selected)) select.value = selected;
     display();
   };

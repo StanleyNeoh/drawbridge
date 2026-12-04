@@ -1,127 +1,139 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { JsonView, darkStyles, defaultStyles } from "react-json-view-lite";
-import { element } from "../workbench/elements";
+import { renderResearchPreview } from "../markdown/preview";
+import { button, element } from "../workbench/elements";
 import { workbenchPanel } from "../workbench/workbench-panel";
 import { jsonFragments } from "./text-fragments";
 import "./raw-text.css";
 
-const inlineLimit = 160;
-const stringClass = "wb-raw-string";
-const collapseAll = () => false;
-
-function theme(owner: Document) {
-  return owner.documentElement.dataset.theme === "dark" ? darkStyles : defaultStyles;
+export function parseJson(source: string): unknown {
+  try { return JSON.parse(source); }
+  catch { return undefined; }
 }
 
-function inspectable(text: string) {
-  return text.length > inlineLimit || jsonFragments(text).length > 0;
+function preview(value: string) {
+  const limit = 88;
+  const characters = Array.from(value.slice(0, limit * 2));
+  return JSON.stringify(characters.slice(0, limit).join("")) + (characters.length > limit ? "…" : "");
 }
 
-function preview(text: string) {
-  return "Inspect text: " + text.slice(0, 72).replace(/\s+/g, " ") + (text.length > 72 ? "…" : "");
-}
-
-function TextContents({ text, owner }: { text: string; owner: Document }) {
-  const parts = jsonFragments(text);
-  if (!parts.length) return <pre>{text}</pre>;
-  let offset = 0;
-  return <>
-    {parts.map(({ from, to, value }, index) => {
-      const context = text.slice(offset, from);
-      offset = to;
-      return <section className="wb-text-fragment" key={from}>
-        {context && <pre>{context}</pre>}
-        <JsonView data={value} style={theme(owner)} shouldExpandNode={collapseAll} aria-label={"Embedded JSON " + (index + 1)} />
-      </section>;
-    })}
-    {offset < text.length && <pre>{text.slice(offset)}</pre>}
-    <details><summary>Original text</summary><pre>{text}</pre></details>
-  </>;
-}
-
-function inspectText(trigger: HTMLElement, text: string) {
-  const panel = workbenchPanel(trigger, { title: "Text viewer", className: "wb-text-viewer", onClose: () => viewer.unmount() });
-  const content = element("div", "wb-text-contents");
+function openViewer(trigger: HTMLElement, title: string, render: React.ReactNode) {
+  const panel = workbenchPanel(trigger, { title, onClose: () => viewer.unmount() });
+  const content = element("div");
   const viewer = createRoot(content);
   panel.content.append(content);
-  viewer.render(<TextContents text={text} owner={trigger.ownerDocument} />);
+  viewer.render(render);
   panel.show();
 }
 
-export function RawText({ text, source = text }: { text: string; source?: string }) {
-  return <pre>{inspectable(text)
-    ? <button type="button" className="wb-raw-inspect" aria-label={preview(text)} aria-haspopup="dialog"
-      onClick={event => inspectText(event.currentTarget, text)}>{source}</button>
-    : source}</pre>;
+function PrettyText({ text }: { text: string }) {
+  const target = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const article = target.current!;
+    const fragments = jsonFragments(text);
+    if (!fragments.length) {
+      renderResearchPreview(article, text);
+      return;
+    }
+    const marker = "DrawbridgeJson" + crypto.randomUUID().replaceAll("-", "");
+    let offset = 0;
+    let markdown = "";
+    for (const [index, fragment] of fragments.entries()) {
+      markdown += text.slice(offset, fragment.from) + marker + index + "End";
+      offset = fragment.to;
+    }
+    renderResearchPreview(article, markdown + text.slice(offset));
+    const owner = article.ownerDocument;
+    const walker = owner.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) {
+      const expression = new RegExp(marker + "(\\d+)End", "g");
+      const parts = [...node.data.matchAll(expression)];
+      if (!parts.length) continue;
+      const content = owner.createDocumentFragment();
+      let start = 0;
+      for (const match of parts) {
+        const { from, to, value } = fragments[Number(match[1])];
+        const source = text.slice(from, to);
+        const caption = Array.isArray(value) ? `JSON array (${value.length})` : `JSON object (${Object.keys(value).length})`;
+        const compact = source.trim().replace(/\s+/g, " ");
+        const excerpt = compact.length > 64 ? compact.slice(0, 61) + "…" : compact;
+        const link = button(excerpt, () => openViewer(link, "JSON viewer", <JsonViewer data={value} source={source} />), "wb-raw-inspect");
+        link.setAttribute("aria-label", caption);
+        link.setAttribute("aria-description", excerpt);
+        link.setAttribute("aria-haspopup", "dialog");
+        content.append(node.data.slice(start, match.index), link);
+        start = match.index + match[0].length;
+      }
+      content.append(node.data.slice(start));
+      node.replaceWith(content);
+    }
+  }, [text]);
+  return <div ref={target} className="md-preview" />;
 }
 
-export function InspectableJson({ data, shouldExpandNode }: {
-  data: object;
-  shouldExpandNode: (level: number) => boolean;
-}) {
-  const container = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const root = container.current!;
-    const selector = "." + stringClass;
-    const values = new WeakMap<Element, string>();
+export function TextViewer({ text }: { text: string }) {
+  const [raw, setRaw] = useState(false);
+  return <section className="wb-text-contents" aria-label="Text">
+    <div className="wb-raw-toolbar"><button type="button" onClick={() => setRaw(!raw)}>{raw ? "Pretty text" : "Raw text"}</button></div>
+    {raw ? <pre className="wb-verbatim">{text}</pre> : <PrettyText text={text} />}
+  </section>;
+}
 
-    // JsonView exposes string styling. Add actions to those exact nodes so
-    // the library retains ownership of the displayed value and tree controls.
-    function enhance(node: Element) {
-      const value: unknown = JSON.parse(node.textContent ?? '""');
-      if (typeof value === "string" && inspectable(value)) {
-        values.set(node, value);
-        node.classList.add("wb-raw-inspect");
-        node.setAttribute("role", "link");
-        node.setAttribute("tabindex", "0");
-        node.setAttribute("aria-haspopup", "dialog");
-        node.setAttribute("aria-label", preview(value));
-      } else if (values.delete(node)) {
-        node.classList.remove("wb-raw-inspect");
-        for (const attribute of ["role", "tabindex", "aria-haspopup", "aria-label"]) node.removeAttribute(attribute);
-      }
-    }
+type Expansion = "default" | "expanded" | "collapsed";
 
-    function scan(node: Element) {
-      if (node.matches(selector)) enhance(node);
-      else node.querySelectorAll(selector).forEach(enhance);
-    }
-
-    function open(event: Event) {
-      const trigger = (event.target as HTMLElement).closest<HTMLElement>(selector);
-      if (!trigger) return;
-      const value = values.get(trigger);
-      if (value === undefined) return;
-      event.preventDefault();
-      inspectText(trigger, value);
-    }
-
-    function keyboard(event: KeyboardEvent) {
-      if ((event.key === "Enter" || event.key === " ") && !event.repeat) open(event);
-    }
-
-    const observer = new MutationObserver(records => {
-      for (const record of records) {
-        const target = record.type === "characterData" ? record.target.parentElement : record.target as Element;
-        if (target?.matches(selector)) { enhance(target); continue; }
-        for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) scan(node as Element);
-      }
-    });
-    scan(root);
-    observer.observe(root, { childList: true, characterData: true, subtree: true });
-    root.addEventListener("click", open);
-    root.addEventListener("keydown", keyboard);
-    return () => {
-      observer.disconnect();
-      root.removeEventListener("click", open);
-      root.removeEventListener("keydown", keyboard);
-    };
-  }, []);
-
-  const style = theme(document);
-  return <div ref={container}>
-    <JsonView data={data} style={{ ...style, stringValue: style.stringValue + " " + stringClass, stringifyStringValues: true }}
-      shouldExpandNode={shouldExpandNode} aria-label="Payload JSON" />
+function JsonNode({ name, value, depth, expansion }: { name?: string; value: unknown; depth: number; expansion: Expansion }) {
+  const initiallyOpen = expansion === "expanded" || (depth === 0 && expansion === "default");
+  const [visited, setVisited] = useState(initiallyOpen);
+  const key = name === undefined ? null : <span className="wb-json-key">{JSON.stringify(name)}: </span>;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value);
+    const array = Array.isArray(value);
+    return <details open={initiallyOpen} className="wb-json-node" onToggle={event => {
+      if (event.currentTarget.open) setVisited(true);
+    }}>
+      <summary>{key}{array ? "[ ]" : "{ }"} <span className="wb-json-count">{entries.length}</span></summary>
+      {visited && <div className="wb-json-children">{entries.map(([key, child]) =>
+        <JsonNode key={key} name={key} value={child} depth={depth + 1} expansion={expansion} />)}</div>}
+    </details>;
+  }
+  return <div className="wb-json-value">{key}
+    {typeof value === "string"
+      ? <button className="wb-raw-inspect" type="button" aria-haspopup="dialog" aria-label={"Inspect text: " + preview(value)}
+        onClick={event => openViewer(event.currentTarget, "Text viewer", <TextViewer text={value} />)}>{preview(value)}</button>
+      : JSON.stringify(value)}
   </div>;
+}
+
+export function JsonViewer({ data, source = JSON.stringify(data, null, 2) }: { data: unknown; source?: string }) {
+  const [raw, setRaw] = useState(false);
+  const [tree, setTree] = useState<{ expansion: Expansion; version: number }>({ expansion: "default", version: 0 });
+  const [copied, setCopied] = useState("");
+  function expand(expansion: Expansion) { setTree(previous => ({ expansion, version: previous.version + 1 })); }
+  async function copy(owner: Document) {
+    try { await owner.defaultView!.navigator.clipboard.writeText(source); setCopied("Copied."); }
+    catch { setCopied("Could not copy JSON."); }
+  }
+  return <section className="wb-text-contents wb-json-viewer" aria-label="JSON viewer">
+    <div className="wb-raw-toolbar">
+      <button type="button" onClick={() => setRaw(!raw)}>{raw ? "Structured JSON" : "Raw JSON"}</button>
+      {!raw && data !== null && typeof data === "object" && <>
+        <button type="button" onClick={() => expand("expanded")}>Expand all</button>
+        <button type="button" onClick={() => expand("collapsed")}>Collapse all</button>
+      </>}
+      <button type="button" onClick={event => void copy(event.currentTarget.ownerDocument)}>Copy JSON source</button>
+      <output role="status">{copied}</output>
+    </div>
+    <div hidden={raw} className="wb-json-tree" role="group" aria-label="Payload JSON">
+      <JsonNode key={tree.version} value={data} depth={0} expansion={tree.expansion} />
+    </div>
+    {raw && <pre className="wb-verbatim">{source}</pre>}
+  </section>;
+}
+
+export function mountJsonViewer(container: HTMLElement, data: unknown, source?: string) {
+  const root = createRoot(container);
+  root.render(<JsonViewer data={data} source={source} />);
+  return () => root.unmount();
 }

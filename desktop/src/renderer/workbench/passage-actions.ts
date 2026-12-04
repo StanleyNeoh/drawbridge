@@ -11,8 +11,9 @@ interface PassageActions {
 
 // A DOM selection may have focus on the document rather than on the selected text.
 export function passageKeyboard(panel: HTMLElement, branch?: () => void) {
+  const owner = panel.ownerDocument;
   function keydown(event: KeyboardEvent) {
-    const selection = getSelection();
+    const selection = owner.getSelection();
     if (selection?.isCollapsed || !selection?.rangeCount || !panel.contains(selection.anchorNode) ||
         !panel.contains(selection.focusNode) || panel.closest("[hidden]")) return;
     if (event.target instanceof Element && event.target.closest("input,textarea,dialog,[popover]")) return;
@@ -26,13 +27,13 @@ export function passageKeyboard(panel: HTMLElement, branch?: () => void) {
     event.preventDefault();
     target.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));
   }
-  document.addEventListener("keydown",keydown);
-  return () => document.removeEventListener("keydown",keydown);
+  owner.addEventListener("keydown",keydown);
+  return () => owner.removeEventListener("keydown",keydown);
 }
 
 export function passageActions(panel: HTMLElement, x: number, y: number, actions: PassageActions) {
   const point = { x, y };
-  const prior = document.activeElement;
+  const prior = panel.ownerDocument.activeElement;
   const restore = actions.restoreFocus ?? (() => {
     if (prior instanceof HTMLElement) prior.focus({ preventScroll: true });
   });

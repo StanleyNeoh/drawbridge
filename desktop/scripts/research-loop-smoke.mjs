@@ -114,9 +114,10 @@ async function verifyRootContext(page) {
   const completed = chat => completedAttempt(page, seeded.sessionId, chat);
   const original = await completed(seeded.chat);
   await button(page, "Appearance settings").click();
-  await button(page, "Source context").click();
-  const root = page.getByLabel("Root node", { exact: true });
-  const scope = page.getByLabel("Scope", { exact: true });
+  const settings = page.getByRole("navigation", { name: "Settings pages" });
+  await button(settings, "PDF").click();
+  const root = page.getByRole("region", { name: "PDF", exact: true }).getByLabel("Root node", { exact: true });
+  const scope = page.locator(".root-source-settings:visible").getByLabel("Scope", { exact: true });
   await root.selectOption({ label: "papers/mixed-scan.pdf" });
   await scope.selectOption("range");
   const start = page.getByLabel("Start page", { exact: true });
@@ -130,11 +131,12 @@ async function verifyRootContext(page) {
   await page.getByText("Root scope saved.", { exact: true }).waitFor();
   await root.selectOption({ label: "papers/two-columns.pdf" });
   assert.equal(await scope.inputValue(), "page-window");
-  await root.selectOption({ label: "notes/reading-drift.md" });
-  assert.equal(await scope.inputValue(), "whole-file");
-  assert.equal(await scope.isDisabled(), true);
-  await root.selectOption({ label: "Root discussion for scope testing" });
-  assert.equal(await scope.inputValue(), "full-history");
+  await button(settings, "Markdown").click();
+  await page.getByText("The whole Markdown file will be sent as context for Markdown roots.", { exact: true }).waitFor();
+  await button(settings, "Conversation").click();
+  await page.locator(".root-source-settings:visible").getByLabel("Root node", { exact: true })
+    .selectOption({ label: "Root discussion for scope testing" });
+  assert.equal(await scope.inputValue(), "default");
   await scope.selectOption("selected-message");
   await save.click();
   await page.getByText("Root scope saved.", { exact: true }).waitFor();
@@ -169,7 +171,8 @@ async function verifyToolSettings(page) {
   const info = button(page, "About Search the web");
   const docs = await openDesktopPanel(app, () => info.click(), "Documentation");
   await docs.panel.getByRole("heading", { name: "How it is called" }).waitFor();
-  const schema = JSON.parse(await docs.panel.locator("pre").textContent());
+  await button(docs.panel, "Raw JSON").click();
+  const schema = JSON.parse(await docs.panel.locator(".wb-verbatim").textContent());
   assert.deepEqual(schema.anyOf[0].properties.tools.prefixItems.map(item => item.properties.type.const), ["deepseek_web_search", "deepseek_read_url"]);
   const closed = docs.page.waitForEvent("close");
   await button(docs.panel, "Close").click();
@@ -202,15 +205,19 @@ async function verifyDocumentation(page) {
   const labels = await tools.getByRole("button").allTextContents();
   assert.ok(labels.length >= 4);
   const schemas = new Map();
+  async function rawSchema(panel) {
+    await button(panel, "Raw JSON").click();
+    return JSON.parse(await panel.locator(".wb-verbatim").textContent());
+  }
   for (const label of labels) {
     await button(tools, label).click();
     assert.equal(await button(tools, label).getAttribute("aria-current"), "page");
-    const schema = JSON.parse(await docs.panel.locator("pre").textContent());
+    const schema = await rawSchema(docs.panel);
     assert.ok(typeof schema === "object");
     schemas.set(label, schema);
     await search.fill(label);
     await button(tools, label).click();
-    assert.deepEqual(JSON.parse(await docs.panel.locator("pre").textContent()), schema);
+    assert.deepEqual(await rawSchema(docs.panel), schema);
     await search.clear();
   }
   await search.fill("no_such_drawbridge_tool");
@@ -236,7 +243,7 @@ async function verifyDocumentation(page) {
     assert.ok(info, `Missing Settings information button for ${label}`);
     const opened = await openDesktopPanel(app, () => info.click(), "Documentation");
     await opened.panel.getByRole("article").getByRole("heading", { name: label, exact: true }).waitFor();
-    assert.deepEqual(JSON.parse(await opened.panel.locator("pre").textContent()), schema);
+    assert.deepEqual(await rawSchema(opened.panel), schema);
     await closeDesktopPanel(opened.panel);
   }
 }
@@ -497,7 +504,7 @@ async function verifyPanelCollapse(page) {
       return { width, controls };
     });
     assert.equal(result.width, 110);
-    assert.deepEqual(result.controls, [true, true, true]);
+    assert.deepEqual(result.controls, [true, true, true, true]);
   }
   async function drag(handle, x, y) {
     const { x: left, y: top, width, height } = await handle.boundingBox();
@@ -566,12 +573,12 @@ async function verifyPanelCollapse(page) {
   assert.equal(await button(raw.panel, "Collapse Raw request").count(), 0);
   const dockedRaw = await dockDesktopPanel(app, page, raw.page, raw.panel, "Raw request");
   await verifyCompactHeader(dockedRaw);
-  await dockedRaw.getByText("JSON source", { exact: true }).click();
-  const source = await dockedRaw.locator("details pre").textContent();
+  await button(dockedRaw, "Raw JSON").click();
+  const source = await dockedRaw.locator(".wb-verbatim").textContent();
   await button(dockedRaw, "Collapse Raw request").click();
   await button(dockedRaw, "Expand Raw request").click();
-  assert.equal(await dockedRaw.locator("details").getAttribute("open"), "");
-  assert.equal(await dockedRaw.locator("details pre").textContent(), source);
+  await button(dockedRaw, "Structured JSON").waitFor();
+  assert.equal(await dockedRaw.locator(".wb-verbatim").textContent(), source);
 }
 
 function seedPdfDeletion() {
@@ -654,18 +661,37 @@ try {
     await button(nav, "Chat model").click();
     assert.equal(await button(nav, "Chat model").getAttribute("aria-current"), "page");
     assert.equal(await page.getByRole("combobox", { name: "Chat model", exact: true }).inputValue(), "mock");
-    await button(nav, "Source context").click();
+    await button(nav, "PDF").click();
+    assert.equal(await page.getByLabel("Pages before").inputValue(), "0");
+    assert.equal(await page.getByLabel("Pages after").inputValue(), "0");
+    assert.equal(await page.getByLabel("All pages").isChecked(), false);
     await page.getByLabel("Pages after").fill("1");
+    await page.getByLabel("All pages").check();
+    assert.equal(await page.getByLabel("Pages before").isDisabled(), true);
+    assert.equal(await page.getByLabel("Pages after").isDisabled(), true);
     await button(page, "Save source context").click();
     await page.getByText("Source context saved.", { exact: true }).waitFor();
+    await button(nav, "Conversation").click();
+    await page.getByLabel("Scope", { exact: true }).selectOption("selected-message");
+    await button(page, "Save source context").click();
+    await page.getByRole("region", { name: "Conversation", exact: true }).getByText("Source context saved.", { exact: true }).waitFor();
+    await page.getByRole("checkbox", { name: "Search the web", exact: true }).uncheck();
+    await page.getByText("Tool preference saved.", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await app.close(); app = undefined;
     page = await launch();
     await page.locator("#resume-forest").click();
     await button(page, "Appearance settings").click();
     assert.equal(await page.getByLabel("Color theme").inputValue(), "dark");
-    await button(page.getByRole("navigation", { name: "Settings pages" }), "Source context").click();
+    const reopenedNav = page.getByRole("navigation", { name: "Settings pages" });
+    await button(reopenedNav, "PDF").click();
     assert.equal(await page.getByLabel("Pages after").inputValue(), "1");
+    assert.equal(await page.getByLabel("All pages").isChecked(), true);
+    assert.equal(await page.getByLabel("Pages after").isDisabled(), true);
+    assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), true);
+    await button(reopenedNav, "Conversation").click();
+    assert.equal(await page.getByLabel("Scope", { exact: true }).inputValue(), "selected-message");
+    assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), false);
     console.log("Settings navigation between groups, active page, and saved preferences passed.");
   } else if (process.argv.includes("--root-context")) {
     await verifyRootContext(page);
@@ -673,13 +699,15 @@ try {
     page = await launch();
     await page.locator("#resume-forest").click();
     await button(page, "Appearance settings").click();
-    await button(page, "Source context").click();
-    const root = page.getByLabel("Root node", { exact: true });
+    const nav = page.getByRole("navigation", { name: "Settings pages" });
+    await button(nav, "PDF").click();
+    const root = page.locator(".root-source-settings:visible").getByLabel("Root node", { exact: true });
     await root.selectOption({ label: "papers/mixed-scan.pdf" });
     assert.equal(await page.getByLabel("Start page").inputValue(), "2");
     assert.equal(await page.getByLabel("End page").inputValue(), "2");
+    await button(nav, "Conversation").click();
     await root.selectOption({ label: "Root discussion for scope testing" });
-    assert.equal(await page.getByLabel("Scope", { exact: true }).inputValue(), "selected-message");
+    assert.equal(await page.locator(".root-source-settings:visible").getByLabel("Scope", { exact: true }).inputValue(), "selected-message");
     console.log("Independent root settings, validated PDF range, whole Markdown, selected chat history, and reopening passed.");
   } else if (process.argv.includes("--explorer-panel")) {
     await verifyExplorerPanel(page);
@@ -773,18 +801,19 @@ try {
   const answer = chat.locator("article[data-passage-message]").first();
   const answerQuote = await selectText(answer,0,11);
   await annotate(page,"Explain this","Explain the branch");
-  const branchPane=page.getByRole("tabpanel",{name:"Explain the branch",exact:true});
+  const branchPane=page.getByRole("tabpanel",{name:"The branch",exact:true});
   await branchPane.locator("summary").filter({hasText:"Ancestor path"}).click();
-  await button(branchPane,"Explain this PDF passage").waitFor();
-  await button(branchPane,"Chat details").click();
-  const details=page.getByRole("dialog",{name:"Chat details"});
-  await details.getByLabel("Conversation label").fill("Follow-up branch");
-  await details.getByLabel("Bookmark conversation").check();
-  await button(details,"Save").click();
+  await button(branchPane,"This PDF passage").waitFor();
+  await button(branchPane,"The branch").click();
+  await branchPane.getByLabel("Conversation label").fill("Follow-up branch");
+  await button(branchPane,"Save conversation label").click();
   await page.getByRole("navigation",{name:"Research forest"}).getByRole("button",{name:"Follow-up branch"}).waitFor();
-  await button(page,"Parent conversation").click();
+  const renamedBranch=page.getByRole("tabpanel",{name:"Follow-up branch",exact:true});
+  await button(renamedBranch,"Bookmark conversation").click();
+  await button(renamedBranch,"Bookmark conversation").and(page.locator('[aria-pressed="true"]')).waitFor();
+  await button(renamedBranch,"Jump to anchored source").click();
   assert.equal(await page.evaluate(() => getSelection().toString()),answerQuote);
-  await button(page,"papers/two-columns.pdf").click();
+  await button(page.getByRole("tabpanel",{name:"This PDF passage",exact:true}),"Jump to anchored source").click();
   await page.locator(".wb-reader-mark.wb-active-mark:visible").first().waitFor();
   await button(page,"Bookmark page").click();
   await page.getByLabel("Zoom", { exact:true }).selectOption("2");
@@ -826,7 +855,7 @@ try {
   await button(explorer,"Note · Return to this exact passage.").click();
   await page.getByLabel("Note title").fill("Follow-up anchor");
   await button(page,"Save note").click();
-  await button(explorer,"Explain this PDF passage").click({button:"right"});
+  await button(explorer,"This PDF passage").click({button:"right"});
   await page.getByRole("menuitem",{name:"Delete conversation"}).click();
   const confirm=page.getByRole("dialog",{name:"Confirm deletion"});
   await confirm.getByText("Conversation · Follow-up branch").waitFor();
@@ -872,10 +901,9 @@ try {
   await verifyBackground(page);
   const navigation=page.getByRole("navigation",{name:"Research forest"});
   await button(navigation,"Follow-up branch").click();
-  await button(page.getByRole("tabpanel",{name:"Follow-up branch",exact:true}),"Chat details").click();
-  assert.equal(await page.getByLabel("Conversation label").inputValue(),"Follow-up branch");
-  assert.equal(await page.getByLabel("Bookmark conversation").isChecked(),true);
-  await button(page.getByRole("dialog",{name:"Chat details"}),"Cancel").click();
+  const reopenedBranch = page.getByRole("tabpanel",{name:"Follow-up branch",exact:true});
+  await button(reopenedBranch,"Follow-up branch").waitFor();
+  assert.equal(await button(reopenedBranch,"Bookmark conversation").getAttribute("aria-pressed"),"true");
   await button(navigation,"z-links.md").click();
   const md=page.getByRole("tabpanel",{name:"z-links.md",exact:true});
   const editor=md.getByRole("textbox",{name:"Markdown editor",exact:true});
@@ -893,7 +921,7 @@ try {
   await savedChat.locator("article[data-passage-message]").first().waitFor();
   const changed="# Added preface\n\n"+mdContents;
   writeFileSync(mdPath,changed);
-  await button(savedChat,"notes/z-links.md").click();
+  await button(savedChat,"Jump to anchored source").click();
   await page.waitForFunction(({from,quote})=>Array.from(document.querySelectorAll(".cm-content")).some(node=>{
     const state=node.cmTile?.root.view.state;
     return state && state.selection.main.from===from && state.sliceDoc(state.selection.main.from,state.selection.main.to)===quote;
@@ -903,7 +931,7 @@ try {
   await page.mouse.move(0,0);
   await page.getByRole("tooltip").waitFor({state:"hidden"});
   writeFileSync(mdPath,changed+"\n\n"+targetLine);
-  await button(savedChat,"notes/z-links.md").click();
+  await button(savedChat,"Jump to anchored source").click();
   await md.getByText("Original location unavailable. Saved excerpt: "+markdownQuote).waitFor();
   await editor.evaluate(node=>{
     const view=node.cmTile.root.view, at=view.state.doc.toString().indexOf("Open source PDF")+1;

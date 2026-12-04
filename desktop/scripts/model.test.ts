@@ -94,6 +94,14 @@ test("live transport restricts destinations, separates credentials, and validate
       { role: "system" },
       { role: "user", content: expect.stringContaining("Return only the continuation.\nThe disk is ") },
     ]);
+    writingReply = "Disk geometry";
+    expect(await settings.provider.generateLabel!("How do I measure a disk?", signal)).toBe("Disk geometry");
+    expect(wireBody.messages).toEqual([
+      { role: "system", content: expect.stringContaining("short descriptive title") },
+      { role: "user", content: "How do I measure a disk?" },
+    ]);
+    expect(wireBody.tools).toBeUndefined();
+    expect(wireBody.response_format).toBeUndefined();
     for (const [status, failure] of [[401, "invalid-key"], [429, "rate-limit"], [503, "unavailable"]] as const) {
       code = status;
       expect(await settings.provider.answer(request, signal)).toEqual({ status: "failed", code: failure });

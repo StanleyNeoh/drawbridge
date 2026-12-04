@@ -23,9 +23,13 @@ function settings(value: unknown, partial = false) {
   object(value);
   if ("pageWindow" in value) {
     object(value.pageWindow);
+    check(value.pageWindow.allPages === undefined || typeof value.pageWindow.allPages === "boolean");
     for (const count of [value.pageWindow.before, value.pageWindow.after]) {
       check(typeof count === "number" && Number.isSafeInteger(count) && count >= 0);
     }
+  }
+  if ("conversationContextMode" in value) {
+    check(!partial && (value.conversationContextMode === "selected-message" || value.conversationContextMode === "full-history"));
   }
   if ("toolPreferences" in value) {
     validateToolPreferences(value.toolPreferences);
@@ -159,6 +163,7 @@ export function chat(value: unknown): ChatRecordV1 {
   versioned(value);
   parseUuid(value.treeId);
   check(value.label === undefined || typeof value.label === "string");
+  check(value.labelOrigin === undefined || value.labelOrigin === "pending" || value.labelOrigin === "manual" || value.labelOrigin === "generated");
   check(value.bookmarked === undefined || typeof value.bookmarked === "boolean");
   if (value.folder !== undefined) {
     check(value.parent === null);

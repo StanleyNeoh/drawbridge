@@ -64,7 +64,6 @@ async function verifyCopiedJson(inspector, payload) {
     } });
   });
   try {
-    await inspector.getByRole("button", { name: "Collapse all", exact: true }).click();
     await inspector.getByRole("button", { name: "Copy JSON source", exact: true }).click();
     await inspector.getByText("Copied.", { exact: true }).waitFor();
     assert.deepEqual(JSON.parse(await inspector.getAttribute("data-pasted-json")), payload);
@@ -148,30 +147,30 @@ try {
     () => page.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
   let mockInspector = initialInspector;
   await mockInspector.getByText("Local mock input",{exact:true}).waitFor();
-  const requestTree = mockInspector.getByRole("tree", { name: "Payload JSON" });
-  await requestTree.getByRole("button", { expanded: false }).first().click();
-  await requestTree.getByRole("button", { expanded: false }).first().click();
+  const requestTree = mockInspector.getByRole("group", { name: "Payload JSON" });
+  await requestTree.locator("details:not([open]) > summary:visible").first().click();
+  await requestTree.locator("details:not([open]) > summary:visible").first().click();
   await requestTree.getByText(question).waitFor();
-  await requestTree.getByRole("button", { expanded: true }).last().click();
+  await requestTree.locator("details[open] > summary:visible").last().click();
   await requestTree.getByText(question).waitFor({ state: "hidden" });
   await mockInspector.getByRole("button", { name: "Expand all", exact: true }).click();
   await requestTree.getByText(question).waitFor();
-  assert.equal(await requestTree.getByRole("button", { expanded: false }).count(), 0);
+  assert.equal(await requestTree.locator("details:not([open])").count(), 0);
   await mockInspector.getByRole("button", { name: "Collapse all", exact: true }).click();
   await requestTree.getByText(question).waitFor({ state: "hidden" });
-  assert.equal(await requestTree.getByRole("button", { expanded: true }).count(), 0);
+  assert.equal(await requestTree.locator("details[open]").count(), 0);
   await checkDesktopPanelGeometry(app, inspectorPage, mockInspector);
-  await mockInspector.getByText("JSON source", { exact: true }).click();
+  await mockInspector.getByRole("button", { name: "Raw JSON", exact: true }).click();
   await mockInspector.locator("pre").waitFor();
   mockInspector = await dockDesktopPanel(app, page, inspectorPage, mockInspector, "Raw request");
-  assert.equal(await mockInspector.locator("details").getAttribute("open"), "");
-  assert.equal(await mockInspector.getByRole("tree").getByRole("button", { expanded: true }).count(), 0);
+  await mockInspector.getByRole("button", { name: "Structured JSON", exact: true }).waitFor();
+  assert.equal(await mockInspector.getByRole("group", { name: "Payload JSON" }).count(), 0);
   const mockBody = JSON.parse(await mockInspector.locator("pre").textContent());
   await verifyCopiedJson(mockInspector, mockBody);
-  assert.equal(await mockInspector.locator("details").getAttribute("open"), "");
+  await mockInspector.getByRole("button", { name: "Structured JSON", exact: true }).waitFor();
   ({ panel: mockInspector } = await detachDockedPanel(app, page, mockInspector, "Raw request"));
-  assert.equal(await mockInspector.locator("details").getAttribute("open"), "");
-  assert.equal(await mockInspector.getByRole("tree").getByRole("button", { expanded: true }).count(), 0);
+  await mockInspector.getByRole("button", { name: "Structured JSON", exact: true }).waitFor();
+  assert.equal(await mockInspector.getByRole("group", { name: "Payload JSON" }).count(), 0);
   assert.equal(mockBody.messages.at(-1).text, question);
   await verifyCopiedJson(mockInspector, mockBody);
   await closeDesktopPanel(mockInspector);
@@ -183,7 +182,7 @@ try {
 
   page = await launch();
   await page.locator('#resume-forest').click();
-  await page.getByRole("button", { name: question, exact: true }).click();
+  await page.getByRole("navigation", { name: "Research forest" }).getByRole("button", { name: question, exact: true }).click();
   input = await checkComposer(page, true);
   const followUp = "What else could I compare?";
   await input.fill(followUp);
@@ -211,7 +210,9 @@ try {
   await app.evaluate(({ shell }, text) => {
     shell.openExternal = async url => { globalThis.testOpenedUrl = url; };
     globalThis.fetch = async (_url, init) => {
-      globalThis.testRequestBody = JSON.parse(init.body);
+      const body = JSON.parse(init.body);
+      if (body.messages?.[0]?.content?.startsWith("Return a short descriptive title")) return new Response("", { status: 503 });
+      globalThis.testRequestBody = body;
       if (!globalThis.testRequestBody.tools) throw new Error("Expected a web-enabled request");
       globalThis.testHostedBody = globalThis.testRequestBody;
       const content = text + "\n\n<drawbridge>\n" + JSON.stringify({ localCitations: [], toolCalls: [] }) + "\n</drawbridge>";
@@ -250,11 +251,9 @@ try {
   await page.keyboard.press("Escape");
   await checkQuestionBubble(page.locator(".wb-history [data-role=user]").last(), multiline);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 600));
-  await page.getByRole("tabpanel",{name:question,exact:true}).getByRole("button",{name:"Chat details"}).click();
-  const details = page.getByRole("dialog",{name:"Chat details"});
-  await details.getByLabel("Bookmark conversation").check();
-  await details.getByRole("button",{name:"Save",exact:true}).click();
-  await details.waitFor({state:"hidden"});
+  const bookmark = page.getByRole("tabpanel",{name:question,exact:true}).getByRole("button",{name:"Bookmark conversation"});
+  await bookmark.click();
+  await bookmark.and(page.locator('[aria-pressed="true"]')).waitFor();
   assert.equal(await rich.locator("li").count(),2);
   assert.equal((await rich.locator("pre code").textContent()).trimEnd(),"x < y");
   assert.equal(await rich.locator("math").count(),2);
@@ -292,6 +291,7 @@ try {
   await branchPane.getByRole("button",{name:"Question options",exact:true}).click();
   const { panel: inspector } = await openDesktopPanel(app,
     () => page.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
+  await inspector.getByRole("button", { name: "Raw JSON", exact: true }).click();
   const displayedBody = JSON.parse(await inspector.locator("pre").textContent());
   assert.deepEqual(displayedBody, await app.evaluate(()=>globalThis.testHostedBody));
   await verifyCopiedJson(inspector, displayedBody);
@@ -305,8 +305,9 @@ try {
   const { page: rawReplyPage, panel: rawReply } = await openDesktopPanel(app,
     () => page.getByRole("menuitem", { name: "View raw", exact: true }).click(), "Raw response");
   await rawReply.getByRole("option", { name: "Response 1 · Web tool", exact: true }).waitFor({ state: "attached" });
-  const responseTree = rawReply.getByRole("tree", { name: "Payload JSON" });
+  const responseTree = rawReply.getByRole("group", { name: "Payload JSON" });
   await responseTree.getByText(/choices.*:/).waitFor();
+  await rawReply.getByRole("button", { name: "Raw JSON", exact: true }).click();
   const displayedReply = JSON.parse(await rawReply.locator("pre").textContent());
   assert.equal(displayedReply.choices[0].message.content.split("\n\n<drawbridge>")[0], richText);
   await verifyCopiedJson(rawReply, displayedReply);
@@ -314,7 +315,7 @@ try {
   const dockedReply = await dockDesktopPanel(app, page, rawReplyPage, rawReply, "Raw response");
   assert.deepEqual(JSON.parse(await dockedReply.locator("pre").textContent()), displayedReply);
   const { panel: detachedReply } = await detachDockedPanel(app, page, dockedReply, "Raw response");
-  assert.equal(await detachedReply.getByRole("tree").getByRole("button", { expanded: true }).count(), 0);
+  assert.equal(await detachedReply.getByRole("group", { name: "Payload JSON" }).count(), 0);
   await closeDesktopPanel(detachedReply);
   const renamedParent = "Comparison readings";
   const explorer = page.getByRole("navigation",{name:"Research forest"});
@@ -333,13 +334,14 @@ try {
   await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("button",{name:"Question options"}).click();
   const reopened = await openDesktopPanel(app,
     () => page.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
+  await reopened.panel.getByRole("button", { name: "Raw JSON", exact: true }).click();
   assert.deepEqual(JSON.parse(await reopened.panel.locator("pre").textContent()),displayedBody);
   const inspectorClosed = reopened.page.waitForEvent("close");
   await reopened.page.keyboard.press("Escape").catch(error => {
     if (!reopened.page.isClosed()) throw error;
   });
   await inspectorClosed;
-  await page.getByRole("button",{name:"Parent conversation",exact:true}).click();
+  await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("button",{name:"Jump to anchored source",exact:true}).click();
   assert.equal(await page.evaluate(()=>getSelection().toString()),"first and second");
   const parent = page.getByRole("tabpanel",{name:renamedParent,exact:true});
   const mark = parent.locator(".md-preview strong").last();

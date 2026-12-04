@@ -4,6 +4,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 const appUrl = "drawbridge://app/index.html";
+const popoutUrl = "drawbridge://app/popout.html";
 const dist = path.resolve(__dirname, "../../dist");
 const maxLayoutBytes = 128 * 1024;
 let window;
@@ -110,7 +111,9 @@ function createWindow() {
     },
   });
   window.webContents.setWindowOpenHandler(({ url, frameName }) => {
-    if (url !== "about:blank" || !/^drawbridge-panel-[\da-f-]{36}$/.test(frameName)) return { action: "deny" };
+    const tool = url === "about:blank" && /^drawbridge-panel-[\da-f-]{36}$/.test(frameName);
+    const group = url === popoutUrl && /^\d+-[\da-f-]{36}$/.test(frameName);
+    if (!tool && !group) return { action: "deny" };
     return {
       action: "allow",
       overrideBrowserWindowOptions: {
@@ -122,12 +125,15 @@ function createWindow() {
       },
     };
   });
-  window.webContents.on("did-create-window", (panel, { frameName }) => {
+  window.webContents.on("did-create-window", (panel, { frameName, url }) => {
     panelContents.add(panel.webContents);
     panelWindows.set(frameName, panel);
     panel.once("closed", () => panelWindows.delete(frameName));
     panel.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    panel.webContents.on("will-navigate", event => event.preventDefault());
+    panel.webContents.on("will-navigate", (event, destination) => {
+      if (url !== popoutUrl || (event.url ?? destination) !== popoutUrl || panel.webContents.getURL())
+        event.preventDefault();
+    });
   });
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   let closing = false;
@@ -156,8 +162,8 @@ function createWindow() {
         const choice = await dialog.showMessageBox(window, { type: "question", message: "Cancel active requests and close Drawbridge?",
           buttons: ["Keep working", "Cancel requests and close"], defaultId: 0, cancelId: 0 });
         if (choice.response === 0) return;
-        await forests.cancelAll();
       }
+      await forests.cancelAll();
       window.destroy();
     })().finally(() => { closing = false; });
   });
@@ -170,15 +176,15 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    const allowsClipboardWrite = (contents, permission, details) => permission === "clipboard-sanitized-write" &&
+    const allowsWorkbenchPermission = (contents, permission, details) => (permission === "clipboard-sanitized-write" || permission === "fullscreen") &&
       details.isMainFrame && (
         contents === window?.webContents && contents?.getURL() === appUrl ||
-        panelContents.has(contents) && contents.getURL() === "about:blank");
+        panelContents.has(contents) && ["about:blank", popoutUrl].includes(contents.getURL()));
     session.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) => {
-      respond(allowsClipboardWrite(contents, permission, details));
+      respond(allowsWorkbenchPermission(contents, permission, details));
     });
     session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
-      return allowsClipboardWrite(contents, permission, details);
+      return allowsWorkbenchPermission(contents, permission, details);
     });
     registerAppProtocol();
     registerLayoutHandlers();

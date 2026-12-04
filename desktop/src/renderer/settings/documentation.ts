@@ -1,11 +1,12 @@
 import guide from "../../../README.md" with { type: "text" };
 import { toolDefinitions, toolDocumentation, type ToolName } from "../../shared/tools";
+import { mountJsonViewer } from "../chat/raw-text";
 import { renderResearchPreview } from "../markdown/preview";
 import { button, element } from "../workbench/elements";
 import { workbenchPanel } from "../workbench/workbench-panel";
 import "./documentation.css";
 
-type Page = { id: string; title: string; searchText: string; render(article: HTMLElement): void };
+type Page = { id: string; title: string; searchText: string; render(article: HTMLElement): void | (() => void) };
 const windows = new WeakMap<HTMLElement, ReturnType<typeof mountDocumentation>>();
 
 const guidePages: Page[] = [];
@@ -30,16 +31,19 @@ const toolPages: Page[] = (Object.keys(toolDefinitions) as ToolName[]).map(name 
   return {
     id: name, title: label, searchText: `${label} ${name} ${description} ${instructions} ${schemaSource}`,
     render(article) {
+      const viewer = element("div");
       article.replaceChildren(element("h3", undefined, label), element("code", undefined, name), element("p", undefined, description),
         element("h4", undefined, "How it is called"), element("p", undefined, instructions),
-        element("h4", undefined, "Schema"), element("pre", undefined, schemaSource));
+        element("h4", undefined, "Schema"), viewer);
+      return mountJsonViewer(viewer, schema, schemaSource);
     },
   };
 });
 
 function mountDocumentation(workspace: HTMLElement) {
+  let releasePage: (() => void) | void;
   const panel = workbenchPanel(workspace, { title: "Documentation", className: "wb-documentation",
-    onClose: () => windows.delete(workspace) });
+    onClose: () => { releasePage?.(); windows.delete(workspace); } });
   const frame = element("div", "wb-documentation-frame");
   const navigation = element("nav", "wb-documentation-navigation");
   navigation.setAttribute("aria-label", "Documentation pages");
@@ -86,7 +90,8 @@ function mountDocumentation(workspace: HTMLElement) {
 
   function display(page: Page) {
     current = page;
-    page.render(article);
+    releasePage?.();
+    releasePage = page.render(article);
     article.scrollTop = 0;
   }
 

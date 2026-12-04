@@ -7,6 +7,7 @@ import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { contextKey } from "../workbench/context-menu";
 import { evidencePulseDuration } from "../workbench/evidence-pulse";
+import { watchPanelDocument } from "../workbench/panel-document";
 
 export type PdfAnchor = PdfTextAnchorV1 | PdfRegionAnchorV1;
 type WheelMode = "scroll" | "pages";
@@ -62,7 +63,6 @@ export function createReader(options: ReaderOptions) {
   const marks = element("div", "wb-reader-marks");
   const markedAnchors = new WeakMap<Element,PdfAnchor>();
   surface.append(canvas, layer, marks);
-  const releaseKeys = passageKeyboard(surface);
   scroll.append(surface);
   const status = element("p", "wb-reader-status");
   status.setAttribute("role", "status");
@@ -232,17 +232,25 @@ export function createReader(options: ReaderOptions) {
     selected = { anchor: { version: 1, kind: "pdf-text", source, revision, pageIndex: page - 1, extractionVersion: "pdfjs-textlayer-v1", text } };
     requested = undefined; draw();
   }
-  document.addEventListener("selectionchange", listenSelection);
   function clearOnClickAway(event: PointerEvent) {
     if (event.button !== 0 || (!selected && !requested) || !(event.target instanceof Element)) return;
     if (bar.contains(event.target) || event.target.closest("dialog, [popover], .wb-reader-mark")) return;
     selected = requested = undefined;
     if (status.textContent === "Image region selected.") say("");
-    const selection = window.getSelection();
+    const selection = panel.ownerDocument.getSelection();
     if (selection?.anchorNode && layer.contains(selection.anchorNode)) selection.removeAllRanges();
     draw();
   }
-  document.addEventListener("pointerdown", clearOnClickAway, true);
+  const ownerEvents = watchPanelDocument(panel, owner => {
+    const keys = passageKeyboard(surface);
+    owner.addEventListener("selectionchange", listenSelection);
+    owner.addEventListener("pointerdown", clearOnClickAway, true);
+    return () => {
+      keys();
+      owner.removeEventListener("selectionchange", listenSelection);
+      owner.removeEventListener("pointerdown", clearOnClickAway, true);
+    };
+  });
   function normalized(event: PointerEvent) {
     const rect = surface.getBoundingClientRect();
     return { x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) };
@@ -295,7 +303,7 @@ export function createReader(options: ReaderOptions) {
       const [sourcePage, pdfjs] = await Promise.all([pdf.getPage(number), import("pdfjs-dist")]);
       if (disposed || ticket !== generation) return;
       const vp = sourcePage.getViewport({ scale: renderScale });
-      const dpr = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(vp.width, vp.height));
+      const dpr = Math.min(panel.ownerDocument.defaultView?.devicePixelRatio || 1, 4096 / Math.max(vp.width, vp.height));
       const nextCanvas = element("canvas"); const nextLayer = element("div", "wb-text-layer");
       nextCanvas.setAttribute("role", "img"); nextCanvas.setAttribute("aria-label", source.relativePath + ", page " + number);
       nextCanvas.width = Math.ceil(vp.width*dpr); nextCanvas.height = Math.ceil(vp.height*dpr);
@@ -331,7 +339,7 @@ export function createReader(options: ReaderOptions) {
     } catch (error) { if (!disposed) say("Could not open PDF. " + String(error)); }
   }
   const loading = load();
-  return { element: panel, draw, relocate(relativePath: typeof source.relativePath) {
+  return { element: panel, draw, refreshDocument: ownerEvents.refresh, relocate(relativePath: typeof source.relativePath) {
     source.relativePath = relativePath;
     panel.setAttribute("aria-label", relativePath);
     surface.querySelector("canvas")?.setAttribute("aria-label", relativePath + ", page " + page);
@@ -355,10 +363,8 @@ export function createReader(options: ReaderOptions) {
     }
     return true;
   }, dispose() {
-    releaseKeys();
     disposed = true; generation++; clearTimeout(pulseTimer);
-    document.removeEventListener("selectionchange", listenSelection);
-    document.removeEventListener("pointerdown", clearOnClickAway, true);
+    ownerEvents.dispose();
     preview.dispose();
     const release = () => { worker?.destroy(); port?.terminate(); };
     if (task) void task.destroy().catch(() => {}).finally(release); else release();

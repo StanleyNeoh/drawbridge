@@ -1,6 +1,6 @@
 import { button, element, iconButton, labelIconButton, setButtonIcon } from "./elements";
 import { mountIconTooltips } from "./icon-tooltip";
-import { windowHeading } from "./window-heading";
+import { dockableTitleBar } from "./window-heading";
 import "./workbench-panel.css";
 
 type Edge = "left" | "right" | "top" | "bottom";
@@ -37,6 +37,12 @@ const edges: Edge[] = ["left", "right", "top", "bottom"];
 const collapseIcon: Record<Edge, string> = { left: "arrow-left", right: "arrow-right", top: "arrow-up", bottom: "arrow-down" };
 const layouts = new WeakMap<HTMLElement, ReturnType<typeof mountWorkbenchPanels>>();
 const panelOwners = new WeakMap<HTMLElement, HTMLElement>();
+const windowOwners = new WeakMap<Document, HTMLElement>();
+
+export function registerWorkbenchWindow(doc: Document, workspace: HTMLElement) {
+  windowOwners.set(doc, workspace);
+  return () => windowOwners.delete(doc);
+}
 
 function side(edge: Edge) {
   return edge === "left" || edge === "right";
@@ -85,7 +91,8 @@ function dockingTarget({ x, y }: Point, bounds: Bounds) {
 /** The content element stays mounted as it moves between the workbench and a desktop window. */
 export function workbenchPanel(trigger: HTMLElement, { title, className, defaultEdge, onClose }: Options) {
   const parent = trigger.closest<HTMLElement>(".wb-workbench-panel");
-  const workspace = parent && panelOwners.get(parent) || trigger.closest<HTMLElement>(".db-workbench");
+  const workspace = parent && panelOwners.get(parent) ||
+    windowOwners.get(trigger.ownerDocument) || trigger.closest<HTMLElement>(".db-workbench");
   const layout = workspace && layouts.get(workspace);
   if (!workspace || !layout) throw new Error("The workbench panel layout is unavailable.");
   const { slots, area, screenBounds, releases } = layout;
@@ -94,17 +101,16 @@ export function workbenchPanel(trigger: HTMLElement, { title, className, default
   panel.setAttribute("aria-label", title);
   panel.tabIndex = -1;
   panelOwners.set(panel, workspace);
-  const heading = windowHeading(title, close);
-  const toolbar = element("div", "wb-panel-header-actions");
-  const location = iconButton("Dock panel", "dock", () => {
+  const location = iconButton("Dock panel", "dock", async () => {
+    const owner = panel.ownerDocument;
+    if (owner.fullscreenElement === panel) await owner.exitFullscreen();
     if (popup) dock(edge ?? defaultEdge ?? "right");
     else detach();
   });
   const collapse = iconButton("Collapse " + title, "arrow-left", collapsePanel);
   collapse.hidden = true;
   collapse.setAttribute("aria-expanded", "true");
-  toolbar.append(collapse, location, heading.lastElementChild!);
-  heading.append(toolbar);
+  const heading = dockableTitleBar(panel, { close, collapse, location }).heading(title);
   const content = element("div", "wb-panel-content");
   content.id = "panel-content-" + crypto.randomUUID();
   collapse.setAttribute("aria-controls", content.id);
@@ -142,7 +148,7 @@ export function workbenchPanel(trigger: HTMLElement, { title, className, default
   }
 
   function collapsePanel() {
-    if (!edge || popup || restoreCollapsedScroll) return;
+    if (!edge || popup || restoreCollapsedScroll || panel.ownerDocument.fullscreenElement === panel) return;
     restoreCollapsedScroll = rememberScroll();
     setCollapsed(true);
     tab.focus({ preventScroll: true });
@@ -272,7 +278,7 @@ export function workbenchPanel(trigger: HTMLElement, { title, className, default
   }
 
   heading.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || (event.target as Element).closest("button")) return;
+    if (event.button !== 0 || panel.ownerDocument.fullscreenElement === panel || (event.target as Element).closest("button")) return;
     event.preventDefault();
     const start = point(event);
     const workspace = screenBounds();
@@ -306,7 +312,7 @@ export function workbenchPanel(trigger: HTMLElement, { title, className, default
   heading.addEventListener("lostpointercapture", () => { drag = undefined; delete area.dataset.dropEdge; });
 
   resize.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || panel.ownerDocument.fullscreenElement === panel) return;
     event.preventDefault();
     const bounds = panel.getBoundingClientRect();
     sizing = { id: event.pointerId, start: point(event), detached: popupName ? window.drawbridgePanels.bounds(popupName) : null,
@@ -331,6 +337,10 @@ export function workbenchPanel(trigger: HTMLElement, { title, className, default
   panel.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.defaultPrevented || panel.ownerDocument.querySelector("dialog:modal, [role='menu'][data-state='open']")) return;
     event.preventDefault();
+    if (panel.ownerDocument.fullscreenElement === panel) {
+      void panel.ownerDocument.exitFullscreen();
+      return;
+    }
     close();
   });
 

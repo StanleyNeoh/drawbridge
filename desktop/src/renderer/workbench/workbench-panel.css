@@ -78,16 +78,22 @@
 }
 .wb-panel-window-body { grid-template-rows: minmax(0, 1fr); }
 .wb-panel-window > .wb-workbench-panel { flex: 1; }
+.wb-workbench-panel:fullscreen { width: 100%; height: 100%; }
+.wb-workbench-panel:fullscreen .wb-panel-resize { display: none; }
 .wb-workbench-panel .wb-overlay-header {
   flex: none;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 4px;
   cursor: grab;
   touch-action: none;
   user-select: none;
 }
 .wb-workbench-panel .wb-overlay-header:active { cursor: grabbing; }
-.wb-panel-header-actions { display: flex; gap: 4px; margin-inline-start: auto; }
+.wb-window-titlebar .wb-bar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.wb-workbench-panel .wb-window-titlebar .wb-bar-title { flex: 1 1 0; }
+.wb-panel-header-actions { display: flex; align-items: center; flex: none; gap: 2px; margin-inline-start: auto; }
+.db-workbench .wb-panel-header-actions .wb-icon-button { width: 24px; height: 24px; }
+.wb-workbench-panel .wb-panel-header-actions { flex: 0 1 auto; min-width: 0; }
+.wb-workbench-panel .wb-panel-header-actions .wb-icon-button { min-width: 18px; }
 .wb-panel-content {
   display: flex;
   flex-direction: column;

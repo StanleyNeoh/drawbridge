@@ -37,9 +37,13 @@ export async function retrievePdf({ store, result, file, content, revision, orig
     if (expansion && (expansion.unit !== "page" || expansion.to > pdf.numPages)) throw new Error("PDF range is unavailable");
     if (original && "pageIndex" in original && original.pageIndex >= pdf.numPages) throw new Error("PDF anchor is unavailable");
     if (range && range.to > pdf.numPages) throw new Error("PDF root page range is unavailable");
-    const window = root?.kind === "pdf" && "mode" in root ? root : pages;
-    const start = expansion ? expansion.from - 1 : range ? range.from - 1 : window ? Math.max(0, center - window.before) : center;
-    const stop = expansion?.to ?? range?.to ?? Math.min(pdf.numPages, window ? center + window.after + 1 : start + (selected && limit !== "resource" ? 1 : 8));
+    const mode = root?.kind === "pdf" && "mode" in root ? root : undefined;
+    const whole = mode?.mode === "all-pages";
+    const window = mode?.mode === "page-window" ? mode : pages;
+    const fullPages = whole || !!window || !!range || !!expansion;
+    const start = expansion ? expansion.from - 1 : range ? range.from - 1 : whole ? 0 : window ? Math.max(0, center - window.before) : center;
+    const stop = expansion?.to ?? range?.to ?? (whole ? pdf.numPages
+      : Math.min(pdf.numPages, window ? center + window.after + 1 : start + (selected && limit !== "resource" ? 1 : 8)));
     for (let index = start; index < stop; index++) {
       signal.throwIfAborted();
       const page = await pdf.getPage(index + 1);
@@ -59,7 +63,7 @@ export async function retrievePdf({ store, result, file, content, revision, orig
         result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (passage unavailable)");
         continue;
       }
-      const text = window || range || expansion ? fullRange(pageText) : excerpt(pageText, selection, limit, question);
+      const text = fullPages ? fullRange(pageText) : excerpt(pageText, selection, limit, question);
       if (text) {
         const boundaries = [...ends].filter(pos => pos > text.from && pos < text.to);
         const starts = [text.from, ...boundaries];
@@ -70,7 +74,7 @@ export async function retrievePdf({ store, result, file, content, revision, orig
           to: selection.to + boundaries.filter(pos => pos < selection.to).length,
         };
         add({ version: 1, kind: "pdf-text", extractionVersion: "pdfjs-textlayer-v1", pageIndex: index,
-          revision, source: { ...source, kind: "pdf" }, text }, undefined, readable, window || range || expansion ? focused(readable, readableFocus) : undefined);
+          revision, source: { ...source, kind: "pdf" }, text }, undefined, readable, fullPages ? focused(readable, readableFocus) : undefined);
       }
       else result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (passage unavailable)");
     }

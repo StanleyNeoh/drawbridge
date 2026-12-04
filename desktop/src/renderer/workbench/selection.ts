@@ -1,11 +1,12 @@
 import type { QuotedRange } from "../../shared/forest-contracts";
 
 export function selectedQuote(layer: HTMLElement): QuotedRange | undefined {
-  const selection = window.getSelection();
+  const doc = layer.ownerDocument;
+  const selection = doc.getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
   if (!layer.contains(range.startContainer) || !layer.contains(range.endContainer)) return;
-  const before = document.createRange();
+  const before = doc.createRange();
   before.selectNodeContents(layer);
   before.setEnd(range.startContainer, range.startOffset);
   const from = before.toString().length;
@@ -19,8 +20,8 @@ export function selectedQuote(layer: HTMLElement): QuotedRange | undefined {
 
 export function exactRange(layer: HTMLElement, saved: QuotedRange) {
   if (layer.textContent.slice(saved.from, saved.to) !== saved.quote || !saved.quote) return;
-  const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
-  const range = document.createRange();
+  const walker = layer.ownerDocument.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  const range = layer.ownerDocument.createRange();
   let offset = 0;
   let started = false;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {

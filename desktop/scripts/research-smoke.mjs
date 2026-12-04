@@ -38,7 +38,7 @@ try {
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, folder);
   await page.getByRole("button", { name: "Open forest" }).click();
   await page.getByRole("button", { name: "Appearance settings" }).click();
-  await page.getByRole("button", { name: "Source context", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: "PDF", exact: true }).click();
   await page.getByLabel("Pages after").fill("1");
   await page.getByRole("button", { name: "Save source context" }).click();
   await page.getByText("Source context saved.", { exact: true }).waitFor();

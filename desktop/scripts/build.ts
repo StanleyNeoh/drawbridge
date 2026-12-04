@@ -45,6 +45,7 @@ export async function buildDesktop(output = desktop) {
   await cp(path.join(mathAssets, "katex.min.css"), path.join(dist, "katex.min.css"));
   await cp(path.join(mathAssets, "fonts"), path.join(dist, "fonts"), { recursive: true });
   await cp(path.join(desktop, "src/renderer/index.html"), path.join(dist, "index.html"));
+  await cp(path.join(desktop, "src/renderer/popout.html"), path.join(dist, "popout.html"));
 }
 
 if (import.meta.main) await buildDesktop();

@@ -10,6 +10,7 @@ export interface ChatSummary {
   treeId: UUID;
   title: string;
   label?: string;
+  labelPending?: boolean;
   bookmarked: boolean;
   parent: ChatRecordV1["parent"];
   location: ChatLocation;
@@ -17,7 +18,7 @@ export interface ChatSummary {
 }
 
 export function chatTitle(chat: ChatRecordV1 | ChatSummary) {
-  return "title" in chat ? chat.title : chat.label || chat.turns[0]?.question.text.slice(0, 56) || "Conversation";
+  return "title" in chat ? chat.title : chat.label || chat.turns[0]?.question.text || "Conversation";
 }
 
 export function summarizeChat(chat: ChatRecordV1, root?: TreeRecordV1["root"]): ChatSummary {
@@ -30,6 +31,7 @@ export function summarizeChat(chat: ChatRecordV1, root?: TreeRecordV1["root"]): 
   else location = { kind: "standalone", folder: chat.folder ?? "" };
   return {
     id: chat.id, treeId: chat.treeId, title: chatTitle(chat), ...(chat.label === undefined ? {} : { label: chat.label }),
+    ...(chat.labelOrigin === "pending" ? { labelPending: true } : {}),
     bookmarked: !!chat.bookmarked, parent, location, ...(attempt ? { latestAttempt: { id: attempt.id, status: attempt.status } } : {}),
   };
 }

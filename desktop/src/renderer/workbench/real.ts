@@ -1,4 +1,4 @@
-import { createDockview, type AddPanelPositionOptions, type DockviewApi, type SerializedDockview } from "dockview";
+import { createDockview, type AddPanelPositionOptions, type DockviewApi, type IDockviewPanel, type SerializedDockview } from "dockview";
 import "dockview/dist/styles/dockview.css";
 import "./workbench.css";
 import { chatTitle, createConversation, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
@@ -6,7 +6,7 @@ import type { ChatSummary } from "../../shared/chat-summary";
 import { button, element, iconButton, labelIconButton } from "./elements";
 import type { PanelContent } from "./panels";
 import { createReader, type ReaderState, type ReaderMark } from "../reader/reader";
-import { anchorKey, chatDetails, confirmRemoval, makeDialog, removalList, showAnnotations } from "./annotations";
+import { anchorKey, renameConversation, confirmRemoval, makeDialog, removalList, showAnnotations } from "./annotations";
 import { drawForestTree, explorerMoves, type ExplorerTarget } from "./forest-explorer";
 import { contextKey, contextMenu, contextPoint, type ContextAction } from "./context-menu";
 import { visiblePassageText, type DeletionTarget } from "../../shared/forest-contracts";
@@ -15,13 +15,15 @@ import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
 import type { NodeKind } from "../../shared/nodes";
 import { mountDiscovery } from "./discovery/panel";
 import { mountWorkbenchPanels, workbenchPanel } from "./workbench-panel";
+import { entryWindowControls, entryWindowUrl, mountEntryWindows } from "./entry-windows";
 import { markdownChatLinks } from "../../research/discovery/service";
 import { isRasterise } from "../../research/writing/cheatsheet";
 import type { ChatParentV1, ChatRecordV1, ChatTextAnchorV1, WholeAnswerAnchorV1, NoteRecordV1, PassageAnchorV1, ResourceRecord } from "../../shared/forest-contracts";
 
 export type { ForestSession, ForestWorkbenchApi } from "../chat/conversation";
 
-type Snapshot = { version: 1; explorerOpen: boolean; dock: SerializedDockview; readers?: Record<string, ReaderState>; drafts?: Record<string, ChatParentV1>; unread?:string[] };
+type Snapshot = { version: 1; explorerOpen: boolean; dock: SerializedDockview; readers?: Record<string, ReaderState>;
+  drafts?: Record<string, ChatParentV1>; unread?:string[]; collapsedGroups?: string[] };
 const component = "forest-entry";
 const newChat = "draft";
 const sourceDraft = (id: string) => newChat + "/" + id;
@@ -89,6 +91,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   explorer.append(tree);
   const viewport = element("div", "wb-dock");
   const body = element("div", "wb-body");
+  const collapsedWindows = element("nav", "wb-collapsed-windows");
+  collapsedWindows.setAttribute("aria-label", "Collapsed windows");
+  collapsedWindows.hidden = true;
   const status = element("div", "wb-layout-status");
   status.setAttribute("role", "status");
   const notification = element("section", "wb-completion-notice");
@@ -152,10 +157,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function removalActions(target: DeletionTarget, dialogRoot = workspace): ContextAction[] {
     const kind = "id" in target ? target.kind : "passage";
     const record = target.kind === "conversation" ? chat(target.id) : undefined;
-    const rename = record && host.updateChat ? () => chatDetails(dialogRoot, record, async (label) => {
-      await host.updateChat!(record.id, label, !!chat(record.id)?.bookmarked);
+    const rename = record && host.updateChat ? () => renameConversation(dialogRoot, record, async (label) => {
+      await host.updateChat!(record.id, label);
       await update();
-    }, true) : undefined;
+    }) : undefined;
     return [...rename ? [{ label: "Rename conversation", run: rename }] : [],
       { label: "Delete " + kind, run: () => remove(target, dialogRoot) }];
   }
@@ -168,7 +173,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     });
   }
   function deletionContext(event: MouseEvent, target: DeletionTarget) {
-    showMenu(workspace, event, "Saved passage", removalActions(target));
+    const dialogRoot = (event.currentTarget as HTMLElement | null)?.closest<HTMLElement>(".wb-panel") ?? workspace;
+    showMenu(dialogRoot, event, "Saved passage", removalActions(target, dialogRoot));
   }
   function fileActionError(reason: unknown) {
     return (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
@@ -295,7 +301,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   });
   toolbar.append(toggle, actions);
   mountDiscovery({ toolbar: actions, workspace, host, session: () => session, current: () => dock?.activePanel?.id, open, jump, refresh: update });
-  body.append(viewport);
+  body.append(collapsedWindows, viewport);
   const workbenchPanels = mountWorkbenchPanels(workspace, body);
   workspace.append(toolbar, status, notification, workbenchPanels.area);
   root.replaceChildren(workspace);
@@ -420,21 +426,22 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     return conversation ? chatTitle(conversation) : drafts.get(id)?.kind === "branch" ? "Branch chat" : sourceId(id) ? "Source chat" : "New chat";
   }
   function add(id: string, position?: AddPanelPositionOptions) {
-    return dock.addPanel({ id, component, title: title(id), position, minimumWidth: 110, minimumHeight: 80 });
+    return dock.addPanel({ id, component, title: title(id), position, minimumWidth: 120, minimumHeight: 80 });
   }
-  function open(id: string) {
+  function open(id: string, sameGroup?: IDockviewPanel) {
     if (!ready || disposed || !valid(id)) return;
     let panel = dock.getPanel(id);
     if (!panel) {
       const parent = sourceId(id);
       let source = parent ? dock.getPanel(parent) : undefined;
       if (parent && !source && resource(parent)) source = add(parent);
-      const peer = source && chat(source.id) ? source :
-        dock.panels.find(other => isConversation(other.id) === isConversation(id) && (!source || source.group !== other.group));
+      const peer = sameGroup ?? (source && chat(source.id) ? source :
+        dock.panels.find(other => isConversation(other.id) === isConversation(id) && (!source || source.group !== other.group)));
       const position: AddPanelPositionOptions | undefined = peer ? { referencePanel: peer.id }
         : source ? { referencePanel: source.id, direction: viewport.clientWidth < 630 ? "below" : "right" } : undefined;
       panel = add(id, position);
     }
+    entryWindows.expand(panel.group);
     panel.api.setActive();
     panelElements.get(id)?.focus({preventScroll:true});
   }
@@ -446,6 +453,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   }
   function updateControls() {
     if (!dock) return;
+    entryWindows.refreshTitles();
     for (const [id, item] of sidebarItems) {
       if (dock.activePanel?.id === id) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
@@ -471,9 +479,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   }
 
   function persist() {
-    if (!ready || disposed || !viewport.clientWidth || !viewport.clientHeight) return;
+    if (!ready || disposed || document.fullscreenElement || workspace.querySelector("[data-fullscreen-pending]") || !viewport.clientWidth || !viewport.clientHeight) return;
     const snapshot: Snapshot = { version: 1, explorerOpen: explorerPanel.isOpen(), dock: dock.toJSON(), readers: Object.fromEntries(readerState),
-      drafts: Object.fromEntries([...drafts].filter(([id]) => dock.getPanel(id))), unread:[...unread] };
+      drafts: Object.fromEntries([...drafts].filter(([id]) => dock.getPanel(id))), unread:[...unread], collapsedGroups: entryWindows.collapsedIds() };
     saveQueue = saveQueue.then(() => host.saveLayout(snapshot)).catch(() => {
       if (!disposed) report("The workbench layout could not be saved.");
     });
@@ -513,6 +521,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       await Promise.all([...conversations].map(async ([id, view]) => {
         const old = previous.get(id)?.latestAttempt;
         const summary = chat(id);
+        if (summary) view.updateSummary(summary);
         const nextAttempt = summary?.latestAttempt;
         const source = sourceId(id);
         const file = source && resource(source);
@@ -530,7 +539,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   }
   function schedule() {
     clearTimeout(timer);
-    if (!disposed && session.chats.some(c => c.latestAttempt?.status === "running" || c.latestAttempt?.status === "queued")) timer = setTimeout(() => {
+    if (!disposed && session.chats.some(c => c.labelPending || c.latestAttempt?.status === "running" || c.latestAttempt?.status === "queued")) timer = setTimeout(() => {
       void update().catch(() => { if (!disposed) { report("Could not refresh conversations."); schedule(); } });
     }, 400);
   }
@@ -580,7 +589,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       },
     });
     readers.set(file.resourceId, view);
-    return { element: view.element, dispose() { readers.delete(file.resourceId); view.dispose(); } };
+    return { element: view.element, refreshDocument: view.refreshDocument, dispose() { readers.delete(file.resourceId); view.dispose(); } };
   }
 
   function makeMarkdown(file: ResourceRecord): PanelContent {
@@ -695,7 +704,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     });
     void loading.catch(error => { if (!closed) panel.textContent = "Could not open file. " + String(error); });
     documents.set(file.resourceId, loading);
-    return { element: panel, dispose() { closed = true; mounted?.dispose(); documents.delete(file.resourceId); } };
+    return { element: panel, refreshDocument() { mounted?.refreshDocument(); },
+      dispose() { closed = true; mounted?.dispose(); documents.delete(file.resourceId); } };
   }
   let submittedDraft: string | undefined;
   function makeConversation(id: string): PanelContent {
@@ -718,16 +728,18 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       branch: host.askTarget ? anchor => openDraft({kind:"branch", anchor}) : undefined,
       explain: host.askTarget ? (anchor,question) => explain({kind:"branch",anchor},question) : undefined,
       note: savePassage,
-      ancestors,
+      ancestors: () => ancestors.map(entry => chat(entry.id) ?? entry),
       branches: () => session.chats.filter(c=>c.parent?.kind==="branch" && c.parent.anchor.chatId===id).map(chat=>({chat,unread:unread.has(chat.id)})),
       marks: () => [
         ...session.chats.flatMap(c=>c.parent?.kind==="branch" ? [c.parent.anchor] : []),
         ...(session.notes ?? []).map(n=>n.anchor),
         ...(session.anchors ?? []).map(h=>h.anchor),
       ].filter((a): a is ChatTextAnchorV1|WholeAnswerAnchorV1 => (a.kind==="chat-text" || a.kind==="whole-answer") && a.chatId===id),
-      details: host.updateChat ? c => chatDetails(workspace,chat(id) ?? c, async(label,bookmarked) => {
-        await host.updateChat!(id,label,bookmarked); await update();
-      }) : undefined,
+      draftTitle: title(id),
+      updateDetails: host.updateChat ? async (label, bookmarked) => {
+        await host.updateChat!(id, label, bookmarked);
+        await update();
+      } : undefined,
       retry: conversation && host.retry ? async (questionId,attemptId) => { await host.retry!(conversation.id,questionId,attemptId); await update(); } : undefined,
       research: {
         async openSource(source, chatId, attemptId) {
@@ -762,7 +774,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           const previouslyActive = dock.activePanel;
           const previouslyFocused = document.activeElement;
           const show = previouslyActive?.id === id;
-          if (show) open(result.chatId);
+          if (show) open(result.chatId, previouslyActive);
           submittedDraft = id;
           try { dock.getPanel(id)?.api.close(); }
           finally { submittedDraft = undefined; }
@@ -788,19 +800,31 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     getAnnouncement: ({ kind, panel }) => kind === "close" && panel.id === submittedDraft
       ? "Conversation started" : undefined,
     theme: { name: "drawbridge", className: "wb-dock-theme" },
-    proportionalLayout: true, disableFloatingGroups: true,
+    proportionalLayout: true, disableFloatingGroups: true, disableAutoResizing: true,
+    scrollbars: "native", disableTabsOverflowList: true,
+    popoutUrl: entryWindowUrl,
+    groupIdGenerator: () => crypto.randomUUID(),
+    createRightHeaderActionComponent: group => entryWindowControls(group, () => dock, group => entryWindows.collapse(group), report),
     createWatermarkComponent: () => ({ element: element("p", "wb-empty", "Open a file in Explorer or start a chat."), init() {} }),
     createComponent({ id }) {
       const file = resource(id);
       const content = file ? resourceViews[file.kind](file) : makeConversation(id);
       content.element.tabIndex = -1;
       panelElements.set(id,content.element);
-      return { element: content.element, init() {}, focus() { content.element.focus({ preventScroll: true }); },
-        dispose() { panelElements.delete(id); conversations.delete(id); transcripts.delete(id); readingChats.delete(id); content.dispose?.(); } };
+      let location: { dispose(): void } | undefined;
+      let released = false;
+      const refreshDocument = () => queueMicrotask(() => { if (!released) content.refreshDocument?.(); });
+      return { element: content.element, init({ api }) { location = api.onDidLocationChange(refreshDocument); },
+        onShow: refreshDocument, focus() { content.element.focus({ preventScroll: true }); },
+        dispose() {
+          released = true; location?.dispose();
+          panelElements.delete(id); conversations.delete(id); transcripts.delete(id); readingChats.delete(id); content.dispose?.();
+        } };
     },
   });
+  const entryWindows = mountEntryWindows(dock, workspace, collapsedWindows, persist);
   function resizeDock() {
-    if (!disposed && viewport.clientWidth && viewport.clientHeight)
+    if (!disposed && !document.fullscreenElement && !workspace.querySelector("[data-fullscreen-pending]") && viewport.clientWidth && viewport.clientHeight)
       dock.layout(viewport.clientWidth, viewport.clientHeight);
   }
   const resizeObserver = new ResizeObserver(resizeDock);
@@ -838,12 +862,15 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           if (id.startsWith(newChat + "/") && parent?.anchor && (parent.kind === "branch" || parent.kind === "source")) drafts.set(id,parent);
         }
         if (layout.version !== 1 || typeof layout.explorerOpen !== "boolean" || !layout.dock?.grid || !layout.dock.panels ||
-          layout.dock.floatingGroups?.length || layout.dock.popoutGroups?.length || layout.dock.edgeGroups ||
+          layout.dock.floatingGroups?.length || layout.dock.popoutGroups?.some(group => group.url !== entryWindowUrl) || layout.dock.edgeGroups ||
           Object.entries(layout.dock.panels).some(([id,panel]) => !valid(id) || panel?.id !== id || panel.contentComponent !== component)) {
           throw new Error("Invalid forest layout");
         }
         if (!layout.explorerOpen) explorerPanel.close();
         dock.fromJSON(layout.dock);
+        await dock.popoutRestorationPromise;
+        if (disposed) return;
+        entryWindows.restore(layout.collapsedGroups);
         ready = true;
       }
     } catch {
@@ -875,7 +902,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     disposed = true;
     clearTimeout(timer);
     resizeObserver.disconnect(); window.removeEventListener("resize",resizeDock);
-    layoutListener.dispose(); activeListener.dispose(); workbenchPanels.dispose(); dock.dispose(); workspace.remove();
+    layoutListener.dispose(); activeListener.dispose(); entryWindows.dispose(); workbenchPanels.dispose(); dock.dispose(); workspace.remove();
   } };
 }
 

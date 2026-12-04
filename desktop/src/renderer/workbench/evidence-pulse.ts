@@ -6,12 +6,13 @@ export function pulseRange(range: Range) {
   const owner = range.commonAncestorContainer;
   const element = owner instanceof HTMLElement ? owner : owner.parentElement;
   if (!element) return;
-  CSS.highlights.set("wb-evidence-pulse", new Highlight(range));
+  const view = element.ownerDocument.defaultView as typeof window;
+  view.CSS.highlights.set("wb-evidence-pulse", new view.Highlight(range));
   element.classList.add("wb-range-pulsing");
   const timer = setTimeout(() => clearPulse?.(), evidencePulseDuration);
   clearPulse = () => {
     clearTimeout(timer);
-    CSS.highlights.delete("wb-evidence-pulse");
+    view.CSS.highlights.delete("wb-evidence-pulse");
     element.classList.remove("wb-range-pulsing");
     clearPulse = undefined;
   };

@@ -212,6 +212,7 @@ export interface ChatRecordV1 {
   treeId: UUID;
   parent: ChatParentV1 | null;
   label?: string;
+  labelOrigin?: "pending" | "manual" | "generated";
   bookmarked?: boolean;
   folder?: ForestRelativePath;
   turns: Array<{ question: ChatMessage; attempt: ChatAttemptV1; sourcePage?: number; scope?: ResearchScope }>;
@@ -230,10 +231,11 @@ export interface SearchExclusions {
   directories: ForestRelativePath[];
 }
 
-export interface PageWindow { before: number; after: number }
+export interface PageWindow { before: number; after: number; allPages?: boolean }
 
 export interface ForestSettings {
   pageWindow?: PageWindow;
+  conversationContextMode?: Extract<RootSourceContext, { kind: "chat" }>["mode"];
   toolPreferences?: ToolPreferences;
   sourceContext?: RootSourceContext;
   webSearch: "ask" | "automatic";

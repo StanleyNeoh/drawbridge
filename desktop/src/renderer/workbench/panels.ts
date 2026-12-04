@@ -7,6 +7,7 @@ import { nodeById, type ForestNode } from "./forest";
 
 export type PanelContent = {
   element: HTMLElement;
+  refreshDocument?: () => void;
   dispose?: () => void;
 };
 

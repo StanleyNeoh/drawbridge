@@ -642,11 +642,15 @@ export class ForestStore {
   readAnchor(id: string) { return this.record(".meta/anchors", id, standaloneAnchor); }
   readScreenshot(id: string) { return this.files.read(`.meta/screenshots/${parseUuid(id)}.png`); }
 
-  updateChatDetails(id: string, label: string, bookmarked: boolean) {
-    if (typeof label !== "string" || label.length > 160 || typeof bookmarked !== "boolean") throw new Error("Invalid conversation details");
+  updateChatDetails(id: string, label: string | undefined, bookmarked: boolean | undefined) {
+    if ((label === undefined && bookmarked === undefined) || (label !== undefined && (typeof label !== "string" || label.length > 160))
+      || (bookmarked !== undefined && typeof bookmarked !== "boolean")) throw new Error("Invalid conversation details");
     return this.updateChat(id, current => {
       if (!current) throw new Error("Unknown chat");
-      return { ...current, label: label.trim() || undefined, bookmarked };
+      return { ...current,
+        ...(label === undefined ? {} : { label: label.trim() || undefined, labelOrigin: "manual" as const }),
+        ...(bookmarked === undefined ? {} : { bookmarked }),
+      };
     });
   }
 

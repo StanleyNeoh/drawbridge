@@ -1,8 +1,7 @@
 import type { ForestSession } from "../chat/conversation";
 import type { ToolName } from "../../shared/tools";
 import { labelIconButton, setButtonIcon } from "../workbench/elements";
-import { mountRootContextSettings } from "./root-context";
-import { mountToolSettings } from "./tools";
+import { mountNodeSettings } from "./tools";
 
 export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "researchSettings" | "refreshForest" | "pdfPageCount" | "setPdfSourceContext">,
   openToolDocumentation: (name: ToolName) => void) {
@@ -26,23 +25,6 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   });
 
   let forestSessionId: string | undefined;
-  const researchForm = document.querySelector<HTMLFormElement>("#research-settings")!;
-  setButtonIcon(researchForm.querySelector("button")!, "save");
-  const beforePages = researchForm.elements.namedItem("before") as HTMLInputElement;
-  const afterPages = researchForm.elements.namedItem("after") as HTMLInputElement;
-  const researchStatus = researchForm.querySelector("output")!;
-  researchForm.addEventListener("submit", async event => {
-    event.preventDefault();
-    const id = forestSessionId;
-    if (!id) return;
-    try {
-      await host.researchSettings(id, null, { pageWindow: { before: beforePages.valueAsNumber, after: afterPages.valueAsNumber } });
-      if (id === forestSessionId) researchStatus.value = "Source context saved.";
-    } catch (error) {
-      if (id === forestSessionId) researchStatus.value = String(error);
-    }
-  });
-
   const modelForm = document.querySelector<HTMLFormElement>("#model-settings")!;
   setButtonIcon(modelForm.querySelector("button")!, "save");
   const modelSelect = document.querySelector<HTMLSelectElement>("#chat-model")!;
@@ -51,8 +33,7 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   const activeModel = document.querySelector<HTMLElement>("#active-model")!;
   const settingsButton = activeModel.closest("button")!;
   const appearance = document.querySelector<HTMLElement>("#appearance")!;
-  const showRoots = mountRootContextSettings(appearance.querySelector<HTMLElement>("#root-source-settings")!, host);
-  const showTools = mountToolSettings(appearance, host, openToolDocumentation);
+  const showNodes = mountNodeSettings(appearance, host, openToolDocumentation);
   const navigation = appearance.querySelector<HTMLElement>(".settings-navigation")!;
   navigation.addEventListener("click", event => {
     const button = (event.target as Element).closest<HTMLButtonElement>("button[data-settings-page]");
@@ -74,7 +55,7 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
     if (!forestSessionId || !appearance.matches(":popover-open")) return;
     const id = forestSessionId;
     void host.refreshForest(id).then(session => {
-      if (id === forestSessionId) showRoots(session);
+      if (id === forestSessionId) showNodes(session);
     }).catch(() => {});
   });
   function displayModel(settings: { model: string; hasKey: boolean }) {
@@ -101,12 +82,6 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
 
   return (session: ForestSession) => {
     forestSessionId = session.sessionId;
-    const { pageWindow } = session.forest.settings;
-    showRoots(session);
-    showTools(session);
-    beforePages.value = String(pageWindow?.before ?? 0);
-    afterPages.value = String(pageWindow?.after ?? 0);
-    researchStatus.value = "";
-    appearance.querySelector<HTMLButtonElement>('[data-settings-page="source-settings"]')!.hidden = false;
+    showNodes(session);
   };
 }

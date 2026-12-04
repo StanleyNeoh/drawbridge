@@ -21,30 +21,27 @@ export function makeDialog(root: HTMLElement, label: string) {
   return dialog;
 }
 
-export function chatDetails(root:HTMLElement, chat:ChatRecordV1 | ChatSummary, save:(label:string,marked:boolean)=>Promise<void>, renameOnly = false) {
-  const dialog = makeDialog(root,renameOnly ? "Rename conversation" : "Chat details");
+export function renameConversation(root: HTMLElement, chat: ChatRecordV1 | ChatSummary, save: (label: string) => Promise<void>) {
+  const dialog = makeDialog(root, "Rename conversation");
   dialog.classList.add("wb-chat-details");
   const form = element("form");
   const field = element("label", "wb-detail-field", "Conversation label");
   const label = element("input");
-  label.value = chat.label || (renameOnly ? chatTitle(chat) : "");
+  label.maxLength = 160;
+  label.value = chatTitle(chat).slice(0, label.maxLength);
   label.placeholder = chatTitle(chat);
   field.append(label);
-  const bookmark = element("label","wb-detail-bookmark"); const check = element("input"); check.type = "checkbox"; check.checked = !!chat.bookmarked;
-  bookmark.append(check, " Bookmark conversation");
   const submit = element("button", "wb-button","Save"); submit.type = "submit";
   const error = element("p"); error.setAttribute("role","alert");
   const actions = element("footer","wb-dialog-actions");
   actions.append(button("Cancel", () => dialog.close()), submit);
-  form.append(field);
-  if (!renameOnly) form.append(bookmark);
-  form.append(error, actions);
+  form.append(field, error, actions);
   form.addEventListener("submit", async event => {
     event.preventDefault(); if (submit.disabled) return; submit.disabled = true;
-    try { await save(label.value.trim(),check.checked); dialog.close(); }
+    try { await save(label.value.trim()); dialog.close(); }
     catch (reason) { submit.disabled = false; error.textContent = String(reason); }
   });
-  dialog.append(form); dialog.showModal(); if (renameOnly) label.select();
+  dialog.append(form); dialog.showModal(); label.select();
 }
 
 export function showAnnotations(root:HTMLElement, session:ForestSession,

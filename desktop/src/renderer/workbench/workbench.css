@@ -99,6 +99,7 @@
   min-width: 0;
   min-height: 0;
 }
+.wb-body:has(> .wb-collapsed-windows) { flex-direction: column; }
 
 .wb-explorer {
   flex: 0 0 clamp(160px, 22vw, 223px);
@@ -273,6 +274,27 @@
   max-width: 226px;
   text-overflow: ellipsis;
 }
+.wb-window-titlebar .dv-tabs-container { min-width: 0; scrollbar-width: none; }
+.wb-window-titlebar .dv-tabs-container[data-tab-overflow] {
+  mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+}
+.wb-window-titlebar.dv-single-tab .dv-tabs-container { flex: 1; }
+.wb-window-titlebar.dv-single-tab .dv-tab { min-width: 0; }
+.wb-window-titlebar.dv-single-tab .dv-default-tab-action { display: none; }
+.wb-window-titlebar .dv-void-container { min-width: 6px; }
+.dv-groupview[data-window-collapsed] > .dv-content-container { visibility: hidden; }
+.wb-collapsed-windows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  background: var(--canvas);
+}
+.wb-collapsed-window { max-width: 30ch; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.wb-entry-window-body { display: block; }
+.wb-dock-theme .dv-groupview:fullscreen { width: 100%; height: 100%; background: var(--canvas); }
+.wb-entry-window { -webkit-app-region: no-drag; }
+.wb-entry-window .dv-void-container { -webkit-app-region: drag; }
 
 .wb-panel {
   display: flex;
@@ -473,6 +495,11 @@
 .wb-thread-host { display: contents; }
 .wb-chat-panel { overflow: hidden; }
 .wb-chat-panel > .wb-panel-bar { max-height: 35%; overflow: auto; }
+.wb-chat-panel > .wb-conversation-header { flex-wrap: nowrap; }
+.wb-conversation-label { overflow: hidden; max-width: 70%; white-space: nowrap; text-overflow: ellipsis; }
+.wb-conversation-label:disabled { opacity: 1; }
+.wb-conversation-rename { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.wb-conversation-rename input { min-width: 0; }
 /* Keep saved passage positions stable when a conversation opens. */
 .wb-history :is([data-slot="aui_user-message-root"], [data-slot="aui_assistant-message-root"]) { content-visibility: visible; }
 .wb-action-error { margin: 0; color: var(--wb-warning-ink); }
@@ -553,8 +580,6 @@ button.wb-reader-mark { pointer-events: auto; cursor: pointer; }
 .wb-request-dialog summary { cursor: pointer; margin-block: 6px; }
 .wb-request-dialog pre { white-space: pre-wrap; }
 .wb-detail-field { display: grid; gap: 4px; }
-.wb-detail-bookmark { display: flex; align-items: center; gap: 6px; }
-.wb-chat-details input[type="checkbox"] { margin: 0; }
 .wb-chat-details [role="alert"]:empty { display: none; }
 .wb-dialog-actions { display: flex; justify-content: flex-end; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .wb-dialog-actions [type="submit"] { background: var(--accent); color: var(--surface); }

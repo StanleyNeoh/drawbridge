@@ -139,18 +139,20 @@ button { color: inherit; }
   color: var(--ink); background: var(--surface); border: 1px solid var(--line);
 }
 #theme { margin-inline-start: 8px; }
-#research-settings, #model-settings { display: grid; gap: 8px; }
-#research-settings { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
-#research-settings h3 { margin: 0; font-size: 13px; }
-#research-settings input { width: 5em; }
-#research-settings small, #model-settings small { color: var(--muted); }
-#root-source-settings, .root-source-details, .root-source-form { display: grid; gap: 8px; }
+#model-settings, .node-context-defaults, .node-context-defaults fieldset { display: grid; gap: 8px; }
+.settings-node-context { border-top: 1px solid var(--line); margin-top: 12px; }
+.settings-page h3, .settings-page h4 { font-size: 13px; }
+.node-context-defaults input[type="number"] { width: 5em; }
+.node-context-defaults button { justify-self: start; }
+#model-settings small { color: var(--muted); }
+.root-source-settings, .root-source-details, .root-source-form { display: grid; gap: 8px; }
+.root-source-settings h4 { margin-bottom: 0; }
 .root-source-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .root-source-field select { max-width: 100%; }
 .root-source-form > button { justify-self: start; }
 .root-page-range { display: flex; flex-wrap: wrap; gap: 8px; border: 1px solid var(--line); }
 .root-page-range input { width: 5em; }
-#root-source-settings output:empty, .root-source-details:empty { display: none; }
+.root-source-settings output:empty, .root-source-details:empty { display: none; }
 .app-settings.model-switch { width: auto; display: inline-flex; align-items: center; gap: 6px; padding-inline: 5px; }
 .app-icon { display: inline-grid; align-self: center; justify-self: start; width: 28px; height: 28px; padding: 0; place-items: center; cursor: pointer; }
 .app-documentation { background: transparent; border: 0; border-radius: 4px; color: var(--accent); }

@@ -23,7 +23,10 @@ button.wb-raw-inspect {
 .wb-raw-inspect:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; }
 
 .wb-text-contents { padding: 6px; overflow-wrap: anywhere; user-select: text; }
-.wb-text-contents pre { margin: 0; white-space: pre-wrap; }
-.wb-text-contents [role="tree"] { margin-block: 3px; }
-.wb-text-contents details { margin-top: 12px; }
-.wb-text-contents summary { margin-bottom: 6px; cursor: pointer; }
+.wb-text-contents .wb-verbatim { margin: 0; white-space: pre-wrap; }
+.wb-json-tree { font: 12px/1.65 ui-monospace, monospace; overflow-wrap: anywhere; }
+.wb-json-children { padding-inline-start: 1.1em; margin-inline-start: .4em; border-inline-start: 1px solid var(--line); }
+.wb-json-node summary { cursor: pointer; }
+.wb-json-key { color: var(--muted); }
+.wb-json-count { color: var(--muted); font-size: .9em; }
+.wb-json-value .wb-raw-inspect { color: var(--accent); vertical-align: top; }

@@ -13,6 +13,7 @@ import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
 import { previewRange, researchPreview, selectedPreviewQuote } from "./preview";
 import { locateQuote, markdownPassages, refreshSavedPassages, type SavedMarkdownPassage } from "./passages";
 import { passageHover } from "../workbench/passage-hover";
+import { watchPanelDocument } from "../workbench/panel-document";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { contextMenu, type ContextAction } from "../workbench/context-menu";
 import { pulseRange } from "../workbench/evidence-pulse";
@@ -163,7 +164,6 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       if (!selection.empty) view.dispatch({selection: {anchor: selection.head}});
     }
   }
-  document.addEventListener("pointerdown", clearSelection, true);
   function followLink() {
     const view = editors.current();
     const position = view.state.selection.main.head;
@@ -182,8 +182,9 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   let rendered: HTMLElement | undefined;
   let releasePreviewKeys: (()=>void) | undefined;
   const previewMarks = new Map<Range, SavedMarkdownPassage>();
+  let previewRegistry: HighlightRegistry | undefined;
   function clearPreviewMarks() {
-    const highlights = CSS.highlights.get("md-saved-passage");
+    const highlights = previewRegistry?.get("md-saved-passage");
     for (const range of previewMarks.keys()) highlights?.delete(range);
     previewMarks.clear();
     previewPassage.hide();
@@ -192,8 +193,11 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     clearPreviewMarks();
     if (!rendered) return;
     const text = editors.current().state.doc.toString();
-    const highlights = CSS.highlights.get("md-saved-passage") ?? new Highlight();
-    CSS.highlights.set("md-saved-passage", highlights);
+    const view = root.ownerDocument.defaultView as typeof window | null;
+    if (!view) return;
+    previewRegistry = view.CSS.highlights;
+    const highlights = previewRegistry.get("md-saved-passage") ?? new view.Highlight();
+    previewRegistry.set("md-saved-passage", highlights);
     for (const entry of file.savedPassages?.() ?? []) {
       const saved = entry.anchor.text;
       const from = locateQuote(text, saved, entry.sameRevision);
@@ -231,7 +235,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
           return;
         }
         event.preventDefault();
-        const range = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+        const range = root.ownerDocument.getSelection()!.getRangeAt(0).getBoundingClientRect();
         passageActions(root, event.clientX || range.left, event.clientY || range.bottom, {
           note: body => file.note(text,body), explain: question => file.explain(text,question),
           more: mark && file.removePassage ? [{label:"Delete passage",run:()=>file.removePassage!(mark.anchor)}] : [],
@@ -415,7 +419,20 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   for (const attr of ["aria-controls", "aria-labelledby", "aria-describedby", "for"]) {
     for (const node of root.querySelectorAll("[" + attr + "]")) node.setAttribute(attr, node.getAttribute(attr)! + suffix);
   }
+  const ownerEvents = watchPanelDocument(root, owner => {
+    for (const view of editors.views()) view.setRoot(owner);
+    if (rendered) releasePreviewKeys = passageKeyboard(rendered);
+    owner.addEventListener("pointerdown", clearSelection, true);
+    updatePreviewMarks();
+    return () => {
+      releasePreviewKeys?.();
+      releasePreviewKeys = undefined;
+      clearPreviewMarks();
+      owner.removeEventListener("pointerdown", clearSelection, true);
+    };
+  });
   return {
+    refreshDocument: ownerEvents.refresh,
     relocate(name: string) { root.querySelector("h1")!.textContent = name; },
     focus: () => rendered ? rendered.focus() : editors.focus(),
     refreshPassages() {
@@ -447,7 +464,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
           rendered.focus({preventScroll:true});
           if (pulse) pulseRange(range);
           else {
-            const selection = window.getSelection()!;
+            const selection = root.ownerDocument.getSelection()!;
             selection.removeAllRanges(); selection.addRange(range);
           }
           const start = range.startContainer;
@@ -462,7 +479,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
         await new Promise(requestAnimationFrame);
         if (view.state.doc.toString().slice(from, from + saved.quote.length) !== saved.quote) return false;
         const start = view.domAtPos(from), end = view.domAtPos(from + saved.quote.length);
-        const range = document.createRange();
+        const range = root.ownerDocument.createRange();
         range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);
         if (range.collapsed) return false;
         pulseRange(range);
@@ -473,12 +490,10 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       return true;
     },
     dispose() {
-      releasePreviewKeys?.();
-      clearPreviewMarks();
+      ownerEvents.dispose();
       requesting?.abort(); requesting = undefined;
       taskThread?.dispose();
       previewPassage.dispose();
-      document.removeEventListener("pointerdown", clearSelection, true);
       for (const view of editors.views()) view.destroy();
     },
   };

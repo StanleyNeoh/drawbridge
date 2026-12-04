@@ -26,6 +26,75 @@ async function idle(jobs: ForestJobs) {
   expect(jobs.activeCount).toBe(0);
 }
 
+test("the first question labels new chats until model generation settles, with independent manual metadata", async () => {
+  await withForest(async (store, dir) => {
+    const responses = new Map<string, ReturnType<typeof Promise.withResolvers<string | undefined>>>();
+    const mock = new MockProvider(0);
+    const jobs = new ForestJobs(store, {
+      answer: mock.answer.bind(mock), propose: mock.propose.bind(mock),
+      generateLabel(question) {
+        const reply = Promise.withResolvers<string | undefined>();
+        responses.set(question, reply);
+        return reply.promise;
+      },
+    });
+    const first = "Explain how the first question and generated label appear in the workbench.";
+    const manual = "Can my rename survive model completion?";
+    const fallback = "What happens when generation fails?";
+    const a = await jobs.ask(null, first);
+    const b = await jobs.ask(null, manual);
+    const c = await jobs.ask(null, fallback);
+    expect((await store.chatSummaries()).find(chat => chat.id === a.chatId)).toMatchObject({ title: first, labelPending: true });
+    await store.updateChatDetails(a.chatId, undefined, true);
+    await store.updateChatDetails(b.chatId, "My title", undefined);
+    await store.updateChatDetails(b.chatId, undefined, true);
+    responses.get(first)!.resolve("Workbench labels");
+    responses.get(manual)!.resolve("Late model label");
+    responses.get(fallback)!.reject(new Error("Provider unavailable"));
+    await idle(jobs);
+    const summaries = await (await ForestStore.open(dir)).chatSummaries();
+    expect(summaries.find(chat => chat.id === a.chatId)).toMatchObject({ title: "Workbench labels", bookmarked: true });
+    expect(summaries.find(chat => chat.id === b.chatId)).toMatchObject({ title: "My title", bookmarked: true });
+    expect(summaries.find(chat => chat.id === c.chatId)).toMatchObject({ title: fallback, bookmarked: false });
+    expect([a,b,c].map(({ chatId }) => summaries.find(chat => chat.id === chatId)?.labelPending)).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+test("saved conversation root defaults select the anchored message and explicit root overrides win", async () => {
+  await withForest(async (store, dir) => {
+    const requests: ChatProviderRequest[] = [];
+    const mock = new MockProvider(0);
+    const provider: ModelProvider = { propose: mock.propose.bind(mock), answer(request, signal) {
+      requests.push(request);
+      return mock.answer(request, signal);
+    } };
+    const jobs = new ForestJobs(store, provider);
+    const receipt = await jobs.ask(null, "Earlier context");
+    await idle(jobs);
+    const root = await store.readChat(receipt.chatId);
+    const attempt = root.turns[0].attempt;
+    if (attempt.status !== "completed") throw new Error("Expected an answer");
+    const { answer } = attempt;
+    const quote = answer.text.slice(0, 12);
+    const target = { kind: "branch", anchor: { version: 1, kind: "chat-text", chatId: root.id,
+      messageId: answer.id, revision: answer.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } } as const;
+    await store.updateResearchSettings(null, { conversationContextMode: "selected-message",
+      toolPreferences: { chat: { web_search: false } } });
+    const reopened = await ForestStore.open(dir);
+    const continued = new ForestJobs(reopened, provider);
+    await continued.ask(target, "Selected default");
+    await idle(continued);
+    expect(requests[1].messages.map(({ role }) => role)).toEqual(["assistant", "user"]);
+    expect(requests[1].messages[0].text).toContain("<focus>" + quote + "</focus>");
+    expect(requests[1].research?.tools).not.toContain("web_search");
+    await reopened.updateResearchSettings(root.treeId, { sourceContext: { kind: "chat", mode: "full-history" } });
+    await continued.ask(target, "Explicit override");
+    await idle(continued);
+    expect(requests[2].messages.map(({ role }) => role)).toEqual(["user", "assistant", "user"]);
+    expect(requests[2].messages[0].text).toBe("Earlier context");
+  });
+});
+
 test("question is durable before dispatch and a canceled provider cannot overwrite its retry", async () => {
   await withForest(async (store, dir) => {
     const first = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
