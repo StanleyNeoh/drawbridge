@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -193,6 +193,7 @@ try {
   console.log("Both raw inspectors and the documentation schema passed the shared viewer checks.");
   await closeFixture();
 
+  await rename(path.join(folder, ".meta", "provider-traffic"), path.join(scratch, "current-traffic"));
   const chats = path.join(folder, ".meta", "chat");
   const [file] = (await readdir(chats)).filter(name => name.endsWith(".json") && name !== "index.json");
   const target = path.join(chats, file);
@@ -205,6 +206,11 @@ try {
   await page.locator("#resume-forest").click();
   await page.getByRole("navigation", { name: "Research forest" })
     .getByRole("button", { name: "Inspectable research", exact: true }).click();
+  const imported = await page.evaluate(async () => {
+    const { sessionId } = await window.drawbridge.restoreForest();
+    return (await window.drawbridge.listModelCalls(sessionId)).filter(entry => entry.source === "legacy");
+  });
+  assert.ok(imported.length >= 3);
   const reopenedAnswers = page.getByRole("log").getByRole("group", { name: "Assistant", exact: true });
   for (const [index, sample] of [samples[2], samples[1]].entries()) {
     const answer = reopenedAnswers.nth(index);
@@ -233,7 +239,7 @@ try {
   await refused.fill("Test a provider refusal");
   await refused.press("Enter");
   await page.getByText("DeepSeek declined this request.", { exact: true }).waitFor();
-  console.log("Native provider titles, opted-in content safety and refusals, and cache usage appeared in the workbench.");
+  console.log("Native provider titles, refusals, and cache usage appeared in the workbench.");
 } finally {
   await closeFixture();
   const verified = await realpath(scratch);
