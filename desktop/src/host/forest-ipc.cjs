@@ -3,7 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
 const { createHash, randomUUID } = require("node:crypto");
-const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings, webUrl } = require("../../host-dist/forest-services.cjs");
+const { ForestStore, ForestJobs, MockProvider, DiscoveryService, modelSettings, webUrl,
+  pdfPageCount, enabledTools, proposeMarkdownEdits, markdownSelection, prepareMarkdownTask } = require("../../host-dist/forest-services.cjs");
 
 function registerForestHandlers(profile, getWindow, trusted) {
   const recentFile = path.join(profile, "recent-forest.json");
@@ -126,27 +127,53 @@ function registerForestHandlers(profile, getWindow, trusted) {
     const stem = file.relativePath.replace(/\.(?:md|markdown)$/i, "");
     return current.store.createMarkdown(stem + ".recovered-" + randomUUID() + ".md", text);
   });
-  bound("propose", async (current, id, revision, quote, instruction, requestId) => {
+  bound("propose", async (current, id, revision, selection, instruction, requestId) => {
     if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId) || current.proposals.has(requestId)) throw new Error("Invalid edit request");
+    if (typeof instruction !== "string" || !instruction.trim()) throw new Error("Enter a Markdown edit request.");
     const controller = new AbortController();
     current.proposals.set(requestId, controller);
     try {
+      const { settings } = await current.store.readManifest();
+      if (!enabledTools("markdown", settings.toolPreferences).includes(proposeMarkdownEdits.name))
+        throw new Error("Enable Markdown edit proposals in Settings to request edits.");
       const { resource, content } = await current.store.readResource(id);
       controller.signal.throwIfAborted();
       if (typeof content !== "string" || resource.revision !== revision) throw new Error("File changed. Reopen the current version before requesting edits.");
       const reply = await model.provider.propose({
-        document: { revision, text: content }, selection: { quote }, messages: [{ role: "user", text: instruction }],
+        document: { revision, text: content, relativePath: resource.relativePath },
+        selection: markdownSelection(content, selection), messages: [{ role: "user", text: instruction }],
       }, controller.signal);
       controller.signal.throwIfAborted();
       if (reply.status !== "completed") throw new Error("Edit request failed.");
-      return reply.answer;
+      return await prepareMarkdownTask(current.store, resource, reply.answer, controller.signal);
     } finally { current.proposals.delete(requestId); }
   });
   bound("cancel-proposal", (current, requestId) => current.proposals.get(requestId)?.abort());
   bound("ask", (current, id, question, chatId, scope) => current.jobs.ask(id, question, chatId, scope));
   bound("research-settings", (current, tree, patch, revoke) => {
-    if (!patch || typeof patch !== "object" || (tree !== null || Object.keys(patch).some(key => key !== "pageWindow"))) throw new Error("Invalid research settings");
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Invalid research settings");
+    if (tree === null) {
+      if (Object.keys(patch).some(key => !["pageWindow", "toolPreferences"].includes(key))) throw new Error("Invalid forest research settings");
+    } else {
+      const scope = patch.sourceContext;
+      if (Object.keys(patch).length !== 1 || scope?.kind !== "chat" || !["selected-message", "full-history"].includes(scope.mode))
+        throw new Error("Invalid conversation source context");
+    }
     return current.store.updateResearchSettings(tree, patch, revoke === true);
+  });
+  async function pdfSource(current, id) {
+    const { resource, content } = await current.store.readResource(id);
+    if (resource.kind !== "pdf" || typeof content === "string") throw new Error("Choose a PDF root");
+    return { count: await pdfPageCount(content), revision: resource.revision };
+  }
+  bound("pdf-page-count", async (current, id) => (await pdfSource(current, id)).count);
+  bound("pdf-source-context", async (current, id, range) => {
+    if (range === null) return current.store.updatePdfSourceContext(id, null);
+    if (range?.kind !== "pdf" || !Number.isSafeInteger(range.from) || !Number.isSafeInteger(range.to) || range.from < 1 || range.to < range.from)
+      throw new Error("Enter a valid inclusive PDF page range.");
+    const { count, revision } = await pdfSource(current, id);
+    if (range.to > count) throw new Error(`End page must be ${count} or lower.`);
+    return current.store.updatePdfSourceContext(id, { kind: "pdf", from: range.from, to: range.to }, revision);
   });
   bound("open-evidence", async (current, chat, attempt, id) => {
     const record = await current.store.readChat(chat);

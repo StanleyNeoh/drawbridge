@@ -6,6 +6,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from "re
 import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui";
 import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
+import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
 import { visiblePassageText, type ChatRequestSnapshot, type DeletionTarget } from "../../shared/forest-contracts";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../markdown/preview";
@@ -53,7 +54,7 @@ export interface ForestWorkbenchApi {
   complete(prefix: string): Promise<string>;
   writeMarkdown(id: string, revision: ResourceRecord["revision"], text: string): Promise<ResourceRecord["revision"]>;
   recoverMarkdown(id: string, text: string): Promise<ResourceRecord>;
-  proposeMarkdown(id: string, revision: ResourceRecord["revision"], quote: string, instruction: string, requestId: string): Promise<import("../../shared/provider-contracts").MarkdownProviderAnswer>;
+  proposeMarkdown(id: string, revision: ResourceRecord["revision"], selection: MarkdownTaskSelection | string, instruction: string, requestId: string): Promise<MarkdownTaskAnswer>;
   cancelProposal(requestId: string): Promise<void>;
   refresh(): Promise<ForestSession>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;

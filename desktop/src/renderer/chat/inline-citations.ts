@@ -5,7 +5,7 @@ import type { VFile } from "vfile";
 export interface InlineCitations {
   original: string;
   ends: number[];
-  destinations: Array<{ tooltip?: string; dialog?: boolean }>;
+  destinations: Array<{ kind: "local" | "web" | "mixed"; tooltip?: string; dialog?: boolean }>;
 }
 
 export function inlineCitationMarkers({ original, ends, destinations }: InlineCitations) {
@@ -24,11 +24,18 @@ export function inlineCitationMarkers({ original, ends, destinations }: InlineCi
     }
     const placements = ends.map((end, index) => ({ offset: boundaries.get(end) ?? end, index })).sort((a, b) => a.offset - b.offset);
     let cursor = 0;
-    const marker = (index: number): Element => ({ type: "element", tagName: "button", properties: {
-      type: "button", className: ["wb-inline-citation"], dataCitationIndex: index, ariaLabel: `Citation ${index + 1}`,
-      ariaHasPopup: destinations[index]?.dialog ? "dialog" : undefined,
-      dataIconTooltip: destinations[index]?.tooltip,
-    }, children: [{ type: "text", value: String(index + 1) }] });
+    const marker = (index: number): Element => {
+      const destination = destinations[index];
+      const kind = destination?.kind ?? "local";
+      const children: Element["children"] = [{ type: "text", value: String(index + 1) }];
+      if (kind !== "local") children.push({ type: "element", tagName: "span", properties: { ariaHidden: "true" },
+        children: [{ type: "text", value: "↗" }] });
+      return { type: "element", tagName: "button", properties: {
+        type: "button", className: ["wb-inline-citation"], dataCitationIndex: index, dataCitationKind: kind,
+        ariaLabel: `Citation ${index + 1}`, ariaDescription: { local: "Local source", web: "Web source", mixed: "Local and web sources" }[kind],
+        ariaHasPopup: destination?.dialog ? "dialog" : undefined, dataIconTooltip: destination?.tooltip,
+      }, children };
+    };
     const take = (offset: number) => {
       const result: Element[] = [];
       while (cursor < placements.length && placements[cursor].offset <= offset) result.push(marker(placements[cursor++].index));

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate } from "./selected-passage.mjs";
+import { openDesktopPanel } from "./workbench-panels.mjs";
 
 const temp = realpathSync(tmpdir());
 const profile = mkdtempSync(path.join(temp, "drawbridge-smoke-"));
@@ -258,12 +259,13 @@ try {
   assert.equal(gardenText.slice(stored.from,stored.to),rawPassage);
   assert.equal(record.turns[0].question.text,passageQuestion);
   await fromPreview.getByRole("button",{name:"Question options"}).click();
-  await fallback.getByRole("menuitem",{name:"View raw",exact:true}).click();
-  const inspector = fallback.getByRole("dialog",{name:"Raw request"});
+  const { panel: inspector } = await openDesktopPanel(app,
+    () => fallback.getByRole("menuitem",{name:"View raw",exact:true}).click(), "Raw request");
   const payload = JSON.parse(await inspector.locator("pre").textContent());
   assert.equal(payload.messages.at(-1).text,passageQuestion);
   const initialSection = gardenText.slice(0, gardenText.indexOf("\n## Conditions"));
-  assert.deepEqual(payload.evidence.map(item=>item.text),[initialSection.replace(rawPassage, "<focus>" + rawPassage + "</focus>")]);
+  const withFocus = text => text.replace(rawPassage, "<focus>" + rawPassage + "</focus>");
+  assert.deepEqual(payload.evidence.map(item => item.text), [withFocus(initialSection), withFocus(gardenText)]);
   await inspector.getByRole("button",{name:"Close"}).click();
   await fromPreview.getByRole("button",{name:"readings/field-notes.md",exact:true}).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);

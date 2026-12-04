@@ -1,0 +1,78 @@
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { allowsPdfPages } from "../../shared/nodes/pdf";
+import { excerpt, focused, fullRange } from "../context/ranges";
+import type { SourceInput } from "../context/source-input";
+
+async function withPdf<T>(content: Uint8Array, read: (pdf: PDFDocumentProxy) => T | Promise<T>) {
+  const modulePath = "pdfjs-dist/legacy/build/pdf.mjs";
+  const pdfjs: typeof import("pdfjs-dist") = await import(modulePath);
+  const standardFontDataUrl = require.resolve("pdfjs-dist/package.json").replace(/package\.json$/, "standard_fonts/");
+  const task = pdfjs.getDocument({ data: new Uint8Array(content), useSystemFonts: false, useWorkerFetch: false, standardFontDataUrl });
+  try {
+    return await read(await task.promise);
+  } finally { await task.destroy(); }
+}
+
+export function pdfPageCount(content: Uint8Array) {
+  return withPdf(content, pdf => pdf.numPages);
+}
+
+export async function retrievePdf({ store, result, file, content, revision, original, limit, question,
+  signal, pages, sourcePage, expansion, root, add }: SourceInput) {
+  if (typeof content === "string") throw new Error("Expected PDF source content");
+  const range = root?.kind === "pdf" && "from" in root ? root : undefined;
+  const focusOutsideRange = original && "pageIndex" in original && !allowsPdfPages(root, original.pageIndex + 1);
+  if (focusOutsideRange) result.history.skipped.push(file.relativePath + " (focus is outside the configured page range)");
+  if (original?.kind === "pdf-region" && !expansion && !focusOutsideRange) {
+    const bytes = await store.readScreenshot(original.screenshotId);
+    const id = "source-" + (result.payload.length + 1);
+    result.history.sources.push({ id, kind: "local", anchor: original });
+    result.payload.push({ id, kind: "image", mimeType: "image/png", page: original.pageIndex + 1, bytes });
+    if (!pages && !root) return;
+  }
+  const source = { resourceId: file.resourceId, relativePath: file.relativePath };
+  await withPdf(content, async pdf => {
+    const selected = original?.kind === "pdf-text" ? original : undefined;
+    const center = Math.min(pdf.numPages - 1, selected?.pageIndex ?? (original?.kind === "pdf-region" ? original.pageIndex : sourcePage));
+    if (expansion && (expansion.unit !== "page" || expansion.to > pdf.numPages)) throw new Error("PDF range is unavailable");
+    if (original && "pageIndex" in original && original.pageIndex >= pdf.numPages) throw new Error("PDF anchor is unavailable");
+    if (range && range.to > pdf.numPages) throw new Error("PDF root page range is unavailable");
+    const window = root?.kind === "pdf" && "mode" in root ? root : pages;
+    const start = expansion ? expansion.from - 1 : range ? range.from - 1 : window ? Math.max(0, center - window.before) : center;
+    const stop = expansion?.to ?? range?.to ?? Math.min(pdf.numPages, window ? center + window.after + 1 : start + (selected && limit !== "resource" ? 1 : 8));
+    for (let index = start; index < stop; index++) {
+      signal.throwIfAborted();
+      const page = await pdf.getPage(index + 1);
+      const items = await page.getTextContent();
+      // TextLayer and saved citations count characters without synthetic line breaks.
+      // Record line boundaries separately so a readable excerpt still points to the same range.
+      const ends = new Set<number>();
+      let pageText = "";
+      for (const item of items.items) {
+        if (!("str" in item)) continue;
+        pageText += item.str;
+        if (item.hasEOL) ends.add(pageText.length);
+      }
+      if (!pageText.trim()) { result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (no text layer)"); continue; }
+      const selection = selected?.pageIndex === index ? selected.text : undefined;
+      if (selection && pageText.slice(selection.from, selection.to) !== selection.quote) {
+        result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (passage unavailable)");
+        continue;
+      }
+      const text = window || range || expansion ? fullRange(pageText) : excerpt(pageText, selection, limit, question);
+      if (text) {
+        const boundaries = [...ends].filter(pos => pos > text.from && pos < text.to);
+        const starts = [text.from, ...boundaries];
+        const readable = starts.map((from,i) => pageText.slice(from, boundaries[i] ?? text.to)).join("\n");
+        const readableFocus = selection && {
+          ...selection,
+          from: selection.from + boundaries.filter(pos => pos <= selection.from).length,
+          to: selection.to + boundaries.filter(pos => pos < selection.to).length,
+        };
+        add({ version: 1, kind: "pdf-text", extractionVersion: "pdfjs-textlayer-v1", pageIndex: index,
+          revision, source: { ...source, kind: "pdf" }, text }, undefined, readable, window || range || expansion ? focused(readable, readableFocus) : undefined);
+      }
+      else result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (passage unavailable)");
+    }
+  });
+}

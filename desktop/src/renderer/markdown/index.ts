@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import type { ThreadMessageLike } from "@assistant-ui/react";
 import { createMarkdownEditors } from "./editor";
 import { mapTaskEdits, type TaskEdit } from "./model";
+import type { MarkdownTaskSelection } from "../../shared/provider-contracts";
 import { proposalDecorations } from "./proposals";
 import "./markdown.css";
 import type { QuotedRange } from "../../shared/forest-contracts";
@@ -31,7 +32,7 @@ interface OpenDocument {
   ask(selection?: QuotedRange): Promise<void>;
   note(selection: QuotedRange, body: string): Promise<void>;
   explain(selection: QuotedRange, question: string): Promise<void>;
-  propose(quote: string, instruction: string, signal: AbortSignal): Promise<TaskEdit[]>;
+  propose(selection: MarkdownTaskSelection, instruction: string, signal: AbortSignal): Promise<{ edits: TaskEdit[]; extractedFile?: string }>;
 }
 
 export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
@@ -88,7 +89,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   root.querySelector(".md-file-actions")!.prepend(ask);
   let taskEditor: EditorView | undefined;
   let taskThread: ReturnType<typeof mountTaskThread> | undefined;
-  let taskExcerpt = "";
+  let taskSelection: MarkdownTaskSelection | undefined;
   let taskMessages: ThreadMessageLike[] = [];
   let proposals: TaskEdit[] = [];
   let requesting: AbortController | undefined;
@@ -110,6 +111,12 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     decorations: [decoration.extension, inline.extension, markdownPassages(() => file.savedPassages?.() ?? [])],
     onChange(changes, doc) {
       if (!syncing) file.change(doc.toString());
+      if (taskSelection) {
+        const from = changes.mapPos(taskSelection.from, -1);
+        const to = changes.mapPos(taskSelection.to, 1);
+        taskSelection = { from, to, quote: doc.sliceString(from, to) };
+        renderTask();
+      }
       if (proposals.length === 0) return;
       const updated = mapTaskEdits(proposals, changes, doc);
       const changed = updated.filter((edit, index) => edit.stale && !proposals[index].stale);
@@ -161,7 +168,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     const view = editors.current();
     const position = view.state.selection.main.head;
     const line = view.state.doc.lineAt(position);
-    for (const match of line.text.matchAll(/\[[^\]]*\]\(([^)\n]+)\)/g)) {
+    for (const match of line.text.matchAll(/\[(?:\\.|[^\]\\])*\]\(([^)\n]+)\)/g)) {
       if (position >= line.from + match.index && position <= line.from + match.index + match[0].length) {
         file.openLink(match[1]);
         return true;
@@ -256,7 +263,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       const selection = view.state.selection.main;
       if (selection.empty) return false;
       taskEditor = view;
-      taskExcerpt = view.state.sliceDoc(selection.from, selection.to);
+      taskSelection = { from: selection.from, to: selection.to, quote: view.state.sliceDoc(selection.from, selection.to) };
       taskThread = mountTaskThread(get("md-task-thread-host"), submitRequest, cancelRequest);
       renderTask();
       status.textContent = "Editing available. Send a request to generate suggestions.";
@@ -282,7 +289,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   }
 
   function renderTask() {
-    taskThread?.render({ excerpt: taskExcerpt, messages: taskMessages, isRunning: !!requesting, refining: hasResponse });
+    taskThread?.render({ excerpt: taskSelection?.quote ?? "", messages: taskMessages, isRunning: !!requesting, refining: hasResponse });
   }
 
   function setRequest(request?: AbortController) {
@@ -293,7 +300,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   }
 
   async function submitRequest(prompt: string) {
-    if (requesting) return false;
+    if (requesting || !taskSelection) return false;
 
     const request = new AbortController();
     const refine = hasResponse;
@@ -303,12 +310,14 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     status.textContent = `${refine ? "Refining" : "Generating"} edits. The document is read-only in all views.`;
 
     try {
-      const result = await file.propose(taskExcerpt, prompt, request.signal);
+      const { edits, extractedFile } = await file.propose(taskSelection, prompt, request.signal);
       if (requesting !== request) return;
-      proposals = result;
+      proposals = edits;
       hasResponse = true;
-      const ready = result.length > 0
-        ? `Suggested edits in ${result.map((edit) => edit.section).join(" and ")}.`
+      const ready = extractedFile
+        ? `Created ${extractedFile}. Review the proposed link.`
+        : edits.length > 0
+        ? `Suggested edits in ${edits.map((edit) => edit.section).join(" and ")}.`
         : "The document already contains the proposed wording.";
       appendTurn("assistant", ready);
       status.textContent = `${ready} Editing restored.`;

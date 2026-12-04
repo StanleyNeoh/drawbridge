@@ -8,6 +8,8 @@ const dist = path.resolve(__dirname, "../../dist");
 const maxLayoutBytes = 128 * 1024;
 let window;
 let forests;
+const panelContents = new WeakSet();
+const panelWindows = new Map();
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "drawbridge", privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -46,6 +48,22 @@ function registerLayoutHandlers() {
     event.senderFrame === event.sender.mainFrame &&
     event.senderFrame.url === appUrl;
   forests = require("./forest-ipc.cjs").registerForestHandlers(app.getPath("userData"), () => window, fromWorkbench);
+  ipcMain.on("workbench:panel-bounds", (event, name) => {
+    const target = fromWorkbench(event) && (name === undefined ? window : panelWindows.get(name));
+    event.returnValue = target ? target.getContentBounds() : null;
+  });
+  ipcMain.on("workbench:change-panel-bounds", (event, name, x, y, width, height) => {
+    const panel = fromWorkbench(event) && panelWindows.get(name);
+    if (!panel || ![x, y, width, height].every(value => Number.isInteger(value) && Math.abs(value) < 32768) ||
+        width < 260 || height < 150) return;
+    panel.setContentBounds({ x, y, width, height });
+  });
+  ipcMain.on("workbench:focus-panel", (event, name) => {
+    const panel = fromWorkbench(event) && panelWindows.get(name);
+    if (!panel) return;
+    if (panel.isMinimized()) panel.restore();
+    panel.focus();
+  });
 
   ipcMain.handle("workbench:load-layout", (event) => {
     if (!fromWorkbench(event)) throw new Error("Unknown layout caller");
@@ -91,7 +109,26 @@ function createWindow() {
       sandbox: true,
     },
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== "about:blank" || !/^drawbridge-panel-[\da-f-]{36}$/.test(frameName)) return { action: "deny" };
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions: {
+        frame: false,
+        minWidth: 260,
+        minHeight: 150,
+        show: !app.commandLine.hasSwitch("drawbridge-hidden"),
+        backgroundColor: "#f3f6fa",
+      },
+    };
+  });
+  window.webContents.on("did-create-window", (panel, { frameName }) => {
+    panelContents.add(panel.webContents);
+    panelWindows.set(frameName, panel);
+    panel.once("closed", () => panelWindows.delete(frameName));
+    panel.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    panel.webContents.on("will-navigate", event => event.preventDefault());
+  });
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   let closing = false;
   window.on("close", (event) => {
@@ -134,7 +171,9 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     const allowsClipboardWrite = (contents, permission, details) => permission === "clipboard-sanitized-write" &&
-      details.isMainFrame && contents === window?.webContents && contents?.getURL() === appUrl;
+      details.isMainFrame && (
+        contents === window?.webContents && contents?.getURL() === appUrl ||
+        panelContents.has(contents) && contents.getURL() === "about:blank");
     session.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) => {
       respond(allowsClipboardWrite(contents, permission, details));
     });

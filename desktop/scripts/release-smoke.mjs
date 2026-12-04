@@ -105,6 +105,7 @@ try {
   await doc.getByRole("button", { name: "Accept edit to Passage 2" }).waitFor();
   // Exercise Windows profile encryption and cancellation without contacting an external server.
   await button("Appearance settings").click();
+  await button("Chat model").click();
   await page.getByLabel("Chat model").selectOption("deepseek-flash");
   await page.getByLabel("DeepSeek API key").fill("synthetic-release-key");
   await button("Save model").click();
@@ -146,9 +147,11 @@ try {
   const scanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
   await scanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
   await button("Appearance settings").click();
+  await button("Source context").click();
   await page.getByLabel("Pages after").fill("1");
   await button("Save source context").click();
   await page.getByText("Source context saved.", { exact: true }).waitFor();
+  await button("Appearance").click();
   await page.getByLabel("Color theme").selectOption("dark");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
@@ -221,6 +224,7 @@ try {
   assert.ok(recoveryFile);
   assert.match(await readFile(path.join(moved, recoveryFile), "utf8"), /x$/);
   await button("Appearance settings").click();
+  await button("Chat model").click();
   await page.getByLabel("Chat model").selectOption("deepseek-flash");
   await page.getByLabel("DeepSeek API key").fill("synthetic-interruption-key");
   await button("Save model").click();
@@ -252,6 +256,7 @@ try {
   await button("Interrupt this fixture").click();
   await page.getByText("interrupted", { exact: true }).waitFor();
   await button("Appearance settings").click();
+  await button("Chat model").click();
   await page.getByLabel("Chat model").selectOption("mock");
   await button("Save model").click();
   await page.locator("#model-status").filter({ hasText: /is active\./ }).waitFor();

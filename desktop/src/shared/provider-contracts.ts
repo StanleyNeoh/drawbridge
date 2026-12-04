@@ -1,6 +1,8 @@
-import type { ChatRequestSnapshot, DocumentRevision, EvidenceHistory, EvidenceSource, ProviderFailure, TextRange, UUID, WebActivity } from "./forest-contracts";
+import type { ChatRequestSnapshot, DocumentRevision, EvidenceHistory, EvidenceSource, ForestRelativePath, ProviderFailure, ResourceRecord, TextRange, UUID, WebActivity } from "./forest-contracts";
 import type { ResearchResponse } from "../research/prompts/research-reply";
 import type { CitationClarification } from "../research/context/citations";
+import type { EffectiveSourceContext, NodeKind } from "./nodes";
+import type { ToolName } from "./tools";
 
 export interface ProviderMessage {
   role: "user" | "assistant";
@@ -24,6 +26,8 @@ export interface ChatProviderRequest {
   evidence: ProviderEvidence[];
   contextStatus?: string[];
   hostedHistory?: HostedContinuation[];
+  research?: { kind: NodeKind; source: EffectiveSourceContext; tools: ToolName[] };
+  instructions?: string;
 }
 
 export interface ChatProviderAnswer {
@@ -35,9 +39,13 @@ export interface ChatProviderAnswer {
 }
 
 export interface MarkdownProviderRequest {
-  document: { text: string; revision: DocumentRevision };
-  selection: { quote: string };
+  document: { text: string; revision: DocumentRevision; relativePath?: ForestRelativePath };
+  selection: MarkdownTaskSelection | { quote: string };
   messages: ProviderMessage[];
+}
+
+export interface MarkdownTaskSelection extends TextRange {
+  quote: string;
 }
 
 export interface ProposedEdit extends TextRange {
@@ -46,11 +54,20 @@ export interface ProposedEdit extends TextRange {
   replacement: string;
 }
 
+export interface ProposedExtraction extends TextRange {
+  id: UUID;
+  before: string;
+  path: ForestRelativePath;
+}
+
 export interface MarkdownProviderAnswer {
   text: string;
   baseRevision: DocumentRevision;
   edits: ProposedEdit[];
+  extraction?: ProposedExtraction;
 }
+
+export type MarkdownTaskAnswer = Omit<MarkdownProviderAnswer, "extraction"> & { createdFile?: ResourceRecord };
 
 export type ProviderReply<Answer> =
   | { status: "completed"; answer: Answer }

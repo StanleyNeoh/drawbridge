@@ -1,7 +1,11 @@
-import type { PageWindow } from "../../shared/forest-contracts";
+import type { ForestSession } from "../chat/conversation";
+import type { ToolName } from "../../shared/tools";
 import { labelIconButton, setButtonIcon } from "../workbench/elements";
+import { mountRootContextSettings } from "./root-context";
+import { mountToolSettings } from "./tools";
 
-export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "researchSettings">) {
+export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "researchSettings" | "refreshForest" | "pdfPageCount" | "setPdfSourceContext">,
+  openToolDocumentation: (name: ToolName) => void) {
   const theme = document.querySelector<HTMLSelectElement>("#theme")!;
   const themeStatus = document.querySelector<HTMLElement>("#theme-status")!;
   const themeKey = "drawbridge.appearance.theme";
@@ -47,13 +51,32 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   const activeModel = document.querySelector<HTMLElement>("#active-model")!;
   const settingsButton = activeModel.closest("button")!;
   const appearance = document.querySelector<HTMLElement>("#appearance")!;
+  const showRoots = mountRootContextSettings(appearance.querySelector<HTMLElement>("#root-source-settings")!, host);
+  const showTools = mountToolSettings(appearance, host, openToolDocumentation);
+  const navigation = appearance.querySelector<HTMLElement>(".settings-navigation")!;
+  navigation.addEventListener("click", event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>("button[data-settings-page]");
+    if (!button) return;
+    const page = document.getElementById(button.dataset.settingsPage!);
+    if (!page) return;
+    navigation.querySelector('[aria-current="page"]')?.removeAttribute("aria-current");
+    button.setAttribute("aria-current", "page");
+    for (const section of appearance.querySelectorAll<HTMLElement>(".settings-page")) section.hidden = section !== page;
+  });
   setButtonIcon(document.querySelector<HTMLButtonElement>("#home")!, "home");
   setButtonIcon(document.querySelector<HTMLButtonElement>("#open-forest")!, "folder-open");
   function updateSettingsTooltip() {
-    const label = appearance.matches(":popover-open") ? "Close appearance settings" : "Appearance and chat model";
+    const label = appearance.matches(":popover-open") ? "Close settings" : "Settings";
     labelIconButton(settingsButton, "Appearance settings", activeModel.textContent ? label + " · " + activeModel.textContent : label);
   }
-  appearance.addEventListener("toggle", updateSettingsTooltip);
+  appearance.addEventListener("toggle", () => {
+    updateSettingsTooltip();
+    if (!forestSessionId || !appearance.matches(":popover-open")) return;
+    const id = forestSessionId;
+    void host.refreshForest(id).then(session => {
+      if (id === forestSessionId) showRoots(session);
+    }).catch(() => {});
+  });
   function displayModel(settings: { model: string; hasKey: boolean }) {
     modelSelect.value = settings.model;
     activeModel.textContent = modelSelect.selectedOptions[0]?.textContent ?? settings.model;
@@ -76,11 +99,14 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
     catch (error) { modelStatus.value = String(error); }
   });
 
-  return (id: string, pageWindow?: PageWindow) => {
-    forestSessionId = id;
+  return (session: ForestSession) => {
+    forestSessionId = session.sessionId;
+    const { pageWindow } = session.forest.settings;
+    showRoots(session);
+    showTools(session);
     beforePages.value = String(pageWindow?.before ?? 0);
     afterPages.value = String(pageWindow?.after ?? 0);
     researchStatus.value = "";
-    researchForm.hidden = false;
+    appearance.querySelector<HTMLButtonElement>('[data-settings-page="source-settings"]')!.hidden = false;
   };
 }

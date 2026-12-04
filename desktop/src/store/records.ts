@@ -3,6 +3,7 @@ import {
   type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
   type PassageAnchorV1, type TreeRecordV1,
 } from "../shared/forest-contracts";
+import { validateToolPreferences } from "../shared/nodes";
 
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error("Invalid portable forest record");
@@ -24,6 +25,28 @@ function settings(value: unknown, partial = false) {
     object(value.pageWindow);
     for (const count of [value.pageWindow.before, value.pageWindow.after]) {
       check(typeof count === "number" && Number.isSafeInteger(count) && count >= 0);
+    }
+  }
+  if ("toolPreferences" in value) {
+    validateToolPreferences(value.toolPreferences);
+  }
+  if ("sourceContext" in value) {
+    check(partial);
+    object(value.sourceContext);
+    const context = value.sourceContext;
+    switch (context.kind) {
+      case "pdf":
+        check(typeof context.from === "number" && Number.isSafeInteger(context.from) && context.from > 0 &&
+          typeof context.to === "number" && Number.isSafeInteger(context.to) && context.to >= context.from);
+        break;
+      case "markdown":
+        check(context.mode === "whole-file");
+        break;
+      case "chat":
+        check(context.mode === "selected-message" || context.mode === "full-history");
+        break;
+      default:
+        throw new Error("Invalid source context");
     }
   }
   if (!partial || "webSearch" in value) check(value.webSearch === "ask" || value.webSearch === "automatic");
@@ -49,6 +72,8 @@ export function tree(value: unknown): TreeRecordV1 {
   if (value.root.kind === "chat") parseUuid(value.root.chatId);
   else parseResourceRef(value.root);
   settings(value.overrides, true);
+  const sourceContext = (value.overrides as Partial<ForestSettings>).sourceContext;
+  check(!sourceContext || sourceContext.kind === value.root.kind);
   if (value.carriedApproval !== undefined) {
     object(value.carriedApproval);
     check(value.carriedApproval.kind === "tree" && value.carriedApproval.treeId === value.id);

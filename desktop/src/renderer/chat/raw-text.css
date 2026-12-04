@@ -1,0 +1,29 @@
+.wb-raw-inspect {
+  display: inline-block;
+  min-inline-size: 0;
+  max-inline-size: min(100%, 72ch);
+  overflow: hidden;
+  vertical-align: bottom;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.wb-raw-inspect {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.wb-raw-inspect:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; }
+
+.wb-text-contents { padding: 6px; overflow-wrap: anywhere; user-select: text; }
+.wb-text-contents pre { margin: 0; white-space: pre-wrap; }
+.wb-text-contents [role="tree"] { margin-block: 3px; }
+.wb-text-contents details { margin-top: 12px; }
+.wb-text-contents summary { margin-bottom: 6px; cursor: pointer; }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readdir, realpath, rename, rm, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 export function missing(error: unknown) {
   return (error as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -86,14 +87,23 @@ export class ForestFiles {
         await file.writeFile(data);
         await file.sync();
       } finally { await file.close(); }
-      await this.resolvePath(name, true);
-      const ready = await this.resolvePath(temporaryName);
-      await options.beforeCommit?.();
-      if (options.createOnly) {
-        // Publishing a hard link creates the name atomically and fails if any entry already occupies it.
-        await link(ready, path);
-        await unlink(ready);
-      } else await rename(ready, path);
+      for (let attempt = 0; ; attempt++) {
+        await this.resolvePath(name, true);
+        const ready = await this.resolvePath(temporaryName);
+        await options.beforeCommit?.();
+        if (options.createOnly) {
+          // Publishing a hard link creates the name atomically and fails if any entry already occupies it.
+          await link(ready, path);
+          await unlink(ready);
+          return;
+        }
+        try { await rename(ready, path); return; }
+        catch (error) {
+          // Windows can reject replacement while a reader briefly holds the existing file open.
+          if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM" || attempt >= 4) throw error;
+          await delay(15 * (attempt + 1));
+        }
+      }
     } finally {
       try { await this.remove(temporaryName); } catch (error) { if (!missing(error)) throw error; }
     }

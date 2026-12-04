@@ -38,6 +38,7 @@ try {
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, folder);
   await page.getByRole("button", { name: "Open forest" }).click();
   await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByRole("button", { name: "Source context", exact: true }).click();
   await page.getByLabel("Pages after").fill("1");
   await page.getByRole("button", { name: "Save source context" }).click();
   await page.getByText("Source context saved.", { exact: true }).waitFor();
@@ -80,6 +81,7 @@ try {
     };
   });
   await page.getByRole("button", { name: "Appearance settings" }).click();
+  await page.getByRole("button", { name: "Chat model", exact: true }).click();
   await page.getByLabel("DeepSeek API key").fill("synthetic-pdf-region");
   await page.getByRole("button", { name: "Save model" }).click();
   await page.waitForFunction(() => document.querySelector("#active-model")?.textContent.trim() === "DeepSeek Flash");

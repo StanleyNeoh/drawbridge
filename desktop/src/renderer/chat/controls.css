@@ -15,6 +15,14 @@
   user-select: none;
 }
 .db-workbench button.wb-inline-citation { font-size: 10px; font-weight: 600; line-height: 1; }
+.wb-inline-citation:is([data-citation-kind="web"], [data-citation-kind="mixed"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.wb-inline-citation[data-citation-kind="web"] { background: var(--surface); }
 .wb-cited-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-block: 14px 6px; }
 .wb-cited-heading:first-child { margin-top: 0; }
 .wb-cited-heading > :is(h1, h2, h3, h4, h5, h6) { margin: 0; }

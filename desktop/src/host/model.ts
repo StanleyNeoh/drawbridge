@@ -60,7 +60,7 @@ export function modelSettings(
     if (settings.model === "mock") return mock.propose(request, signal);
     const reply = await answer(markdownEditRequest(request), signal, "plain");
     if (reply.status !== "completed") return reply;
-    return parseMarkdownEdits(reply.answer.text, request.document);
+    return parseMarkdownEdits(reply.answer.text, request);
   };
   async function complete(prefix: unknown) {
     if (typeof prefix !== "string" || prefix.length > 800) throw new Error("Invalid writing context");

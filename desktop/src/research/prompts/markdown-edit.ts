@@ -1,10 +1,17 @@
 import type { ChatProviderRequest, MarkdownProviderRequest } from "../../shared/provider-contracts";
+import { markdownWriting } from "../../shared/nodes/markdown";
+import { toolDocumentation } from "../../shared/tools";
+import { proposeMarkdownEdits } from "../../shared/tools/propose-markdown-edits";
 
 export function markdownEditRequest(request: MarkdownProviderRequest): ChatProviderRequest {
+  const { instructions, schema } = toolDocumentation(proposeMarkdownEdits.name);
+  const { document, selection } = request;
+  const location = document.relativePath ? "\nSource path in the forest: " + document.relativePath : "";
+  const range = "from" in selection ? "\nSelection range: " + JSON.stringify({ from: selection.from, to: selection.to }) : "";
   return {
-    evidence: [{ kind: "text", id: "document", text: request.document.text }],
+    instructions: [markdownWriting.edit, instructions, JSON.stringify(schema)].join("\n\n"),
+    evidence: [{ kind: "text", id: "document", text: document.text }],
     messages: [...request.messages, { role: "user", text:
-      "Selected passage: " + request.selection.quote +
-      "\nRespond to the edit request above anywhere in the document. Return only a JSON array of disjoint edits. Each has before (unique exact existing text) and replacement (new text)." }],
+      "Selected passage: " + selection.quote + range + location }],
   };
 }

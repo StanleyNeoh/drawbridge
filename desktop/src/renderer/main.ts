@@ -1,5 +1,12 @@
+import "./configure-zod";
 import { mountForestWorkbench } from "./workbench/real";
 import { mountSettings } from "./settings";
+import { closeDocumentation, openDocumentation } from "./settings/documentation";
+import { mountWorkbenchPanels } from "./workbench/workbench-panel";
+import { setButtonIcon } from "./workbench/elements";
+import { mountViews } from "./views";
+import type { RootSourceContext } from "../shared/nodes";
+import type { ToolName } from "../shared/tools";
 import "./shell.css";
 
 type Session = Parameters<typeof mountForestWorkbench>[1];
@@ -29,6 +36,8 @@ declare global {
       ask: Scoped<ForestApi["ask"]>;
       askTarget: Scoped<NonNullable<ForestApi["askTarget"]>>;
       researchSettings: Scoped<ForestApi["researchSettings"]>;
+      pdfPageCount(session: string, resource: string): Promise<number>;
+      setPdfSourceContext(session: string, resource: string, range: Extract<RootSourceContext, { kind: "pdf" }> | null): Promise<void>;
       openWebEvidence: Scoped<ForestApi["openWebEvidence"]>;
       retry: Scoped<NonNullable<ForestApi["retry"]>>;
       updateChat: Scoped<NonNullable<ForestApi["updateChat"]>>;
@@ -54,17 +63,32 @@ declare global {
 }
 
 const workbenchPanel = document.querySelector<HTMLElement>("#workbench-panel")!;
-const welcome = document.querySelector<HTMLElement>("#welcome")!;
+const homeWorkbench = document.querySelector<HTMLElement>("#home-workbench")!;
+homeWorkbench.append(mountWorkbenchPanels(homeWorkbench, document.querySelector<HTMLElement>("#welcome")!).area);
 const example = document.querySelector<HTMLButtonElement>("#example")!;
-let workbench: { dispose(): void; flush?(): Promise<void> } | undefined;
+let workbench: ReturnType<typeof mountForestWorkbench> | undefined;
 const openForest = document.querySelector<HTMLButtonElement>("#open-forest")!;
 const chooseFolder = document.querySelector<HTMLButtonElement>("#choose-folder")!;
 const recent = document.querySelector<HTMLElement>("#recent-forest")!;
 const resume = document.querySelector<HTMLButtonElement>("#resume-forest")!;
 const home = document.querySelector<HTMLButtonElement>("#home")!;
+const views = mountViews(document.querySelector<HTMLButtonElement>("#views")!, document.querySelector<HTMLElement>("#views-menu")!);
+views.register({
+  label: "File Explorer",
+  available: () => !!workbench && !workbenchPanel.hidden,
+  show: () => workbench?.showExplorer(),
+});
 const forestStatus = document.querySelector<HTMLElement>("#forest-status")!;
 const host = window.drawbridge;
-const showForestSettings = mountSettings(host);
+const documentationButton = document.querySelector<HTMLButtonElement>("#documentation")!;
+function showDocumentation(name?: ToolName) {
+  const owner = workbenchPanel.hidden ? homeWorkbench : workbenchPanel.querySelector<HTMLElement>(".db-workbench") ?? homeWorkbench;
+  openDocumentation(owner, name);
+}
+setButtonIcon(documentationButton, "info");
+documentationButton.addEventListener("click", () => showDocumentation());
+views.register({ label: "Documentation", show: () => showDocumentation() });
+const showForestSettings = mountSettings(host, showDocumentation);
 host.onFlush(async () => { await workbench?.flush?.(); });
 async function openWorkspace(action: "restore" | "choose" | "example") {
   openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = true;
@@ -73,10 +97,11 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     const session = await (action === "restore" ? host.restoreForest() : action === "example" ? host.openExample() : host.chooseForest());
     if (!session) return;
     const id = session.sessionId;
-    showForestSettings(id, session.forest.settings.pageWindow);
+    showForestSettings(session);
     workbench?.dispose();
     workbenchPanel.replaceChildren();
-    welcome.hidden = true;
+    closeDocumentation(homeWorkbench);
+    homeWorkbench.hidden = true;
     openForest.hidden = false;
     resume.textContent = session.name;
     recent.hidden = false;
@@ -116,6 +141,7 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       loadLayout: () => host.loadForestLayout(id),
       saveLayout: (...args) => host.saveForestLayout(id, ...args),
     });
+    views.refresh();
     document.title = session.name + " · Drawbridge";
     forestStatus.textContent = "";
   } catch (error) {
@@ -123,15 +149,20 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
   } finally { openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = false; }
 }
 home.addEventListener("click", () => {
+  const workspace = workbenchPanel.querySelector<HTMLElement>(".db-workbench");
+  if (workspace) closeDocumentation(workspace);
   workbenchPanel.hidden = openForest.hidden = true;
-  welcome.hidden = false;
+  homeWorkbench.hidden = false;
+  views.refresh();
   document.title = "Drawbridge";
   chooseFolder.focus();
 });
 resume.addEventListener("click", () => {
   if (!workbench) { void openWorkspace("restore"); return; }
-  welcome.hidden = true;
+  closeDocumentation(homeWorkbench);
+  homeWorkbench.hidden = true;
   workbenchPanel.hidden = openForest.hidden = false;
+  views.refresh();
   document.title = resume.textContent + " · Drawbridge";
   workbenchPanel.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
   window.dispatchEvent(new Event("resize"));

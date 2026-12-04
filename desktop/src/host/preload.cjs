@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+contextBridge.exposeInMainWorld("drawbridgePanels", {
+  bounds: name => ipcRenderer.sendSync("workbench:panel-bounds", name),
+  changeBounds: (name, { x, y, width, height }) => ipcRenderer.send("workbench:change-panel-bounds", name, x, y, width, height),
+  focus: name => ipcRenderer.send("workbench:focus-panel", name),
+});
+
 contextBridge.exposeInMainWorld("drawbridge", {
   getModel: () => ipcRenderer.invoke("forest:get-model"),
   complete: (session, prefix) => ipcRenderer.invoke("forest:complete", session, prefix),
@@ -24,6 +30,8 @@ contextBridge.exposeInMainWorld("drawbridge", {
   ask: (session, id, question, chat, scope) => ipcRenderer.invoke("forest:ask", session, id, question, chat, scope),
   askTarget: (session, target, question, scope) => ipcRenderer.invoke("forest:ask", session, target, question, undefined, scope),
   researchSettings: (session, tree, patch, revoke) => ipcRenderer.invoke("forest:research-settings", session, tree, patch, revoke),
+  pdfPageCount: (session, resource) => ipcRenderer.invoke("forest:pdf-page-count", session, resource),
+  setPdfSourceContext: (session, resource, range) => ipcRenderer.invoke("forest:pdf-source-context", session, resource, range),
   openWebEvidence: (session, chat, attempt, source) => ipcRenderer.invoke("forest:open-evidence", session, chat, attempt, source),
   writeMarkdown: (session, ...args) => ipcRenderer.invoke("forest:write-markdown", session, ...args),
   recoverMarkdown: (session, id, text) => ipcRenderer.invoke("forest:recover-markdown", session, id, text),

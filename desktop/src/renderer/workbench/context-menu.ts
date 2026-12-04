@@ -6,7 +6,8 @@ export interface ContextAction { label: string; run(): void }
 export function contextMenu(root: HTMLElement, point: { x: number; y: number }, label: string,
   actions: readonly ContextAction[], restoreFocus?: () => void) {
   if (!actions.length) return;
-  document.querySelector<HTMLElement>(".wb-context-menu:popover-open")?.hidePopover();
+  const doc = root.ownerDocument;
+  doc.querySelector<HTMLElement>(".wb-context-menu:popover-open")?.hidePopover();
   const menu = element("div", "wb-context-menu");
   menu.popover = "auto";
   menu.setAttribute("role", "menu");
@@ -20,8 +21,17 @@ export function contextMenu(root: HTMLElement, point: { x: number; y: number }, 
   menu.append(...items);
   root.append(menu);
   menu.addEventListener("toggle", event => { if (event.newState === "closed") menu.remove(); });
+  bindMenuNavigation(menu, restoreFocus);
+  menu.showPopover();
+  placePopover(menu, point);
+  items[0].focus({ preventScroll: true });
+}
+
+export function bindMenuNavigation(menu: HTMLElement, restoreFocus?: () => void) {
   menu.addEventListener("keydown", event => {
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    const index = items.indexOf(menu.ownerDocument.activeElement as HTMLButtonElement);
+    if (!items.length) return;
     let next: number;
     switch (event.key) {
       case "ArrowDown": next = (index + 1) % items.length; break;
@@ -39,9 +49,6 @@ export function contextMenu(root: HTMLElement, point: { x: number; y: number }, 
     event.preventDefault();
     items[next].focus();
   });
-  menu.showPopover();
-  placePopover(menu, point);
-  items[0].focus({ preventScroll: true });
 }
 
 export function contextPoint(event: MouseEvent) {
@@ -56,6 +63,7 @@ export function contextKey(event: KeyboardEvent) {
 
 export function placePopover(node: HTMLElement, { x, y }: { x: number; y: number }) {
   const { width, height } = node.getBoundingClientRect();
+  const { innerWidth, innerHeight } = node.ownerDocument.defaultView!;
   node.style.left = Math.max(4, Math.min(x, innerWidth - width - 4)) + "px";
   node.style.top = Math.max(4, Math.min(y, innerHeight - height - 4)) + "px";
 }

@@ -12,7 +12,9 @@ import { contextKey, contextMenu, contextPoint, type ContextAction } from "./con
 import { visiblePassageText, type DeletionTarget } from "../../shared/forest-contracts";
 import { mountMarkdown } from "../markdown";
 import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
+import type { NodeKind } from "../../shared/nodes";
 import { mountDiscovery } from "./discovery/panel";
+import { mountWorkbenchPanels, workbenchPanel } from "./workbench-panel";
 import { markdownChatLinks } from "../../research/discovery/service";
 import { isRasterise } from "../../research/writing/cheatsheet";
 import type { ChatParentV1, ChatRecordV1, ChatTextAnchorV1, WholeAnswerAnchorV1, NoteRecordV1, PassageAnchorV1, ResourceRecord } from "../../shared/forest-contracts";
@@ -107,15 +109,19 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       .catch(error => report(error instanceof Error ? error.message : String(error)));
   });
   const toggle = iconButton("Explorer", "explorer", () => {
-    explorer.hidden = !explorer.hidden;
-    updateExplorerToggle();
-    persist();
+    if (explorerPanel.isOpen()) explorerPanel.close();
+    else showExplorer();
   });
   function updateExplorerToggle() {
-    toggle.setAttribute("aria-expanded", String(!explorer.hidden));
-    labelIconButton(toggle, "Explorer", explorer.hidden ? "Show Explorer" : "Hide Explorer");
+    const shown = explorerPanel.isOpen();
+    toggle.setAttribute("aria-expanded", String(shown));
+    labelIconButton(toggle, "Explorer", shown ? "Hide Explorer" : "Show Explorer");
   }
-  updateExplorerToggle();
+  function showExplorer(focus = true) {
+    explorerPanel.show({ focus });
+    updateExplorerToggle();
+    persist();
+  }
   const actions = element("div", "wb-actions");
   workspace.addEventListener("keydown", event => {
     if (!event.ctrlKey || !event.altKey || event.shiftKey || dock.totalPanels < 2) return;
@@ -140,23 +146,23 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   });
   actions.append(iconButton("New chat", "new-chat", () => open(newChat)));
   const annotations = (anchor: PassageAnchorV1) => showAnnotations(workspace,session,jump,note => noteDialog(note.anchor,note),open,anchor);
-  function remove(target: DeletionTarget) {
-    void confirmRemoval(workspace,session,host,target,update).catch(error => report(String(error)));
+  function remove(target: DeletionTarget, dialogRoot = workspace) {
+    void confirmRemoval(dialogRoot,session,host,target,update).catch(error => report(String(error)));
   }
-  function removalActions(target: DeletionTarget): ContextAction[] {
+  function removalActions(target: DeletionTarget, dialogRoot = workspace): ContextAction[] {
     const kind = "id" in target ? target.kind : "passage";
     const record = target.kind === "conversation" ? chat(target.id) : undefined;
-    const rename = record && host.updateChat ? () => chatDetails(workspace, record, async (label) => {
+    const rename = record && host.updateChat ? () => chatDetails(dialogRoot, record, async (label) => {
       await host.updateChat!(record.id, label, !!chat(record.id)?.bookmarked);
       await update();
     }, true) : undefined;
     return [...rename ? [{ label: "Rename conversation", run: rename }] : [],
-      { label: "Delete " + kind, run: () => remove(target) }];
+      { label: "Delete " + kind, run: () => remove(target, dialogRoot) }];
   }
   function showMenu(root: HTMLElement, event: MouseEvent, label: string, items: ContextAction[]) {
     event.preventDefault();
     event.stopPropagation();
-    const restore = event.currentTarget instanceof HTMLElement ? event.currentTarget : document.activeElement;
+    const restore = event.currentTarget instanceof HTMLElement ? event.currentTarget : root.ownerDocument.activeElement;
     contextMenu(root, contextPoint(event), label, items, () => {
       if (restore instanceof HTMLElement) restore.focus({ preventScroll: true });
     });
@@ -167,6 +173,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function fileActionError(reason: unknown) {
     return (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
   }
+  function activateFromExplorer(action: () => void) {
+    if (explorer.ownerDocument !== document) window.focus();
+    action();
+  }
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
     const items: ContextAction[] = [];
@@ -175,23 +185,23 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       items.push({ label: "Add folder", run: () => nameExplorerItem(destination, "folder") },
         { label: "Add file", run: () => nameExplorerItem(destination, "file") });
     }
-    if (!target) items.push({ label: "New chat", run: () => open(newChat) });
+    if (!target) items.push({ label: "New chat", run: () => activateFromExplorer(() => open(newChat)) });
     else if (target.kind === "folder") items.push({
       label: target.folder.open ? "Collapse folder" : "Expand folder", run: () => { target.folder.open = !target.folder.open; },
     }, entryDeleteAction(target));
     else if (target.kind === "file") {
       const id = target.id;
-      if (id && session.availableResourceIds.includes(id)) items.push({ label: "Open file", run: () => open(id) });
+      if (id && session.availableResourceIds.includes(id)) items.push({ label: "Open file", run: () => activateFromExplorer(() => open(id)) });
       if (!id || session.availableResourceIds.includes(id)) {
         items.push({ label: "Rename file", run: () => nameExplorerItem(destination, "file", target.path) },
           entryDeleteAction(target));
       }
-    } else items.push(...removalActions(target));
+    } else items.push(...removalActions(target, explorer));
     showMenu(explorer, event, "Explorer actions", items);
   }
   function nameExplorerItem(destination: string, kind: "file" | "folder", original?: string) {
     const title = original ? "Rename file" : kind === "folder" ? "Add folder" : "Add file";
-    const dialog = makeDialog(workspace, title);
+    const dialog = makeDialog(explorer, title);
     const form = element("form");
     const name = element("input");
     const label = element("label", "wb-detail-field", kind === "folder" ? "Folder name" : "File name");
@@ -248,8 +258,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     async function confirm() {
       await checkEdits();
       const { version, research } = await host.planEntryDeletion(path, kind);
-      if (!workspace.isConnected) return;
-      const dialog = makeDialog(workspace, label);
+      if (!explorer.isConnected) return;
+      const dialog = makeDialog(explorer, label);
       dialog.append(element("p", undefined, path));
       if (kind === "folder") dialog.append(element("p", undefined, "This permanently deletes the folder, its files, and its subfolders."));
       if (research?.chats.length) {
@@ -285,9 +295,18 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   });
   toolbar.append(toggle, actions);
   mountDiscovery({ toolbar: actions, workspace, host, session: () => session, current: () => dock?.activePanel?.id, open, jump, refresh: update });
-  body.append(explorer, viewport);
-  workspace.append(toolbar, status, notification, body);
+  body.append(viewport);
+  const workbenchPanels = mountWorkbenchPanels(workspace, body);
+  workspace.append(toolbar, status, notification, workbenchPanels.area);
   root.replaceChildren(workspace);
+  const explorerPanel = workbenchPanel(toggle, {
+    title: "File Explorer",
+    className: "wb-explorer-panel",
+    defaultEdge: "left",
+    onClose: () => { updateExplorerToggle(); persist(); },
+  });
+  explorerPanel.content.append(explorer);
+  showExplorer(false);
   report("");
 
   function resource(id: string) { return session.forest.resources.find(entry => entry.resourceId === id); }
@@ -362,7 +381,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       }
     }
   }
-  function noteDialog(anchor: PassageAnchorV1, existing?:NoteRecordV1) {
+  function noteDialog(anchor: PassageAnchorV1, existing?:NoteRecordV1, dialogRoot = workspace) {
     const dialog = element("dialog", "wb-note-dialog");
     dialog.setAttribute("aria-label", existing ? "Edit note" : "Add note");
     const form = element("form");
@@ -372,9 +391,13 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     const save = element("button", "wb-button", "Save note"); save.type = "submit";
     const message = element("p"); message.setAttribute("role","alert");
     form.append(title, body);
-    if (existing) form.append(button("Go to passage", () => { dialog.close(); jump(anchor); }));
+    if (existing) form.append(button("Go to passage", () => {
+      dialog.close();
+      if (dialogRoot === explorer) activateFromExplorer(() => jump(anchor));
+      else jump(anchor);
+    }));
     form.append(save, button("Cancel", () => dialog.close()), message);
-    dialog.append(form); workspace.append(dialog);
+    dialog.append(form); dialogRoot.append(dialog);
     dialog.addEventListener("close", () => dialog.remove(), {once:true});
     form.addEventListener("submit", async event => {
       event.preventDefault(); if (!body.value.trim() || save.disabled) return;
@@ -438,14 +461,18 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       session.chats.map(c => [c.id,c.treeId,c.parent,c.location,c.title,c.bookmarked]), session.notes, session.anchors]);
     if (signature === treeSignature) return;
     treeSignature = signature;
-    drawForestTree(tree, session, sidebarItems, { open, jump, edit: note => noteDialog(note.anchor,note), context: explorerContext,
+    drawForestTree(tree, session, sidebarItems, {
+      open: id => activateFromExplorer(() => open(id)),
+      jump: anchor => activateFromExplorer(() => jump(anchor)),
+      edit: note => noteDialog(note.anchor, note, explorer),
+      context: explorerContext,
       unsupportedFile: path => report(`Drawbridge can open PDF and Markdown files. ${path} is available in Explorer.`) });
     updateControls();
   }
 
   function persist() {
     if (!ready || disposed || !viewport.clientWidth || !viewport.clientHeight) return;
-    const snapshot: Snapshot = { version: 1, explorerOpen: !explorer.hidden, dock: dock.toJSON(), readers: Object.fromEntries(readerState),
+    const snapshot: Snapshot = { version: 1, explorerOpen: explorerPanel.isOpen(), dock: dock.toJSON(), readers: Object.fromEntries(readerState),
       drafts: Object.fromEntries([...drafts].filter(([id]) => dock.getPanel(id))), unread:[...unread] };
     saveQueue = saveQueue.then(() => host.saveLayout(snapshot)).catch(() => {
       if (!disposed) report("The workbench layout could not be saved.");
@@ -507,56 +534,56 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       void update().catch(() => { if (!disposed) { report("Could not refresh conversations."); schedule(); } });
     }, 400);
   }
-  function makeFile(file: ResourceRecord): PanelContent {
-
-    if (file.kind === "pdf") {
-      async function storeCapture(selected: { anchor: PassageAnchorV1; capture?: Blob }) {
-        if (selected.anchor.kind === "pdf-region" && selected.capture) {
-          if (!host.saveRegion) throw new Error("Image storage is unavailable.");
-          await host.saveRegion(selected.anchor.screenshotId, new Uint8Array(await selected.capture.arrayBuffer()));
-        }
+  function makePdf(file: ResourceRecord): PanelContent {
+    async function storeCapture(selected: { anchor: PassageAnchorV1; capture?: Blob }) {
+      if (selected.anchor.kind === "pdf-region" && selected.capture) {
+        if (!host.saveRegion) throw new Error("Image storage is unavailable.");
+        await host.saveRegion(selected.anchor.screenshotId, new Uint8Array(await selected.capture.arrayBuffer()));
       }
-      const view = createReader({
-        removePassage: remove,
-        previewText,
-        file, load: () => host.readResource(file.resourceId), saved: readerState.get(file.resourceId),
-        save(state) { readerState.set(file.resourceId, state); persist(); },
-        async ask(selected) {
-          if (!selected) { open(sourceDraft(file.resourceId)); return; }
-          await storeCapture(selected); openDraft({ kind: "source", anchor: selected.anchor });
-        },
-        async explain(selected, question) { await storeCapture(selected); await explain({kind:"source",anchor:selected.anchor}, question); },
-        async note(selected, body) { await storeCapture(selected); await savePassage(selected.anchor, body); },
-        marks() {
-          const entries: ReaderMark[] = [];
-          for (const c of session.chats) {
-            const anchor = c.parent?.kind === "source" && c.parent.anchor;
-            if (anchor && anchor.kind !== "markdown-text" && anchor.source.resourceId === file.resourceId)
-              entries.push({ id:c.id, label:chatTitle(c), unread:unread.has(c.id), anchor, open:() => open(c.id) });
-          }
-          for (const n of session.notes ?? []) {
-            const anchor = n.anchor;
-            if ((anchor.kind === "pdf-text" || anchor.kind === "pdf-region") && anchor.source.resourceId === file.resourceId)
-              entries.push({ id:n.id, label:n.title || n.body, anchor, open:() => noteDialog(anchor,n) });
-          }
-          for (const h of session.anchors ?? []) {
-            const anchor=h.anchor;
-            if ((anchor.kind==="pdf-text" || anchor.kind==="pdf-region") && anchor.source.resourceId===file.resourceId)
-              entries.push({id:h.id,label:"Highlight",anchor,open:() => annotations(anchor)});
-          }
-          const groups = new Map<string,ReaderMark>();
-          for (const entry of entries) {
-            const key = anchorKey(entry.anchor);
-            const existing=groups.get(key);
-            if (existing) { existing.label+=" · "+entry.label; existing.open=() => annotations(entry.anchor); existing.unread ||= entry.unread; }
-            else groups.set(key,entry);
-          }
-          return [...groups.values()];
-        },
-      });
-      readers.set(file.resourceId, view);
-      return { element: view.element, dispose() { readers.delete(file.resourceId); view.dispose(); } };
     }
+    const view = createReader({
+      removePassage: remove,
+      previewText,
+      file, load: () => host.readResource(file.resourceId), saved: readerState.get(file.resourceId),
+      save(state) { readerState.set(file.resourceId, state); persist(); },
+      async ask(selected) {
+        if (!selected) { open(sourceDraft(file.resourceId)); return; }
+        await storeCapture(selected); openDraft({ kind: "source", anchor: selected.anchor });
+      },
+      async explain(selected, question) { await storeCapture(selected); await explain({kind:"source",anchor:selected.anchor}, question); },
+      async note(selected, body) { await storeCapture(selected); await savePassage(selected.anchor, body); },
+      marks() {
+        const entries: ReaderMark[] = [];
+        for (const c of session.chats) {
+          const anchor = c.parent?.kind === "source" && c.parent.anchor;
+          if (anchor && anchor.kind !== "markdown-text" && anchor.source.resourceId === file.resourceId)
+            entries.push({ id:c.id, label:chatTitle(c), unread:unread.has(c.id), anchor, open:() => open(c.id) });
+        }
+        for (const n of session.notes ?? []) {
+          const anchor = n.anchor;
+          if ((anchor.kind === "pdf-text" || anchor.kind === "pdf-region") && anchor.source.resourceId === file.resourceId)
+            entries.push({ id:n.id, label:n.title || n.body, anchor, open:() => noteDialog(anchor,n) });
+        }
+        for (const h of session.anchors ?? []) {
+          const anchor=h.anchor;
+          if ((anchor.kind==="pdf-text" || anchor.kind==="pdf-region") && anchor.source.resourceId===file.resourceId)
+            entries.push({id:h.id,label:"Highlight",anchor,open:() => annotations(anchor)});
+        }
+        const groups = new Map<string,ReaderMark>();
+        for (const entry of entries) {
+          const key = anchorKey(entry.anchor);
+          const existing=groups.get(key);
+          if (existing) { existing.label+=" · "+entry.label; existing.open=() => annotations(entry.anchor); existing.unread ||= entry.unread; }
+          else groups.set(key,entry);
+        }
+        return [...groups.values()];
+      },
+    });
+    readers.set(file.resourceId, view);
+    return { element: view.element, dispose() { readers.delete(file.resourceId); view.dispose(); } };
+  }
+
+  function makeMarkdown(file: ResourceRecord): PanelContent {
     const panel = element("section", "wb-panel wb-markdown-panel");
     panel.textContent = "Loading…";
     let closed = false;
@@ -597,9 +624,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
             return;
           }
           const parts = writing.relativePath.split("/").slice(0, -1);
-          let target;
-          try { target = decodeURIComponent(href); } catch { report("Invalid file link."); return; }
-          if (/[:\\?#]/.test(target) || target.startsWith("/")) { report("Choose a forest-relative file link."); return; }
+        if (/[:\\?#]/.test(href) || href.startsWith("/")) { report("Choose a forest-relative file link."); return; }
+        let target;
+        try { target = decodeURIComponent(href); } catch { report("Invalid file link."); return; }
+        if (/[:\\?]/.test(target) || target.startsWith("/")) { report("Choose a forest-relative file link."); return; }
           for (const part of target.split("/")) {
             if (part === "..") {
               if (!parts.length) { report("File link leaves the forest."); return; }
@@ -639,17 +667,19 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
             source: { kind: "markdown", resourceId: writing.resourceId, relativePath: writing.relativePath }, revision, text } });
           else open(sourceDraft(writing.resourceId));
         },
-        async propose(quote, instruction, signal) {
+        async propose(selection, instruction, signal) {
           await saving;
           signal.throwIfAborted();
           if (failed) throw new Error("The file has unsaved changes.");
           const requestId = crypto.randomUUID();
           const cancel = () => { void host.cancelProposal(requestId).catch(error => report(String(error))); };
           signal.addEventListener("abort", cancel, { once: true });
-          const answer = await host.proposeMarkdown(writing.resourceId, revision, quote, instruction, requestId)
+          const answer = await host.proposeMarkdown(writing.resourceId, revision, selection, instruction, requestId)
             .finally(() => signal.removeEventListener("abort", cancel));
-          return answer.edits.map((edit, index) => ({ section: "Passage " + (index + 1), from: edit.from, to: edit.to,
+          if (answer.createdFile) await update();
+          const edits = answer.edits.map((edit, index) => ({ section: "Passage " + (index + 1), from: edit.from, to: edit.to,
             original: edit.before, replacement: edit.replacement, stale: false }));
+          return { edits, extractedFile: answer.createdFile?.relativePath };
         },
       });
       mounted = editor;
@@ -668,6 +698,92 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     return { element: panel, dispose() { closed = true; mounted?.dispose(); documents.delete(file.resourceId); } };
   }
   let submittedDraft: string | undefined;
+  function makeConversation(id: string): PanelContent {
+    const parent = sourceId(id);
+    const conversation = chat(id);
+    const target = drafts.get(id) ?? conversation?.parent;
+    const ancestors: ChatSummary[] = [];
+    let parentChat = target?.kind==="branch" ? chat(target.anchor.chatId) : undefined;
+    while (parentChat && !ancestors.includes(parentChat)) {
+      ancestors.unshift(parentChat);
+      parentChat=parentChat.parent?.kind==="branch" ? chat(parentChat.parent.anchor.chatId) : undefined;
+    }
+    const view = createConversation({
+      removePassage: remove,
+      onPassageContext: deletionContext,
+      previewText,
+      summary: conversation, chat: transcripts.get(id), source: parent ? resource(parent) : undefined, open,
+      sourceUnavailable: !!parent && !!resource(parent) && !session.availableResourceIds.includes(parent),
+      openSource: target ? () => jump(target.anchor) : undefined,
+      branch: host.askTarget ? anchor => openDraft({kind:"branch", anchor}) : undefined,
+      explain: host.askTarget ? (anchor,question) => explain({kind:"branch",anchor},question) : undefined,
+      note: savePassage,
+      ancestors,
+      branches: () => session.chats.filter(c=>c.parent?.kind==="branch" && c.parent.anchor.chatId===id).map(chat=>({chat,unread:unread.has(chat.id)})),
+      marks: () => [
+        ...session.chats.flatMap(c=>c.parent?.kind==="branch" ? [c.parent.anchor] : []),
+        ...(session.notes ?? []).map(n=>n.anchor),
+        ...(session.anchors ?? []).map(h=>h.anchor),
+      ].filter((a): a is ChatTextAnchorV1|WholeAnswerAnchorV1 => (a.kind==="chat-text" || a.kind==="whole-answer") && a.chatId===id),
+      details: host.updateChat ? c => chatDetails(workspace,chat(id) ?? c, async(label,bookmarked) => {
+        await host.updateChat!(id,label,bookmarked); await update();
+      }) : undefined,
+      retry: conversation && host.retry ? async (questionId,attemptId) => { await host.retry!(conversation.id,questionId,attemptId); await update(); } : undefined,
+      research: {
+        async openSource(source, chatId, attemptId) {
+          if (source.kind === "web") return host.openWebEvidence(chatId, attemptId, source.id);
+          if (source.kind === "unavailable") throw new Error("Exact location unavailable");
+          if (source.kind === "chat") {
+            const record = await host.readChat(source.anchor.chatId).catch(() => undefined);
+            const target = record?.turns.flatMap(({ question, attempt }) => attempt.status === "completed" ? [question, attempt.answer] : [question])
+              .find(message => message.id === source.anchor.messageId && message.revision === source.anchor.revision);
+            if (!target || target.text.slice(source.anchor.text.from, source.anchor.text.to) !== source.anchor.text.quote) throw new Error("Exact location unavailable");
+            if (!await jump(source.anchor, true)) throw new Error("Exact location unavailable");
+            return;
+          }
+          const file = resource(source.anchor.source.resourceId);
+          if (!file || !session.availableResourceIds.includes(file.resourceId)) throw new Error("Exact location unavailable");
+          const current = await host.readResource(file.resourceId);
+          if (current.resource.revision !== source.anchor.revision) throw new Error("Exact location unavailable");
+          if (!await jump(source.anchor, true)) throw new Error("Exact location unavailable");
+        },
+      },
+      async ask(question) {
+        if (!conversation && isRasterise(question)) throw new Error("Start the conversation before creating a cheatsheet.");
+        const draft = drafts.get(id);
+        if (draft && !host.askTarget) throw new Error("Passage questions are unavailable.");
+        const page = parent ? readerState.get(parent)?.page : undefined;
+        const location = page && !conversation && !draft
+          ? { maximumSourceContext: "resource" as const, requestWebSearch: false, resourceIds: [], sourcePage: page - 1 }
+          : undefined;
+        const result = draft ? await host.askTarget!(draft,question) : await host.ask(parent ?? null, question, conversation?.id,location);
+        await update();
+        if (!disposed && !conversation) {
+          const previouslyActive = dock.activePanel;
+          const previouslyFocused = document.activeElement;
+          const show = previouslyActive?.id === id;
+          if (show) open(result.chatId);
+          submittedDraft = id;
+          try { dock.getPanel(id)?.api.close(); }
+          finally { submittedDraft = undefined; }
+          if (show) open(result.chatId);
+          else if (previouslyActive && dock.getPanel(previouslyActive.id)) {
+            previouslyActive.api.setActive();
+            if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected)
+              previouslyFocused.focus({preventScroll:true});
+          }
+          drafts.delete(id);
+        }
+      },
+      async cancel(attemptId) { await host.cancel(attemptId); await update(); },
+    });
+    conversations.set(id, view);
+    if (conversation) void readConversation(id);
+    return view;
+  }
+
+  const resourceViews = { pdf: makePdf, markdown: makeMarkdown } satisfies Record<Exclude<NodeKind, "chat">, (file: ResourceRecord) => PanelContent>;
+
   dock = createDockview(viewport, {
     getAnnouncement: ({ kind, panel }) => kind === "close" && panel.id === submittedDraft
       ? "Conversation started" : undefined,
@@ -676,91 +792,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     createWatermarkComponent: () => ({ element: element("p", "wb-empty", "Open a file in Explorer or start a chat."), init() {} }),
     createComponent({ id }) {
       const file = resource(id);
-      let content: PanelContent;
-      if (file) content = makeFile(file);
-      else {
-        const parent = sourceId(id);
-        const conversation = chat(id);
-        const target = drafts.get(id) ?? conversation?.parent;
-        const ancestors: ChatSummary[] = [];
-        let parentChat = target?.kind==="branch" ? chat(target.anchor.chatId) : undefined;
-        while (parentChat && !ancestors.includes(parentChat)) {
-          ancestors.unshift(parentChat);
-          parentChat=parentChat.parent?.kind==="branch" ? chat(parentChat.parent.anchor.chatId) : undefined;
-        }
-        const view = createConversation({
-          removePassage: remove,
-          onPassageContext: deletionContext,
-          previewText,
-          summary: conversation, chat: transcripts.get(id), source: parent ? resource(parent) : undefined, open,
-          sourceUnavailable: !!parent && !!resource(parent) && !session.availableResourceIds.includes(parent),
-          openSource: target ? () => jump(target.anchor) : undefined,
-          branch: host.askTarget ? anchor => openDraft({kind:"branch", anchor}) : undefined,
-          explain: host.askTarget ? (anchor,question) => explain({kind:"branch",anchor},question) : undefined,
-          note: savePassage,
-          ancestors,
-          branches: () => session.chats.filter(c=>c.parent?.kind==="branch" && c.parent.anchor.chatId===id).map(chat=>({chat,unread:unread.has(chat.id)})),
-          marks: () => [
-            ...session.chats.flatMap(c=>c.parent?.kind==="branch" ? [c.parent.anchor] : []),
-            ...(session.notes ?? []).map(n=>n.anchor),
-            ...(session.anchors ?? []).map(h=>h.anchor),
-          ].filter((a): a is ChatTextAnchorV1|WholeAnswerAnchorV1 => (a.kind==="chat-text" || a.kind==="whole-answer") && a.chatId===id),
-          details: host.updateChat ? c => chatDetails(workspace,chat(id) ?? c, async(label,bookmarked) => {
-            await host.updateChat!(id,label,bookmarked); await update();
-          }) : undefined,
-          retry: conversation && host.retry ? async (questionId,attemptId) => { await host.retry!(conversation.id,questionId,attemptId); await update(); } : undefined,
-          research: {
-            async openSource(source, chatId, attemptId) {
-              if (source.kind === "web") return host.openWebEvidence(chatId, attemptId, source.id);
-              if (source.kind === "unavailable") throw new Error("Exact location unavailable");
-              if (source.kind === "chat") {
-                const record = await host.readChat(source.anchor.chatId).catch(() => undefined);
-                const target = record?.turns.flatMap(({ question, attempt }) => attempt.status === "completed" ? [question, attempt.answer] : [question])
-                  .find(message => message.id === source.anchor.messageId && message.revision === source.anchor.revision);
-                if (!target || target.text.slice(source.anchor.text.from, source.anchor.text.to) !== source.anchor.text.quote) throw new Error("Exact location unavailable");
-                if (!await jump(source.anchor, true)) throw new Error("Exact location unavailable");
-                return;
-              }
-              const file = resource(source.anchor.source.resourceId);
-              if (!file || !session.availableResourceIds.includes(file.resourceId)) throw new Error("Exact location unavailable");
-              const current = await host.readResource(file.resourceId);
-              if (current.resource.revision !== source.anchor.revision) throw new Error("Exact location unavailable");
-              if (!await jump(source.anchor, true)) throw new Error("Exact location unavailable");
-            },
-          },
-          async ask(question) {
-            if (!conversation && isRasterise(question)) throw new Error("Start the conversation before creating a cheatsheet.");
-            const draft = drafts.get(id);
-            if (draft && !host.askTarget) throw new Error("Passage questions are unavailable.");
-            const page = parent ? readerState.get(parent)?.page : undefined;
-            const location = page && !conversation && !draft
-              ? { maximumSourceContext: "resource" as const, requestWebSearch: false, resourceIds: [], sourcePage: page - 1 }
-              : undefined;
-            const result = draft ? await host.askTarget!(draft,question) : await host.ask(parent ?? null, question, conversation?.id,location);
-            await update();
-            if (!disposed && !conversation) {
-              const previouslyActive = dock.activePanel;
-              const previouslyFocused = document.activeElement;
-              const show = previouslyActive?.id === id;
-              if (show) open(result.chatId);
-              submittedDraft = id;
-              try { dock.getPanel(id)?.api.close(); }
-              finally { submittedDraft = undefined; }
-              if (show) open(result.chatId);
-              else if (previouslyActive && dock.getPanel(previouslyActive.id)) {
-                previouslyActive.api.setActive();
-                if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected)
-                  previouslyFocused.focus({preventScroll:true});
-              }
-              drafts.delete(id);
-            }
-          },
-          async cancel(attemptId) { await host.cancel(attemptId); await update(); },
-        });
-        conversations.set(id, view);
-        if (conversation) void readConversation(id);
-        content = view;
-      }
+      const content = file ? resourceViews[file.kind](file) : makeConversation(id);
       content.element.tabIndex = -1;
       panelElements.set(id,content.element);
       return { element: content.element, init() {}, focus() { content.element.focus({ preventScroll: true }); },
@@ -810,16 +842,14 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           Object.entries(layout.dock.panels).some(([id,panel]) => !valid(id) || panel?.id !== id || panel.contentComponent !== component)) {
           throw new Error("Invalid forest layout");
         }
-        explorer.hidden = !layout.explorerOpen;
-        updateExplorerToggle();
+        if (!layout.explorerOpen) explorerPanel.close();
         dock.fromJSON(layout.dock);
         ready = true;
       }
     } catch {
       if (disposed) return;
       dock.clear();
-      explorer.hidden = false;
-      updateExplorerToggle();
+      showExplorer(false);
       report("Could not restore the saved layout. Opened the default layout.");
     }
     if (!ready) {
@@ -835,7 +865,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     schedule();
   }
   void restore();
-  return { async flush() {
+  return { showExplorer, async flush() {
     await Promise.all(pendingWrites);
     if (unsaved.size) throw new Error("Markdown could not be saved. Keep a copy of your draft before closing.");
     await saveQueue;
@@ -845,7 +875,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     disposed = true;
     clearTimeout(timer);
     resizeObserver.disconnect(); window.removeEventListener("resize",resizeDock);
-    layoutListener.dispose(); activeListener.dispose(); dock.dispose(); workspace.remove();
+    layoutListener.dispose(); activeListener.dispose(); workbenchPanels.dispose(); dock.dispose(); workspace.remove();
   } };
 }
 

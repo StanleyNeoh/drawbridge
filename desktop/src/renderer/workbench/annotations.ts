@@ -2,7 +2,7 @@ import { chatTitle, type DeletionPlan, type ForestSession, type ForestWorkbenchA
 import { button, element } from "./elements";
 import { visiblePassageText, type ChatRecordV1, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import type { ChatSummary } from "../../shared/chat-summary";
-import { windowHeading } from "./floating-window";
+import { windowHeading } from "./window-heading";
 
 export function anchorKey(anchor: PassageAnchorV1) {
   const where = "source" in anchor ? anchor.source.resourceId : [anchor.chatId, anchor.messageId];

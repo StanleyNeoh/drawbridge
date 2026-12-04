@@ -12,6 +12,7 @@ import { reconcile, type ObservedResource } from "./resources";
 import { beginRemoval, deletionPlan, locationKey, recoverRemoval, removalEntries, removeRecords, type DeletionPlan, type EntryDeletionPreview } from "./deletion";
 import { atOrBelow, explorerPath, movedPath, moveJournal, movePlan, refreshAnchorPath, refreshChatPaths } from "./relocation";
 import { ChatIndex } from "./chat-index";
+import { isNodeKind, validateToolPreferences, type RootSourceContext } from "../shared/nodes";
 
 const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
@@ -120,18 +121,48 @@ export class ForestStore {
   updateResearchSettings(treeId: string | null, patch: Partial<import("../shared/forest-contracts").ForestSettings>, revoke = false) {
     return this.serial(async () => {
       const forest = await this.manifest();
-      if (treeId === null) forest.settings = { ...forest.settings, ...patch };
+      if (treeId === null) {
+        const toolPreferences = { ...forest.settings.toolPreferences };
+        if ("toolPreferences" in patch) {
+          validateToolPreferences(patch.toolPreferences);
+          for (const [kind, preferences] of Object.entries(patch.toolPreferences)) {
+            if (!isNodeKind(kind)) throw new Error("Unknown workbench content type");
+            toolPreferences[kind] = { ...toolPreferences[kind], ...preferences };
+          }
+        }
+        forest.settings = { ...forest.settings, ...patch, ...("toolPreferences" in patch ? { toolPreferences } : {}) };
+      }
       else {
         const tree = forest.trees.find(item => item.id === parseUuid(treeId));
         if (!tree) throw new Error("Unknown research tree");
         tree.overrides = { ...tree.overrides };
-        for (const key of ["webSearch", "otherResources", "exclusions"] as const) {
+        for (const key of ["webSearch", "otherResources", "exclusions", "sourceContext"] as const) {
           if (!(key in patch)) continue;
           if (patch[key] == null) delete tree.overrides[key];
           else Object.assign(tree.overrides, { [key]: patch[key] });
         }
         if (revoke) delete tree.carriedApproval;
       }
+      await this.writeManifest(records.manifest(forest).record);
+    });
+  }
+
+  updatePdfSourceContext(id: string, range: Extract<RootSourceContext, { kind: "pdf" }> | null, revision?: string) {
+    return this.serial(async () => {
+      const forest = await this.manifest();
+      const resource = forest.resources.find(record => record.resourceId === parseUuid(id));
+      if (!resource || resource.deleted || resource.kind !== "pdf") throw new Error("Unknown PDF root");
+      if (range && revision !== resource.revision) throw new Error("The PDF changed. Reopen the range settings.");
+      let tree = forest.trees.find(record => record.root.kind === "pdf" && record.root.resourceId === resource.resourceId);
+      if (!tree) {
+        if (!range) return;
+        const { resourceId, relativePath } = resource;
+        tree = { version: 1, id: uuid(), root: { kind: "pdf", resourceId, relativePath },
+          title: relativePath.split("/").at(-1)!, overrides: {} };
+        forest.trees.push(tree);
+      }
+      if (range) tree.overrides.sourceContext = range;
+      else delete tree.overrides.sourceContext;
       await this.writeManifest(records.manifest(forest).record);
     });
   }
@@ -515,11 +546,21 @@ export class ForestStore {
     });
   }
 
-  createMarkdown(path: string, text: string) {
+  createMarkdown(path: string, text: string, extraction?: { source: ResourceRecord; signal: AbortSignal }) {
     return this.serial(async () => {
       const forest = await this.manifest();
       const resource = this.newMarkdown(forest, path, text);
-      await this.files.write(resource.relativePath, text, { createOnly: true });
+      const beforeCommit = extraction ? async () => {
+        const { source, signal } = extraction;
+        signal.throwIfAborted();
+        const current = forest.resources.find(item => item.resourceId === source.resourceId);
+        if (!current || current.deleted || current.relativePath !== source.relativePath || current.kind !== "markdown" ||
+          document(await this.files.read(current.relativePath), "markdown").revision !== source.revision) {
+          throw new Error("The source changed before the Markdown section could be extracted.");
+        }
+        signal.throwIfAborted();
+      } : undefined;
+      await this.files.write(resource.relativePath, text, { createOnly: true, beforeCommit });
       forest.resources.push(resource);
       await this.writeManifest(forest);
       return resource;

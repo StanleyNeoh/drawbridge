@@ -17,3 +17,9 @@ The first note anchors to an exact Markdown quote. The second keeps the excerpt 
 ## Verify the fixture
 
 From `desktop`, run `bun test src/shared/forest-contracts.test.ts`. It reopens the version 1 fixture from a new folder with spaces and Unicode in its name, verifies revisions and quote ranges through both branch jumps, checks the exact mock transcript, and exercises Windows path validation. It also checks the synthetic PDF region shape and the provider fixtures for cited answers, two separate edits, timeouts, and aborting a delayed result.
+
+## Register a node kind
+
+Add the kind and its source context to [nodes/types.ts](nodes/types.ts). Register a definition in [nodes/index.ts](nodes/index.ts) with its supported tools, default context, and prompt instructions. Forest tool preferences are saved by node kind. Existing records without preferences enable each supported tool.
+
+For a new file type, register its path and record kind in the forest contracts and store, add its source reader alongside the [host node modules](../research/nodes), and register its opener with the [workbench](../renderer/workbench/real.ts). Each layer uses the same node kind. The host and renderer share definitions from [shared/nodes](nodes) and [shared/tools](tools). Tool contracts provide validation, prompt text, and documentation. Execution lives in the host's [research tools](../research/tools) and [provider](../providers) modules.

@@ -1,6 +1,8 @@
 import { webUrl, type EvidenceHistory, type EvidenceSource, type WebActivity, type WebPage, type WebToolStatus } from "../shared/forest-contracts";
 import type { HostedContinuation } from "../shared/provider-contracts";
 import { parseHostedResearchResponse } from "../research/prompts/research-reply";
+import type { ToolName } from "../shared/tools";
+import { webSearch } from "../shared/tools/web-search";
 
 type Obj = Record<string, unknown>;
 const object = (value: unknown): Obj => value !== null && typeof value === "object" ? value as Obj : {};
@@ -8,8 +10,7 @@ const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const string = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value : undefined;
 
 export function hostedConfiguration(model: string) {
-  if (model === "deepseek-flash") return { endpoint: "chat/completions", tools: ["deepseek_web_search", "deepseek_read_url"] } as const;
-  if (model === "deepseek-v4-pro") return { endpoint: "responses", tools: ["web_search"] } as const;
+  if (model === "deepseek-flash" || model === "deepseek-v4-pro") return webSearch.configurations[model];
   throw new Error("Unsupported hosted search model");
 }
 
@@ -101,9 +102,9 @@ export function hostedAnswer(data: unknown, endpoint: ReturnType<typeof hostedCo
   return { text, citations, web: { sources, searches, activity } };
 }
 
-export function hostedResearchAnswer(data: unknown, endpoint: HostedContinuation["endpoint"], imageIds: ReadonlySet<string>) {
+export function hostedResearchAnswer(data: unknown, endpoint: HostedContinuation["endpoint"], imageIds: ReadonlySet<string>, tools?: readonly ToolName[]) {
   const answer = hostedAnswer(data, endpoint);
-  const research = parseHostedResearchResponse(answer.text, imageIds);
+  const research = parseHostedResearchResponse(answer.text, imageIds, tools);
   const text = research.answerMarkdown;
   const citations = answer.citations.filter(item => item.claim.to <= text.length);
   const ids = new Set(citations.flatMap(item => item.evidenceIds));

@@ -1,4 +1,10 @@
 import { z } from "zod";
+import { nodeDefinitions } from "../../shared/nodes";
+import type { ChatProviderRequest } from "../../shared/provider-contracts";
+import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
+import { expandSourceContext } from "../../shared/tools/expand-source-context";
+import type { ToolName } from "../../shared/tools";
+import { webSearch } from "../../shared/tools/web-search";
 
 const nonempty = z.string().regex(/\S/);
 const evidenceSchema = z.union([
@@ -6,37 +12,39 @@ const evidenceSchema = z.union([
   z.strictObject({ messageRef: nonempty, quote: nonempty }),
 ]);
 const localCitationSchema = z.strictObject({ answerQuote: nonempty, evidence: z.array(evidenceSchema).min(1) });
-const rangeSchema = z.strictObject({ unit: z.enum(["page", "line"]), from: z.int().positive(), to: z.int().positive() })
-  .refine(range => range.from <= range.to, "Range is reversed");
-const expandSourceContext = z.strictObject({ name: z.literal("expand_source_context"), sourceId: nonempty, range: rangeSchema });
-const researchToolSchema = z.discriminatedUnion("name", [
-  expandSourceContext,
-  z.strictObject({ name: z.literal("create_cheatsheet"), title: nonempty, markdown: nonempty }),
-]);
+const defaultTools = [expandSourceContext.name, createCheatsheet.name, webSearch.name] as const;
 
-const researchResponseSchema = z.strictObject({
-  answerMarkdown: z.string(),
-  localCitations: z.array(localCitationSchema),
-  toolCalls: z.array(researchToolSchema),
-}).superRefine((reply, context) => {
-  const expands = reply.toolCalls.some(call => call.name === "expand_source_context");
-  if (expands && (reply.answerMarkdown !== "" || reply.localCitations.length ||
-    reply.toolCalls.some(call => call.name !== "expand_source_context"))) {
-    context.addIssue({ code: "custom", message: "Context expansion must be a separate reply" });
-  }
-  if (!reply.answerMarkdown.trim() && (!reply.toolCalls.length || reply.localCitations.length)) {
-    context.addIssue({ code: "custom", message: "An answer or tool call is required" });
-  }
-});
+function structuredSchema(tools: readonly ToolName[]) {
+  const toolSchema = z.union([
+    tools.includes(expandSourceContext.name) ? expandSourceContext.schema : z.never(),
+    tools.includes(createCheatsheet.name) ? createCheatsheet.schema : z.never(),
+  ]);
+  return z.strictObject({
+    answerMarkdown: z.string(),
+    localCitations: z.array(localCitationSchema),
+    toolCalls: z.array(toolSchema),
+  }).superRefine((reply, context) => {
+    const expands = reply.toolCalls.some(call => call.name === expandSourceContext.name);
+    if (expands && (reply.answerMarkdown !== "" || reply.localCitations.length ||
+      reply.toolCalls.some(call => call.name !== expandSourceContext.name))) {
+      context.addIssue({ code: "custom", message: "Context expansion must be a separate reply" });
+    }
+    if (!reply.answerMarkdown.trim() && (!reply.toolCalls.length || reply.localCitations.length)) {
+      context.addIssue({ code: "custom", message: "An answer or tool call is required" });
+    }
+  });
+}
 
-export type ResearchResponse = z.infer<typeof researchResponseSchema>;
-export type ResearchToolCall = z.infer<typeof researchToolSchema>;
+export type ResearchResponse = z.infer<ReturnType<typeof structuredSchema>>;
+export type ResearchToolCall = ResearchResponse["toolCalls"][number];
 export type LocalCitation = z.infer<typeof localCitationSchema>;
 
-const hostedMetadataSchema = z.union([
-  z.strictObject({ localCitations: z.array(localCitationSchema), toolCalls: z.array(expandSourceContext).max(0) }),
-  z.strictObject({ localCitations: z.array(localCitationSchema).max(0), toolCalls: z.array(expandSourceContext).min(1) }),
-]);
+function hostedSchema(tools: readonly ToolName[]) {
+  const answer = z.strictObject({ localCitations: z.array(localCitationSchema), toolCalls: z.array(z.never()).max(0) });
+  return tools.includes(expandSourceContext.name)
+    ? z.union([answer, z.strictObject({ localCitations: z.array(localCitationSchema).max(0), toolCalls: z.array(expandSourceContext.schema).min(1) })])
+    : answer;
+}
 
 function validateImageQuotes(citations: LocalCitation[], imageIds: ReadonlySet<string>) {
   for (const { evidence } of citations) {
@@ -48,16 +56,16 @@ function validateImageQuotes(citations: LocalCitation[], imageIds: ReadonlySet<s
   }
 }
 
-export function parseResearchResponse(text: string, imageIds: ReadonlySet<string>): ResearchResponse {
-  const reply = researchResponseSchema.parse(JSON.parse(text));
+export function parseResearchResponse(text: string, imageIds: ReadonlySet<string>, tools: readonly ToolName[] = defaultTools): ResearchResponse {
+  const reply = structuredSchema(tools).parse(JSON.parse(text));
   validateImageQuotes(reply.localCitations, imageIds);
   return reply;
 }
 
-export function parseHostedResearchResponse(text: string, imageIds: ReadonlySet<string>): ResearchResponse {
+export function parseHostedResearchResponse(text: string, imageIds: ReadonlySet<string>, tools: readonly ToolName[] = defaultTools): ResearchResponse {
   const block = /(?:^|\r?\n)<drawbridge>([\s\S]*?)<\/drawbridge>\s*$/.exec(text);
   if (!block) throw new Error("Missing terminal Drawbridge metadata");
-  const reply = hostedMetadataSchema.parse(JSON.parse(block[1]));
+  const reply = hostedSchema(tools).parse(JSON.parse(block[1]));
   const answerMarkdown = text.slice(0, block.index).trimEnd();
   if (Boolean(answerMarkdown.trim()) === Boolean(reply.toolCalls.length)) {
     throw new Error("Return either an answer or a context request");
@@ -93,51 +101,41 @@ or Markdown excerpt, or messageRef for chat history. For each evidence
 item, copy the shortest verbatim quote that supports the claim. Use null
 as a quote only for a supplied image region.`;
 
-const expansionInstructions = `When you need more context from a supplied PDF or Markdown
-source, use expand_source_context with its sourceId and an inclusive,
-one-based range containing unit, from, and to. Use page for PDFs and line
-for Markdown. The from value must be less than or equal to to. Drawbridge
-will return the permitted ranges or explain why they are unavailable.`;
+function structuredEnding(tools: readonly ToolName[]) {
+  const expansion = tools.includes(expandSourceContext.name)
+    ? expandSourceContext.instructions + " For this reply, leave answerMarkdown and localCitations empty."
+    : "";
+  const cheatsheet = tools.includes(createCheatsheet.name) ? createCheatsheet.instructions : "";
+  return [
+    "Return one JSON object matching this schema.\n" + JSON.stringify(z.toJSONSchema(structuredSchema(tools))),
+    "Include answerMarkdown, localCitations, and toolCalls. Use empty arrays when there are no citations or calls.",
+    localCitationInstructions, expansion, cheatsheet,
+    "Example JSON\n" + JSON.stringify(example, null, 2),
+  ].filter(Boolean).join("\n\n");
+}
 
-const structuredEnding = `Return one JSON object matching this schema.
-${JSON.stringify(z.toJSONSchema(researchResponseSchema))}
-Include answerMarkdown, localCitations, and toolCalls. Use empty arrays
-when there are no citations or calls. ${localCitationInstructions}
+function hostedEnding(tools: readonly ToolName[]) {
+  const expansion = tools.includes(expandSourceContext.name)
+    ? expandSourceContext.instructions + " For this reply, return only a <drawbridge> block with expansion calls and an empty localCitations array."
+    : "";
+  return [
+    webSearch.instructions, expansion,
+    `When answering, write the final Markdown followed by a <drawbridge> block on a new line.
+Set toolCalls to an empty array. Include localCitations for claims supported by local evidence,
+or use an empty array. Keep native web citations in the Markdown.`,
+    localCitationInstructions,
+    "Put the <drawbridge> block last, without code fences. Its contents must match this schema.\n" + JSON.stringify(z.toJSONSchema(hostedSchema(tools))),
+    expansion && `Example request for more PDF context\n<drawbridge>\n${JSON.stringify({ localCitations: [], toolCalls: [expandSourceContext.example] })}\n</drawbridge>`,
+  ].filter(Boolean).join("\n\n");
+}
 
-${expansionInstructions} In that reply, include only expansion calls with
-an empty answerMarkdown and an empty localCitations array.
-Use create_cheatsheet with a title and Markdown content in the markdown
-field when Drawbridge asks you to prepare a cheatsheet file. Describe a
-tool action as complete after Drawbridge confirms success.
+export const researchFollowUp = "Use the updated supplied source context and availability above to continue answering the original question.";
 
-Example JSON
-${JSON.stringify(example, null, 2)}`;
-
-const hostedEnding = `Use DeepSeek’s hosted web search when it helps answer the question.
-Attach native web citations to the claims they support. Include a short
-source quote or section heading when you can identify it precisely.
-
-Return exactly one of these two response forms:
-
-1. ${expansionInstructions} For this response, return only a <drawbridge>
-   block containing the expansion calls and an empty localCitations array.
-2. When you can answer the question, write the final Markdown followed by
-   one <drawbridge> block on a new line. Set toolCalls to an empty array.
-   Include localCitations for claims supported by supplied local evidence,
-   or use an empty array. Keep native web citations in the Markdown.
-
-${localCitationInstructions}
-
-Put the <drawbridge> block last, without code fences. Its contents must
-be valid JSON matching this schema:
-${JSON.stringify(z.toJSONSchema(hostedMetadataSchema))}
-
-Example request for more PDF context:
-<drawbridge>
-{"localCitations":[],"toolCalls":[{"name":"expand_source_context","sourceId":"source-1","range":{"unit":"page","from":4,"to":5}}]}
-</drawbridge>`;
-
-export function researchInstructions(mode: "structured" | "hosted") {
-  const ending = mode === "hosted" ? hostedEnding : structuredEnding;
-  return shared + "\n\n" + ending;
+export function researchInstructions(mode: "structured" | "hosted", research?: ChatProviderRequest["research"]) {
+  const tools = research?.tools ?? defaultTools;
+  const source = research && nodeDefinitions[research.source.kind].sourceContext.instructions(research.source);
+  const kind = research && research.kind !== research.source.kind
+    ? nodeDefinitions[research.kind].sourceContext.instructions(nodeDefinitions[research.kind].sourceContext.resolve(undefined, undefined))
+    : undefined;
+  return [shared, kind, source, mode === "hosted" ? hostedEnding(tools) : structuredEnding(tools)].filter(Boolean).join("\n\n");
 }

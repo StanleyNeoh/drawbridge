@@ -108,6 +108,15 @@
   border-right: 1px solid var(--line, #dbe2eb);
   background: var(--canvas);
 }
+.wb-workbench-panel.wb-explorer-panel {
+  --wb-panel-size: clamp(144px, 22vw, 223px);
+  padding: 0;
+}
+.wb-explorer-panel > .wb-overlay-header {
+  padding: 5px 7px;
+  border-bottom: 1px solid var(--line);
+}
+.wb-explorer-panel .wb-explorer { flex: 1 1 0; border-right: 0; }
 
 .wb-tree { display: grid; gap: 3px; --wb-toggle-width: 18px; --wb-kind-width: 50px; }
 .wb-node-head { display: grid; grid-template-columns: var(--wb-toggle-width) minmax(0, 1fr); }
@@ -539,26 +548,6 @@ button.wb-reader-mark { pointer-events: auto; cursor: pointer; }
 .wb-request-inspect { margin-top: 4px; }
 .wb-overlay-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 7px; }
 .wb-overlay-header .wb-bar-title { margin: 0; }
-.wb-floating-window {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  box-sizing: border-box;
-  width: min(680px, 88vw);
-  height: min(540px, 80vh);
-  min-width: min(290px, 90vw);
-  min-height: min(170px, 80vh);
-  max-width: 96vw;
-  max-height: 96vh;
-  resize: both;
-  overflow: hidden;
-  border-radius: 8px;
-  box-shadow: 0 14px 48px rgb(0 0 0 / 25%);
-}
-.wb-floating-window[open] { display: flex; flex-direction: column; }
-.wb-floating-window[data-front] { z-index: 61; }
-.wb-floating-window .wb-overlay-header { flex: none; cursor: grab; touch-action: none; user-select: none; }
-.wb-floating-window .wb-overlay-header:active { cursor: grabbing; }
 .wb-raw-toolbar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .wb-raw-payload { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; user-select: text; }
 .wb-request-dialog summary { cursor: pointer; margin-block: 6px; }

@@ -9,7 +9,8 @@ import { contextKey } from "../workbench/context-menu";
 import { evidencePulseDuration } from "../workbench/evidence-pulse";
 
 export type PdfAnchor = PdfTextAnchorV1 | PdfRegionAnchorV1;
-export type ReaderState = { page: number; zoom: number; bookmarks: number[] };
+type WheelMode = "scroll" | "pages";
+export type ReaderState = { page: number; zoom: number; bookmarks: number[]; wheelMode?: WheelMode };
 export type ReaderMark = { id: string; label: string; anchor: PdfAnchor; unread?:boolean; open(): void };
 type Selection = { anchor: PdfAnchor; capture?: Blob };
 
@@ -44,6 +45,11 @@ export function createReader(options: ReaderOptions) {
   let page = Math.max(1, Math.trunc(options.saved?.page || 1));
   let scale = scales.includes(options.saved?.zoom ?? 0) ? options.saved!.zoom : 1;
   zoom.value = String(scale);
+  const wheelMode = element("select");
+  wheelMode.setAttribute("aria-label", "Mouse wheel behavior");
+  wheelMode.add(new Option("Scroll page", "scroll"));
+  wheelMode.add(new Option("Turn pages", "pages"));
+  wheelMode.value = options.saved?.wheelMode === "pages" ? "pages" : "scroll";
   const bookmarks = new Set((Array.isArray(options.saved?.bookmarks) ? options.saved.bookmarks : []).filter(Number.isSafeInteger));
   const list = element("select");
   list.setAttribute("aria-label", "Bookmarked pages");
@@ -75,7 +81,7 @@ export function createReader(options: ReaderOptions) {
   let draftStart: { x: number; y: number; id: number } | undefined;
   let regionBox: HTMLElement | undefined;
   function say(message: string) { status.textContent = message; status.hidden = !message; }
-  function save() { options.save({ page, zoom: scale, bookmarks: [...bookmarks] }); }
+  function save() { options.save({ page, zoom: scale, bookmarks: [...bookmarks], wheelMode: wheelMode.value as WheelMode }); }
   const prev = iconButton("Previous page", "previous", () => go(page - 1));
   const next = iconButton("Next page", "next", () => go(page + 1));
   const bookmark = iconButton("Bookmark page", "bookmark", () => {
@@ -107,7 +113,7 @@ export function createReader(options: ReaderOptions) {
   }
   const ask = iconButton("Ask about source", "message", () => run(() => options.ask(selected)));
   ask.addEventListener("pointerdown", event => event.preventDefault());
-  bar.append(prev, current, count, next, zoom, bookmark, list, region, ask);
+  bar.append(prev, current, count, next, zoom, bookmark, list, region, ask, wheelMode);
   surface.addEventListener("contextmenu", event => {
     if (event.defaultPrevented) return;
     const saved = event.target instanceof Element ? markedAnchors.get(event.target) : undefined;
@@ -134,11 +140,41 @@ export function createReader(options: ReaderOptions) {
   panel.append(bar, status, scroll);
   list.addEventListener("change", () => { if (list.value) go(Number(list.value)); list.value = ""; });
   current.addEventListener("change", () => go(current.valueAsNumber));
-  zoom.addEventListener("change", () => { scale = Number(zoom.value); save(); void render(); });
+  zoom.addEventListener("change", () => setZoom(Number(zoom.value)));
+  wheelMode.addEventListener("change", save);
+  let wheelDelta = 0;
+  let lastWheel = 0;
+  let lastWheelZoom = false;
+  scroll.addEventListener("wheel", event => {
+    const zooming = event.ctrlKey;
+    if (!event.deltaY || (!zooming && (wheelMode.value !== "pages" || event.shiftKey || event.altKey || event.metaKey))) return;
+    event.preventDefault();
+    if (!pdf) return;
+    const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientHeight : 1);
+    if (event.timeStamp - lastWheel > 150 || zooming !== lastWheelZoom || Math.sign(delta) !== Math.sign(wheelDelta)) wheelDelta = 0;
+    lastWheel = event.timeStamp;
+    lastWheelZoom = zooming;
+    wheelDelta += delta;
+    if (Math.abs(wheelDelta) < 40) return;
+    wheelDelta = 0;
+    const direction = Math.sign(delta);
+    if (zooming) {
+      const step = Math.max(0, Math.min(scales.length - 1, scales.indexOf(scale) - direction));
+      setZoom(scales[step]);
+    } else if (page + direction >= 1 && page + direction <= pdf.numPages) {
+      go(page + direction);
+    }
+  }, { passive: false });
+  function setZoom(value: number) {
+    if (value === scale) return;
+    scale = value;
+    zoom.value = String(scale);
+    save(); void render();
+  }
   function go(number: number) {
     if (!pdf) return;
     const n = Math.min(pdf.numPages, Math.max(1, Math.round(number) || 1));
-    if (n !== page) { selected = undefined; requested = undefined; }
+    if (n !== page) { selected = undefined; requested = undefined; scroll.scrollTo(0, 0); }
     page = n; save(); void render();
   }
   function putMark(rect: { x:number; y:number; width:number; height:number }, entry?: ReaderMark) {

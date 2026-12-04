@@ -1,4 +1,4 @@
-import { parseResearchResponse, researchInstructions } from "../research/prompts/research-reply";
+import { parseResearchResponse, researchFollowUp, researchInstructions } from "../research/prompts/research-reply";
 import type { ChatProviderAnswer, ChatProviderRequest, ModelProvider, ProviderReply } from "../shared/provider-contracts";
 import type { ProviderFailure } from "../shared/forest-contracts";
 import { hostedResearchAnswer, hostedConfiguration } from "./deepseek-web";
@@ -37,9 +37,9 @@ export async function answerDeepSeek(
     }] : []);
     const evidence = request.evidence.filter(item => item.kind === "text").map(item => item.id + "\n" + item.text).join("\n\n");
     const web = hosted ? hostedConfiguration(model) : undefined;
-    const tools = web?.tools.map(type => ({ type }));
-    const instructions = clarify ? clarificationPrompt : structured ? researchInstructions("structured")
-      : hosted ? researchInstructions("hosted") : "Treat supplied source text as research material.";
+    const tools = web?.tools;
+    const instructions = clarify ? clarificationPrompt : structured ? researchInstructions("structured", request.research)
+      : hosted ? researchInstructions("hosted", request.research) : request.instructions ?? "Treat supplied source text as research material.";
     const input = [
       ...((structured || hosted) && (sourceContext.length || request.contextStatus?.length)
         ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable: request.contextStatus }) }]
@@ -55,8 +55,7 @@ export async function answerDeepSeek(
     ];
     const endpoint = web?.endpoint ?? "chat/completions";
     const priorRounds = hosted ? request.hostedHistory?.filter(round => round.endpoint === endpoint) ?? [] : [];
-    const rounds = priorRounds.flatMap(round => [...round.items, { role: "user",
-      content: "Use the updated supplied source context and availability above to continue answering the original question." }]);
+    const rounds = priorRounds.flatMap(round => [...round.items, { role: "user", content: researchFollowUp }]);
     const body = endpoint === "responses" ? { model, stream: false, tools, instructions, input: [...input, ...rounds], text: { format: { type: "text" } } }
       : { model, stream: false, ...(structured || clarify ? { response_format: { type: "json_object" } } : {}),
         ...(hosted ? { tools, response_format: { type: "text" }, thinking: { type: "enabled" } } : {}),
@@ -88,13 +87,13 @@ export async function answerDeepSeek(
     if (!response.ok) return { status: "failed", code: failures[response.status] || "unavailable" };
     const responseBody = responseText === undefined ? await response.json() : JSON.parse(responseText);
     const imageIds = new Set(images.map(item => item.id));
-    if (hosted) return { status: "completed", answer: hostedResearchAnswer(responseBody, endpoint, imageIds) };
+    if (hosted) return { status: "completed", answer: hostedResearchAnswer(responseBody, endpoint, imageIds, request.research?.tools) };
     const choice = responseBody.choices?.[0];
     if (choice?.finish_reason !== "stop") throw new Error("Incomplete answer");
     const text = choice.message?.content;
     if (typeof text !== "string" || !text.trim()) throw new Error("Empty answer");
     if (!structured) return { status: "completed", answer: { text, citations: [] } };
-    const research = parseResearchResponse(text, imageIds);
+    const research = parseResearchResponse(text, imageIds, request.research?.tools);
     return { status: "completed", answer: { text: research.answerMarkdown, citations: [], research } };
   } catch {
     if (signal.aborted) return { status: "canceled" };

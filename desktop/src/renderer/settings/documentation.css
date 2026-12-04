@@ -1,0 +1,26 @@
+.wb-documentation > .wb-panel-content { container-type: inline-size; }
+.wb-documentation-frame { display: grid; grid-template-columns: minmax(8rem, 30%) minmax(0, 1fr); flex: 1; min-height: 0; }
+.wb-documentation-navigation {
+  display: flex; flex-direction: column; gap: 5px; min-height: 0; min-width: 0;
+  padding: 6px; border-inline-end: 1px solid var(--line);
+}
+.wb-documentation-navigation input { width: 100%; }
+.wb-documentation-list { overflow: auto; }
+.wb-documentation-list h3 { margin: 10px 4px 2px; color: var(--muted); font-size: 12px; }
+.db-workbench button.wb-documentation-link {
+  display: block; width: 100%; padding: 4px; border: 0; border-radius: 4px;
+  text-align: start; background: transparent; cursor: pointer; overflow-wrap: anywhere;
+}
+.db-workbench button.wb-documentation-link:is(:hover, [aria-current="page"]) { background: var(--wb-selected); color: var(--accent); }
+.wb-documentation-page { min-width: 0; min-height: 0; overflow: auto; padding: 6px 10px 12px; }
+.wb-documentation-page h3 { margin: 0 0 3px; font-size: 17px; }
+.wb-documentation-page h4 { margin: 18px 0 6px; font-size: 14px; }
+.wb-documentation-page p { margin-block: 8px; white-space: pre-line; overflow-wrap: anywhere; }
+.wb-documentation-page pre {
+  max-width: 100%; margin: 0; padding: 10px; white-space: pre-wrap;
+  overflow-wrap: anywhere; border: 1px solid var(--line); background: var(--canvas);
+}
+@container (max-width: 380px) {
+  .wb-documentation-frame { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(64px, 33%) minmax(0, 1fr); }
+  .wb-documentation-navigation { border-inline-end: 0; border-block-end: 1px solid var(--line); }
+}

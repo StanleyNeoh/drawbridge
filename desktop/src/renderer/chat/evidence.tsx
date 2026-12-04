@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { FileTextIcon, GlobeIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
 import { visiblePassageText, type EvidenceHistory, type EvidenceSource } from "../../shared/forest-contracts";
 import { element } from "../workbench/elements";
-import { floatingWindow } from "../workbench/floating-window";
+import { workbenchPanel } from "../workbench/workbench-panel";
 import type { InlineCitations } from "./inline-citations";
 import "./controls.css";
 
@@ -92,7 +92,7 @@ export function ResearchActivity({ history }: { history?: EvidenceHistory }) {
 
 function showEvidence(root: HTMLElement, sources: EvidenceSource[], openSource: (source: EvidenceSource) => Promise<void>,
   failure?: string) {
-  const { dialog, show } = floatingWindow(root, failure ?? "Citation evidence", "wb-citation-window");
+  const panel = workbenchPanel(root, { title: failure ?? "Citation evidence", className: "wb-citation-window" });
   const content = element("div", "wb-citation-content");
   const status = element("p", "wb-citation-status");
   status.setAttribute("role", "status");
@@ -125,7 +125,7 @@ function showEvidence(root: HTMLElement, sources: EvidenceSource[], openSource: 
         status.textContent = "";
         try {
           await openSource(source);
-          dialog.close();
+          panel.close();
         } catch {
           status.textContent = source.kind === "web" ? "Could not open website" : "Exact location unavailable";
         } finally {
@@ -136,9 +136,9 @@ function showEvidence(root: HTMLElement, sources: EvidenceSource[], openSource: 
     content.append(table);
   }
   content.append(status);
-  dialog.append(content);
-  show();
-  return () => dialog.close();
+  panel.content.append(content);
+  panel.show();
+  return panel.close;
 }
 
 export function AnswerEvidence({ history, text, renderAnswer, openSource }: {
@@ -146,11 +146,14 @@ export function AnswerEvidence({ history, text, renderAnswer, openSource }: {
   openSource(source: EvidenceSource): Promise<void>;
 }) {
   const markers = useMemo(() => orderedEvidence(history, text), [history, text]);
-  const inline = useMemo(() => markers.length ? { original: text, ends: markers.map(marker => marker.to),
+  const inline = useMemo<InlineCitations | undefined>(() => markers.length ? { original: text, ends: markers.map(marker => marker.to),
     destinations: markers.map(({ sources }) => {
-      if (sources.size > 1) return { dialog: true };
+      if (sources.size > 1) {
+        const web = [...sources].filter(source => source.kind === "web").length;
+        return { kind: web === sources.size ? "web" : web ? "mixed" : "local", dialog: true };
+      }
       const [source] = sources;
-      return source.kind === "web" ? { tooltip: source.url } : {};
+      return source.kind === "web" ? { kind: "web", tooltip: source.url } : { kind: "local" };
     }),
   } : undefined, [markers, text]);
   const close = useRef<(() => void) | undefined>(undefined);

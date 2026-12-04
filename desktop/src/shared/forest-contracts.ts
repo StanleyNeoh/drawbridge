@@ -1,3 +1,5 @@
+import type { RootSourceContext, ToolPreferences } from "./nodes";
+
 declare const uuidBrand: unique symbol;
 declare const pathBrand: unique symbol;
 declare const revisionBrand: unique symbol;
@@ -232,6 +234,8 @@ export interface PageWindow { before: number; after: number }
 
 export interface ForestSettings {
   pageWindow?: PageWindow;
+  toolPreferences?: ToolPreferences;
+  sourceContext?: RootSourceContext;
   webSearch: "ask" | "automatic";
   otherResources: "ask" | "allow" | "deny";
   exclusions: SearchExclusions;

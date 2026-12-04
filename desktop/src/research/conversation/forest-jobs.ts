@@ -1,19 +1,27 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   parseDocumentRevision, parseUuid, type ChatAttemptV1, type ChatMessage, type ChatParentV1, type ChatRequestSnapshot,
-  type ChatRecordV1, type ChatTextAnchorV1, type ResourceRecord,
+  type ChatRecordV1, type ResourceRecord,
   type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope,
 } from "../../shared/forest-contracts";
 import type { ChatSummary } from "../../shared/chat-summary";
 import type { HostOperations } from "../../shared/host-contracts";
 import type { ChatProviderRequest, ModelProvider, ProviderMessage } from "../../shared/provider-contracts";
-import { eligible, emptyResearch, focused, maximumContextItems, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
-import type { ResearchToolCall } from "../prompts/research-reply";
+import { eligible, emptyResearch, focused, mayUseFile, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
 import { resolveLocalCitations, validatedCitations, type MessageEvidence } from "../context/citations";
 import { MockProvider } from "../../providers/mock-provider";
-import { cheatsheetContent, cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheatsheet";
+import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheatsheet";
+import { enabledTools, nodeDefinitions } from "../../shared/nodes";
+import { allowsPdfPages } from "../../shared/nodes/pdf";
+import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
+import { expandSourceContext } from "../../shared/tools/expand-source-context";
+import { webSearch } from "../../shared/tools/web-search";
+import { expandContext } from "../tools/expand-source-context";
+import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
+import { conversation, conversationContext } from "../nodes/conversation";
+import { validRange } from "../context/ranges";
 
-interface JobStore extends ResearchStore {
+interface JobStore extends ResearchStore, CheatsheetStore {
   chatSummaries(): Promise<ChatSummary[]>;
   readTree(id: string): Promise<TreeRecordV1>;
   readScreenshot(id: string): Promise<Uint8Array>;
@@ -21,7 +29,6 @@ interface JobStore extends ResearchStore {
   readChat(id: string): Promise<ChatRecordV1>;
   updateChat(id: string, update: (current: ChatRecordV1 | null) => ChatRecordV1): Promise<ChatRecordV1>;
   createChat(record: ChatRecordV1, tree: TreeRecordV1): Promise<ChatRecordV1>;
-  publishCheatsheet(chatId: UUID, attemptId: UUID, path: string, content: string, answer: ChatMessage): Promise<void>;
 }
 
 type Target = HostOperations["chat.ask"]["input"]["target"];
@@ -43,36 +50,6 @@ function inProgress(attempt: ChatAttemptV1) {
   return attempt.status === "queued" || attempt.status === "running";
 }
 
-type HistoryMessage = { role: ProviderMessage["role"]; record: ChatMessage; attempt?: ChatAttemptV1; selection?: ChatTextAnchorV1["text"] };
-
-function conversation(chat: ChatRecordV1, through: UUID, anchor?: ChatTextAnchorV1): HistoryMessage[] {
-  const messages: HistoryMessage[] = [];
-  for (const turn of chat.turns) {
-    const candidates: HistoryMessage[] = [{ role: "user", record: turn.question }];
-    if (turn.attempt.status === "completed") candidates.push({ role: "assistant", record: turn.attempt.answer, attempt: turn.attempt });
-    for (const item of candidates) {
-      const { record } = item;
-      messages.push(item);
-      if (record.id !== through) continue;
-      if (anchor && (anchor.revision !== record.revision || !validRange(record.text, anchor.text))) throw new Error("Branch passage has changed");
-      item.selection = anchor?.text;
-      return messages;
-    }
-  }
-  throw new Error("Referenced message is unavailable");
-}
-
-function validRange(content: string, text: { from: number; to: number; quote: string }) {
-  return Number.isInteger(text.from) && Number.isInteger(text.to) && text.from >= 0 && text.to > text.from
-    && text.to <= content.length && content.slice(text.from, text.to) === text.quote;
-}
-
-function mayUseFile(file: ResourceRecord, forest: Awaited<ReturnType<ResearchStore["readManifest"]>>, tree: TreeRecordV1) {
-  const settings = policy(forest.settings, tree);
-  return eligible(file, settings) && (tree.root.kind !== "chat" && tree.root.resourceId === file.resourceId ||
-    settings.otherResources === "allow" || settings.otherResources === "ask" &&
-    tree.carriedApproval?.resourceIds.includes(file.resourceId) === true);
-}
 
 export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
@@ -205,17 +182,18 @@ export class ForestJobs {
       };
       const command = chat.turns.find(turn => turn.question.id === job.questionId)!.question.text;
       const cheatsheet = isRasterise(command) ? parseRasterise(command) : undefined;
-      if (cheatsheet) request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
-      const answer = (!cheatsheet && this.provider.answerHosted) || this.provider.answer;
+      if (cheatsheet) {
+        if (!request.research.tools.includes(createCheatsheet.name)) throw new Error("Create cheatsheet is disabled in Settings.");
+        request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
+      }
+      const answer = (!cheatsheet && request.research.tools.includes(webSearch.name) && this.provider.answerHosted) || this.provider.answer;
       const reply = await this.answerWithContext(answer, request, research, job, chat.treeId, inspect);
       if (cheatsheet && reply.status === "completed") {
         const calls = reply.answer.research?.toolCalls;
         const call = calls?.length === 1 ? calls[0] : undefined;
-        if (!call || call.name !== "create_cheatsheet") throw new Error("The model did not return a cheatsheet.");
         job.controller.signal.throwIfAborted();
         job.committing = true;
-        await this.store.publishCheatsheet(job.chatId, job.attemptId, cheatsheet.filename,
-          cheatsheetContent(call.title, call.markdown, chat.id), message("Cheatsheet saved."));
+        await publishCheatsheet(this.store, call, job.chatId, job.attemptId, cheatsheet.filename, message("Cheatsheet saved."));
         return;
       }
       if (reply.status === "completed" && !reply.answer.text.trim()) throw new Error("The model did not return an answer.");
@@ -253,7 +231,8 @@ export class ForestJobs {
     }
   }
 
-  private async answerWithContext(answer: ModelProvider["answer"], request: ChatProviderRequest, research: ResearchResult, job: Job, treeId: UUID,
+  private async answerWithContext(answer: ModelProvider["answer"], request: ChatProviderRequest & { research: NonNullable<ChatProviderRequest["research"]> },
+    research: ResearchResult, job: Job, treeId: UUID,
     inspect: NonNullable<Parameters<ModelProvider["answer"]>[2]>) {
     const signal = job.controller.signal;
     const hostedHistory: NonNullable<ChatProviderRequest["hostedHistory"]> = [];
@@ -269,12 +248,14 @@ export class ForestJobs {
         research.history.searches.push(...reply.answer.web.searches);
         (research.history.webActivity ??= []).push(...reply.answer.web.activity);
       }
-      const calls = reply.answer.research?.toolCalls.filter(call => call.name === "expand_source_context") ?? [];
+      const toolCalls = reply.answer.research?.toolCalls ?? [];
+      if (toolCalls.some(call => !request.research.tools.includes(call.name))) throw new Error("The model returned a disabled tool.");
+      const calls = toolCalls.filter(call => call.name === expandSourceContext.name);
       if (!calls.length) return reply;
       if (round === 4) break;
       if (reply.answer.hostedContinuation) hostedHistory.push(reply.answer.hostedContinuation);
       const seen = new Set(research.history.skipped);
-      for (const call of calls.slice(0, 8)) await this.expandContext(research, treeId, call, job);
+      for (const call of calls.slice(0, 8)) await expandContext(this.store, research, treeId, call, signal);
       if (calls.length > 8) seen.add("Only eight source ranges can be requested per reply");
       research.history.skipped = [...new Set([...seen, ...research.history.skipped])];
       await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));
@@ -283,70 +264,27 @@ export class ForestJobs {
     return { status: "failed", code: "unavailable" } as const;
   }
 
-  private async expandContext(research: ResearchResult, treeId: UUID,
-    call: Extract<ResearchToolCall, { name: "expand_source_context" }>, job: Job) {
-    const signal = job.controller.signal;
-    const { unit, from, to } = call.range;
-    const label = `${call.sourceId} ${unit} ${from}–${to}`;
-    const source = research.history.sources.find(item => item.kind === "local" && item.id === call.sourceId);
-    if (source?.kind !== "local" || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 ||
-      to < from || to - from >= (unit === "page" ? 8 : 200) || research.payload.length >= maximumContextItems) {
-      research.history.skipped.push(label + " (outside source scope)");
-      return;
-    }
-    const forest = await this.store.readManifest();
-    const tree = forest.trees.find(item => item.id === treeId);
-    const file = forest.resources.find(item => item.resourceId === source.anchor.source.resourceId && item.revision === source.anchor.revision);
-    if (!tree || !file || !mayUseFile(file, forest, tree) || unit !== (file.kind === "pdf" ? "page" : "line")) {
-      research.history.skipped.push(label + " (source or revision unavailable)");
-      return;
-    }
-    try {
-      const previous = research.history.skipped.length;
-      const supplied = research.payload.length;
-      await retrieve(this.store, research, file, undefined, "resource", "", signal, undefined, 0, call.range);
-      if (research.payload.length === supplied && research.history.skipped.length === previous) {
-        research.history.skipped.push(label + " (already supplied or empty)");
-      }
-      (research.history.toolActivity ??= []).push({ label: `Source context · ${file.relativePath} · ${unit} ${from}–${to}`,
-        status: previous === research.history.skipped.length ? "completed" : "skipped" });
-    } catch {
-      signal.throwIfAborted();
-      research.history.skipped.push(label + " (range unavailable)");
-    }
-  }
-
   private async requestFor(chat: ChatRecordV1, job: Job) {
     const turn = chat.turns.find(item => item.question.id === job.questionId)!;
-    const segments = [{ chat, messages: conversation(chat, job.questionId) }];
-    const visited = new Set([chat.id]);
-    let root = chat;
-    while (root.parent?.kind === "branch") {
-      const anchor = root.parent.anchor;
-      if (visited.has(anchor.chatId)) throw new Error("Invalid branch cycle");
-      visited.add(anchor.chatId);
-      root = await this.store.readChat(anchor.chatId);
-      if (root.treeId !== chat.treeId) throw new Error("Branch is outside this tree");
-      segments.push({ chat: root, messages: conversation(root, anchor.messageId, anchor) });
-    }
     const research = emptyResearch();
-    const anchor = root.parent?.kind === "source" ? root.parent.anchor : undefined;
     const manifest = await this.store.readManifest();
     const tree = manifest.trees.find(tree => tree.id === chat.treeId)!;
+    const { root, history, branched } = await conversationContext(this.store, chat, job.questionId, tree.overrides.sourceContext);
+    const anchor = root.parent?.kind === "source" ? root.parent.anchor : undefined;
+    const kind = chat.parent?.kind === "branch" ? "chat" : tree.root.kind;
+    const source = nodeDefinitions[tree.root.kind].sourceContext.resolve(tree.overrides.sourceContext, manifest.settings.pageWindow);
     const rootId = anchor?.source.resourceId ?? (tree.root.kind === "chat" ? null : tree.root.resourceId);
     const file = manifest.resources.find(record => record.resourceId === rootId);
     if (file && eligible(file, policy(manifest.settings, tree))) {
       try {
-        await retrieve(this.store, research, file, anchor, "resource", turn.question.text, job.controller.signal,
-          manifest.settings.pageWindow ?? { before: 0, after: 0 },
-          turn.sourcePage ?? root.turns[0]?.sourcePage ?? root.turns[0]?.scope?.sourcePage);
+        await retrieve(this.store, research, file, anchor, "resource", turn.question.text, job.controller.signal, undefined,
+          turn.sourcePage ?? root.turns[0]?.sourcePage ?? root.turns[0]?.scope?.sourcePage, undefined, source);
       } catch {
         job.controller.signal.throwIfAborted();
         research.history.skipped.push(file.relativePath + " (unavailable)");
       }
     }
-    const history = segments.reverse().flatMap(segment => segment.messages.map(item => ({ ...item, chatId: segment.chat.id })));
-    if (segments.length > 1) {
+    if (branched) {
       const reused = new Set<string>();
       for (const { attempt } of history) {
         if (!attempt?.evidence) continue;
@@ -359,6 +297,7 @@ export class ForestJobs {
           reused.add(key);
           const file = manifest.resources.find(entry => entry.resourceId === anchor.source.resourceId && entry.revision === anchor.revision);
           if (!file || !mayUseFile(file, manifest, tree)) continue;
+          if (file.resourceId === rootId && "pageIndex" in anchor && !allowsPdfPages(source, anchor.pageIndex + 1)) continue;
           try { await retrieve(this.store, research, file, anchor, "passage", "", job.controller.signal); }
           catch {
             job.controller.signal.throwIfAborted();
@@ -376,7 +315,8 @@ export class ForestJobs {
       const ref = messages[i].messageRef;
       if (ref) refs.set(ref, item);
     }
-    return { request: { messages, evidence: research.payload }, messages: refs, research };
+    return { request: { messages, evidence: research.payload,
+      research: { kind, source, tools: enabledTools(kind, manifest.settings.toolPreferences) } }, messages: refs, research };
   }
 }
 

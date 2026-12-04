@@ -10,6 +10,7 @@ import { emptyResearch, retrieve } from "./source-context";
 import { validatedCitations } from "./citations";
 import type { ChatProviderRequest, ModelProvider } from "../../shared/provider-contracts";
 import { hostedAnswer } from "../../providers/deepseek-web";
+import { parseUuid } from "../../shared/forest-contracts";
 
 async function withStore(fn: (store: ForestStore, root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "drawbridge-evidence-"));
@@ -70,6 +71,40 @@ test("hosted web searches, opened pages and cited sources persist without an app
   });
 });
 
+test("a shared tool can be enabled independently by node kind after reopening", async () => {
+  await withStore(async (store, root) => {
+    const markdown = await store.createMarkdown("research.md", "Source material.");
+    await Promise.all([
+      store.updateResearchSettings(null, { toolPreferences: { markdown: { web_search: false } } }),
+      store.updateResearchSettings(null, { toolPreferences: { chat: { web_search: true } } }),
+      store.updateResearchSettings(null, { toolPreferences: { markdown: { create_cheatsheet: false } } }),
+    ]);
+    const reopened = await ForestStore.open(root);
+    expect((await reopened.readManifest()).settings.toolPreferences).toEqual({
+      markdown: { web_search: false, create_cheatsheet: false },
+      chat: { web_search: true },
+    });
+    const received: Array<{ hosted: boolean; research: ChatProviderRequest["research"] }> = [];
+    function answer(hosted: boolean): ModelProvider["answer"] {
+      return async request => {
+        received.push({ hosted, research: request.research });
+        return { status: "completed", answer: { text: "Answer.", citations: [] } };
+      };
+    }
+    const jobs = new ForestJobs(reopened, { answer: answer(false), answerHosted: answer(true), propose: new MockProvider(0).propose });
+    await jobs.ask(markdown.resourceId, "Summarize the document.");
+    await wait(() => jobs.activeCount === 0);
+    await jobs.ask(null, "Start a conversation.");
+    await wait(() => jobs.activeCount === 0);
+    expect(received[0]).toMatchObject({ hosted: false, research: { kind: "markdown" } });
+    expect(received[0].research?.tools).not.toContain("web_search");
+    expect(received[0].research?.tools).not.toContain("create_cheatsheet");
+    expect(received[1]).toMatchObject({ hosted: true, research: { kind: "chat" } });
+    expect(received[1].research?.tools).toContain("web_search");
+    expect(received[1].research?.tools).toContain("create_cheatsheet");
+  });
+});
+
 test("the reading guide preserves line boundaries for evidence and raw offsets for citations", async () => {
   await withStore(async (store, root) => {
     await copyFile(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(root,"guide.pdf"));
@@ -103,6 +138,14 @@ test("PDF retrieval records exact page spans and distinguishes image-only pages"
     expect(result.history.sources.length).toBeGreaterThan(0);
     expect(result.history.sources[0]).toMatchObject({ kind: "local", anchor: { kind: "pdf-text", pageIndex: 0, revision: file.revision } });
     expect(result.history.skipped.some(line => line.includes("no text layer"))).toBe(true);
+    store.readScreenshot = async () => { throw new Error("Out-of-range screenshot read"); };
+    const restricted = emptyResearch();
+    await retrieve(store, restricted, file, { version: 1, kind: "pdf-region", pageIndex: 0, source: first.anchor.source,
+      revision: file.revision, region: { x: 0, y: 0, width: 1, height: 1 },
+      screenshotId: parseUuid("00000000-0000-4000-8000-000000000001") },
+    "resource", "paper", new AbortController().signal, undefined, 0, undefined, { kind: "pdf", from: 2, to: 2 });
+    expect(restricted.payload).toEqual([]);
+    expect(restricted.history.skipped).toContain("paper.pdf (focus is outside the configured page range)");
     expect(validatedCitations("abc", [
       { claim: { from: 0, to: 3 }, evidenceIds: ["missing"] },
       { claim: { from: 0, to: 4 }, evidenceIds: ["source-1"] },
@@ -110,7 +153,7 @@ test("PDF retrieval records exact page spans and distinguishes image-only pages"
   });
 });
 
-test("anchored Markdown sends a section and expands the original revision by line", async () => {
+test("anchored Markdown sends the focused section and whole file and reports supplied ranges", async () => {
   await withStore(async store => {
     const document = "# Study\n\nInitial claim.\n\nA second paragraph already in scope.\n\n## Results\n\nMeasured rainfall was 24 mm.";
     const file = await store.createMarkdown("rain.md", document);
@@ -137,10 +180,11 @@ test("anchored Markdown sends a section and expands the original revision by lin
     const receipt = await jobs.ask({ kind: "source", anchor }, "How much rainfall was measured?");
     await wait(() => jobs.activeCount === 0);
     expect(requests[0].evidence).toEqual([{ id: "source-1", kind: "text", location: { kind: "markdown", lines: [1, 6] },
-      text: expect.stringContaining("<focus>Initial claim.</focus>\n\nA second paragraph") }]);
-    expect(requests[1].evidence).toEqual([requests[0].evidence[0], { id: "source-2", kind: "text",
-      location: { kind: "markdown", lines: [6, 9] }, text: "\n## Results\n\nMeasured rainfall was 24 mm." }]);
-    expect(requests[1].contextStatus).toHaveLength(3);
+      text: expect.stringContaining("<focus>Initial claim.</focus>\n\nA second paragraph") }, { id: "source-2", kind: "text",
+      location: { kind: "markdown", lines: [1, 9] }, text: document.replace(quote, `<focus>${quote}</focus>`) }]);
+    expect(requests[1].evidence).toEqual(requests[0].evidence);
+    expect(requests[1].contextStatus).toContain("source-1 line 1–9 (already supplied or empty)");
+    expect(requests[1].contextStatus).toHaveLength(4);
     const chat = await store.readChat(receipt.chatId);
     expect(chat.parent).toEqual({ kind: "source", anchor });
     expect(chat.turns[0].attempt).toMatchObject({ status: "completed", answer: { text: "It was 24 mm." } });
@@ -164,7 +208,7 @@ test("context for a long selection retains the heading and bounds the supplied t
   });
 });
 
-test("the hosted answer preserves Unicode and math with its web citation and the expanded local citation", async () => {
+test("the hosted follow-up preserves Unicode and math with web and local citations", async () => {
   await withStore(async store => {
     const file = await store.createMarkdown("mixed.md", "# Prompt\n\nInitial question.\n\n## Result\n\nThe trial yielded 24 mm.");
     let hostedRounds = 0, clarificationCalls = 0;
@@ -184,13 +228,13 @@ test("the hosted answer preserves Unicode and math with its web citation and the
           ] }, web: { sources: [], searches: [{ query: "trial results", status: "completed" }],
             activity: [{ kind: "search", queries: ["trial results"], status: "completed", hits: [] }] } } };
         }
-        expect(request.evidence[1]).toMatchObject({ id: "source-2", text: expect.stringContaining("24 mm.") });
+        expect(request.evidence[0]).toMatchObject({ id: "source-1", text: expect.stringContaining("24 mm.") });
         const start = Array.from(answerText.slice(0, answerText.indexOf("Research"))).length;
         const answer = hostedAnswer({ status: "completed", output: [{ type: "message", role: "assistant", content: [{
           type: "output_text", text: answerText, annotations: [{ type: "url_citation", url: website, start_index: start, end_index: Array.from(answerText).length }],
         }] }] }, "responses");
         return { status: "completed", answer: { ...answer, research: { answerMarkdown: answerText, toolCalls: [], localCitations: [
-          { answerQuote: "The trial yielded $24$ mm.", evidence: [{ sourceId: "source-2", quote: "yielded 24 mm" }] },
+          { answerQuote: "The trial yielded $24$ mm.", evidence: [{ sourceId: "source-1", quote: "yielded 24 mm" }] },
           { answerQuote: "Research continues.", evidence: [{ sourceId: "invented-source", quote: "Initial question." }] },
         ] } } };
       },

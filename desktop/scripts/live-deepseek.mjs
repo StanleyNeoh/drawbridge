@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { _electron } from "playwright-core";
 import { annotate, selectScannedChart } from "./selected-passage.mjs";
+import { openDesktopPanel } from "./workbench-panels.mjs";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,6 +35,7 @@ try {
   await copyFile(path.join(desktop, "fixtures/windows/forest/papers", source), path.join(folder, source));
   const setup = await launch();
   await setup.getByRole("button",{name:"Appearance settings"}).click();
+  await setup.getByRole("button",{name:"Chat model",exact:true}).click();
   await setup.getByLabel("DeepSeek API key").focus();
   await app.evaluate(async ({ BrowserWindow }, file) => {
     const wc = BrowserWindow.getAllWindows()[0].webContents;
@@ -118,9 +120,10 @@ try {
   const citation = answer.getByRole("button", { name: /^Citation / }).first();
   let returned = false;
   if (await citation.count()) {
-    await citation.click();
-    const evidence = page.getByRole("dialog", { name: "Citation evidence", exact: true });
-    if (await evidence.isVisible()) await evidence.getByRole("button", { name: source, exact: true }).first().click();
+    if (await citation.getAttribute("aria-haspopup") === "dialog") {
+      const { panel: evidence } = await openDesktopPanel(app, () => citation.click(), "Citation evidence");
+      await evidence.getByRole("button", { name: source, exact: true }).first().click();
+    } else await citation.click();
     returned = await page.locator(".wb-region-pulsing:visible").first().waitFor({timeout:5000}).then(()=>true,()=>false);
   }
   const correct = answersQuestion(content);

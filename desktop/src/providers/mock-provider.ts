@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { parseUuid, type ChatRequestSnapshot, type ProviderFailure } from "../shared/forest-contracts";
 import type {
   ChatProviderAnswer, ChatProviderRequest, MarkdownProviderAnswer, MarkdownProviderRequest,
@@ -7,6 +8,8 @@ import type {
 import { branchAnswerFixture, markdownEditsFixture } from "../shared/provider-fixtures";
 import mockChatReplies from "./mock-chat-replies.json";
 import { cheatsheetRequestPrefix } from "../research/writing/cheatsheet";
+import { createCheatsheet } from "../shared/tools/create-cheatsheet";
+import { markdownTarget, parseMarkdownEdits } from "../research/writing/edits";
 
 function waitForReply(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -38,6 +41,7 @@ export class MockProvider implements ModelProvider {
     const prompt = instructionOf(request.messages);
     const snapshot: ChatRequestSnapshot = { provider: "mock", prompt, body: {
       messages: request.messages.map(message => ({ ...message })),
+      ...(request.research ? { research: request.research } : {}),
       ...(request.contextStatus?.length ? { contextStatus: [...request.contextStatus] } : {}),
       evidence: request.evidence.map(item => item.kind === "text" ? { ...item } :
         { id: item.id, kind: item.kind, mimeType: item.mimeType, page: item.page, bytes: `[image omitted: ${item.bytes.byteLength} bytes]` }),
@@ -53,7 +57,9 @@ export class MockProvider implements ModelProvider {
     if (signal.aborted) return { status: "canceled" };
     const code = failure(question);
     if (code) return { status: "failed", code };
-    if (JSON.stringify(request) === JSON.stringify(branchAnswerFixture.request)) return structuredClone(branchAnswerFixture.reply);
+    if (JSON.stringify({ messages: request.messages, evidence: request.evidence }) === JSON.stringify(branchAnswerFixture.request)) {
+      return structuredClone(branchAnswerFixture.reply);
+    }
     if (question.startsWith(cheatsheetRequestPrefix)) {
       const title = JSON.parse(question.slice(cheatsheetRequestPrefix.length).split("\n", 1)[0]);
       const terms: string[] = title.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? [];
@@ -64,7 +70,7 @@ export class MockProvider implements ModelProvider {
       const markdown = "## Conversation summary (unverified)\n\n" + (relevant.length ? relevant : sentences).slice(0, 8).map(line => "- " + line).join("\n") +
         (excerpts?.kind === "text" ? "\n\n## Saved source\n\n" + excerpts.text.replace(/<\/?focus>/g, "").split("\n").map(line => "> " + line).join("\n") : "");
       return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations: [],
-        toolCalls: [{ name: "create_cheatsheet", title, markdown }] } } };
+        toolCalls: [{ name: createCheatsheet.name, title, markdown }] } } };
     }
 
     // The persisted transcript keeps retries and reopened conversations deterministic.
@@ -93,14 +99,21 @@ export class MockProvider implements ModelProvider {
     }
 
     const before = request.selection.quote;
-    const from = request.document.text.indexOf(before);
-    const answer: MarkdownProviderAnswer = { text: "Select a unique passage to suggest an edit.", baseRevision: request.document.revision, edits: [] };
+    if (/^(?:(?:please|can you|could you)\s+)?(?:extract|factor out)\b/i.test(instruction) && before.trim()) {
+      const filename = /\b(?:as|to|into)\s+["'`]?(.+?\.(?:markdown|md))["'`]?[.!]?$/i.exec(instruction)?.[1];
+      const heading = /^#{1,6}[ \t]+(.+)$/m.exec(before)?.[1];
+      const slug = heading?.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "extracted-section";
+      const path = filename ?? posix.join(posix.dirname(request.document.relativePath ?? ""), slug + ".md");
+      return parseMarkdownEdits(JSON.stringify([{ kind: "extract", before, path }]), request);
+    }
+    const target = before && markdownTarget(request.document.text, before, undefined, request.selection);
+    const answer: MarkdownProviderAnswer = { text: "Select a passage to suggest an edit.", baseRevision: request.document.revision, edits: [] };
     // A repeatable whole-file request also exercises changes outside the starting selection.
     for (const match of instruction.matchAll(/replace\s+"([^"]+)"\s+with\s+"([^"]*)"/gi)) {
       const [, original, replacement] = match;
-      const start = request.document.text.indexOf(original);
-      if (start < 0 || request.document.text.indexOf(original, start + 1) >= 0) continue;
-      const end = start + original.length;
+      const range = markdownTarget(request.document.text, original, undefined, request.selection);
+      if (!range) continue;
+      const { from: start, to: end } = range;
       if (answer.edits.some(edit => edit.from < end && start < edit.to)) continue;
       answer.edits.push({ id: parseUuid("00000000-0000-4000-8000-" + String(answer.edits.length + 1).padStart(12, "0")),
         from: start, to: end, before: original, replacement });
@@ -109,11 +122,11 @@ export class MockProvider implements ModelProvider {
       answer.text = answer.edits.length ? "Suggested replacements in the current document." : "The requested text has changed.";
       return { status: "completed", answer };
     }
-    if (before && from >= 0 && request.document.text.indexOf(before, from + 1) < 0 && instruction) {
+    if (target && instruction) {
       const digest = createHash("sha256").update(JSON.stringify([answer.baseRevision, before, instruction])).digest("hex");
       const id = parseUuid(`${digest.slice(0, 8)}-${digest.slice(8, 12)}-8${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`);
       answer.text = "Mock suggestion for the selected passage.";
-      answer.edits.push({ id, from, to: from + before.length, before, replacement: before + "\n\n" + instruction });
+      answer.edits.push({ id, ...target, before, replacement: before + "\n\n" + instruction });
     }
     return { status: "completed", answer };
   }

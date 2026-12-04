@@ -7,6 +7,7 @@ import type { ChatProviderRequest } from "../src/shared/provider-contracts";
 import { MockProvider } from "../src/providers/mock-provider";
 import { parseDocumentRevision, type ChatRequestSnapshot } from "../src/shared/forest-contracts";
 import type { ResearchResponse } from "../src/research/prompts/research-reply";
+import { enabledTools, nodeDefinitions, type RootSourceContext } from "../src/shared/nodes";
 
 test("live transport restricts destinations, separates credentials, and validates structured replies", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-"));
@@ -76,7 +77,7 @@ test("live transport restricts destinations, separates credentials, and validate
     const revision = parseDocumentRevision("sha256:" + "a".repeat(64));
     const edit = await settings.provider.propose({
       document: { text: "A round disk.", revision },
-      selection: { quote: "round" },
+      selection: { quote: "round", from: 2, to: 7 },
       messages: [{ role: "user", text: "Use the geometric term." }],
     }, signal);
     expect(edit).toMatchObject({ status: "completed", answer: {
@@ -85,7 +86,7 @@ test("live transport restricts destinations, separates credentials, and validate
     expect(wireBody.messages).toMatchObject([
       { role: "system" }, { role: "user", content: "Source excerpts\ndocument\nA round disk." },
       { role: "user", content: "Use the geometric term." },
-      { role: "user", content: expect.stringContaining("Selected passage: round") },
+      { role: "user", content: 'Selected passage: round\nSelection range: {"from":2,"to":7}' },
     ]);
     writingReply = "circular.";
     expect(await settings.complete("The disk is ")).toBe("circular.");
@@ -182,5 +183,49 @@ test("both configured models use their supported hosted web endpoint and native 
       expect(resolved).toBe('{"matches":[{"citationId":"citation-1","matchId":"match-2"}]}');
       expect(snapshots.at(-1)?.purpose).toBe("citation-resolution");
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("node prompts carry effective scope and omit disabled tools across provider rounds", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-node-prompts-"));
+  const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "test" };
+  const expansion = { answerMarkdown: "", localCitations: [], toolCalls: [
+    { name: "expand_source_context", sourceId: "source-1", range: { unit: "page", from: 2, to: 2 } },
+  ] };
+  let reply: unknown = { answerMarkdown: "Answer.", localCitations: [], toolCalls: [] };
+  let wire: { messages: Array<{ role: string; content: string }> };
+  const settings = modelSettings(dir, new MockProvider(0), storage, async (_url, init) => {
+    wire = JSON.parse(String(init.body));
+    const content = wire.messages[0].content.includes("<drawbridge>") ? `Answer.\n<drawbridge>\n${JSON.stringify({ localCitations: [], toolCalls: [] })}\n</drawbridge>`
+      : JSON.stringify(reply);
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+  });
+  try {
+    settings.configure("deepseek-flash", "test");
+    const signal = new AbortController().signal;
+    const requestFor = (context: RootSourceContext): ChatProviderRequest => ({
+      messages: [{ role: "user", text: "Explain this." }],
+      evidence: [],
+      research: { kind: context.kind, source: nodeDefinitions[context.kind].sourceContext.resolve(context, undefined),
+        tools: enabledTools(context.kind, context.kind === "pdf" ? { pdf: { expand_source_context: false } } : undefined) },
+    });
+    const pdf = requestFor({ kind: "pdf", from: 2, to: 3 });
+    expect(await settings.provider.answer(pdf, signal)).toMatchObject({ status: "completed" });
+    expect(wire!.messages[0].content).toContain("pages 2 through 3, inclusive");
+    expect(wire!.messages[0].content).not.toContain("expand_source_context");
+    reply = expansion;
+    expect(await settings.provider.answer(pdf, signal)).toEqual({ status: "failed", code: "unavailable" });
+    const markdown = requestFor({ kind: "markdown", mode: "whole-file" });
+    expect(await settings.provider.answerHosted!(markdown, signal)).toMatchObject({ status: "completed" });
+    expect(wire!.messages[0].content).toContain("Markdown file as root context");
+    expect(wire!.messages[0].content).toContain("expand_source_context");
+    const chat = requestFor({ kind: "chat", mode: "selected-message" });
+    expect(await settings.provider.answerHosted!(chat, signal)).toMatchObject({ status: "completed" });
+    const instructions = wire!.messages[0].content;
+    expect(instructions).toContain("selected chat bubble");
+    expect(await settings.provider.answerHosted!({ ...chat, hostedHistory: [{ endpoint: "chat/completions",
+      items: [{ role: "assistant", content: "Prior context expansion." }] }] }, signal)).toMatchObject({ status: "completed" });
+    expect(wire!.messages[0].content).toBe(instructions);
+    expect(wire!.messages.at(-1)?.content).toContain("continue answering the original question");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

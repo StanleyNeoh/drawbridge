@@ -14,48 +14,77 @@
     <header class="app-header">
       <button type="button" class="app-icon" id="home" aria-label="Home" data-icon-tooltip="Home"></button>
       <span class="app-name">Drawbridge</span>
+      <button type="button" id="views" hidden popovertarget="views-menu" aria-controls="views-menu" aria-haspopup="menu" aria-expanded="false">Views</button>
+      <div id="views-menu" class="wb-context-menu" popover role="menu" aria-label="Views"></div>
       <button type="button" hidden id="open-forest" class="app-settings app-icon" aria-label="Open forest" data-icon-tooltip="Open forest"></button>
       <button type="button" class="app-settings model-switch" popovertarget="appearance" aria-label="Appearance settings" data-icon-tooltip="Appearance and chat model"><span id="active-model"></span><span aria-hidden="true">⚙</span></button>
-      <div id="appearance" popover>
-        <label for="theme">Color theme</label>
-        <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select>
-        <span role="status" id="theme-status"></span>
-        <form id="model-settings">
-          <label for="chat-model">Chat model</label>
-          <select id="chat-model">
-            <option value="mock">Local mock</option>
-            <option value="deepseek-flash">DeepSeek Flash</option>
-            <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
-          </select>
-          <label for="model-key">DeepSeek API key</label>
-          <input type="password" id="model-key" autocomplete="off" spellcheck="false">
-          <small>DeepSeek receives your question, branch history, and permitted evidence. Flash also accepts selected page images. Edit requests include the active Markdown file.</small>
-          <button type="submit" class="app-icon" aria-label="Save model" data-icon-tooltip="Save model"></button>
-          <output id="model-status"></output>
-        </form>
-        <form id="research-settings" hidden>
-          <strong>Source context</strong>
-          <label>Pages before <input name="before" type="number" min="0" step="1" value="0" required></label>
-          <label>Pages after <input name="after" type="number" min="0" step="1" value="0" required></label>
-          <small>Zero includes the current page. Settings apply to this forest.</small>
-          <button type="submit" class="app-icon" aria-label="Save source context" data-icon-tooltip="Save source context"></button>
-          <output role="status"></output>
-        </form>
+      <button type="button" class="app-icon app-documentation" id="documentation" aria-label="Documentation" data-icon-tooltip="Documentation"></button>
+      <div id="appearance" popover aria-label="Settings">
+        <nav class="settings-navigation" aria-label="Settings pages">
+          <div class="settings-group">
+            <h2>Application</h2>
+            <button type="button" data-settings-page="theme-settings" aria-controls="theme-settings" aria-current="page">Appearance</button>
+          </div>
+          <div class="settings-group">
+            <h2>Research</h2>
+            <button type="button" data-settings-page="provider-settings" aria-controls="provider-settings">Chat model</button>
+            <button type="button" data-settings-page="source-settings" aria-controls="source-settings" hidden>Source context</button>
+          </div>
+          <div class="settings-group" id="settings-tool-navigation" hidden><h2>Tools</h2></div>
+        </nav>
+        <div class="settings-pages">
+          <section class="settings-page" id="theme-settings" aria-labelledby="theme-heading">
+            <h2 id="theme-heading">Appearance</h2>
+            <div><label for="theme">Color theme</label>
+              <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></div>
+            <span role="status" id="theme-status"></span>
+          </section>
+          <section class="settings-page" id="provider-settings" aria-labelledby="provider-heading" hidden>
+            <h2 id="provider-heading">Model settings</h2>
+            <form id="model-settings">
+              <label for="chat-model">Chat model</label>
+              <select id="chat-model">
+                <option value="mock">Local mock</option>
+                <option value="deepseek-flash">DeepSeek Flash</option>
+                <option value="deepseek-v4-pro">DeepSeek V4 Pro</option>
+              </select>
+              <label for="model-key">DeepSeek API key</label>
+              <input type="password" id="model-key" autocomplete="off" spellcheck="false">
+              <small>DeepSeek receives your question, branch history, and permitted evidence. Flash also accepts selected page images. Edit requests include the active Markdown file.</small>
+              <button type="submit" class="app-icon" aria-label="Save model" data-icon-tooltip="Save model"></button>
+              <output id="model-status"></output>
+            </form>
+          </section>
+          <section class="settings-page" id="source-settings" aria-labelledby="source-heading" hidden>
+            <h2 id="source-heading">Source context</h2>
+            <div id="root-source-settings"></div>
+            <form id="research-settings">
+              <h3>Default PDF context</h3>
+              <label>Pages before <input name="before" type="number" min="0" step="1" value="0" required></label>
+              <label>Pages after <input name="after" type="number" min="0" step="1" value="0" required></label>
+              <small>Applies to PDFs that use the current-page window.</small>
+              <button type="submit" class="app-icon" aria-label="Save source context" data-icon-tooltip="Save source context"></button>
+              <output role="status"></output>
+            </form>
+          </section>
+        </div>
       </div>
     </header>
     <main class="app-panels">
       <div id="forest-status" role="status"></div>
-      <section id="welcome" aria-labelledby="welcome-title">
-        <h1 id="welcome-title">Your research workbench</h1>
-        <p>Open a folder of PDFs and Markdown files to start reading.</p>
-        <div class="home-actions">
-          <button type="button" id="choose-folder">Open forest</button>
-          <button type="button" id="example">Open example paper</button>
-        </div>
-        <div id="recent-forest" hidden>
-          <h2>Recent forest</h2>
-          <button type="button" id="resume-forest"></button>
-        </div>
+      <section id="home-workbench" class="app-panel db-workbench">
+        <section id="welcome" aria-labelledby="welcome-title">
+          <h1 id="welcome-title">Your research workbench</h1>
+          <p>Open a folder of PDFs and Markdown files to start reading.</p>
+          <div class="home-actions">
+            <button type="button" id="choose-folder">Open forest</button>
+            <button type="button" id="example">Open example paper</button>
+          </div>
+          <div id="recent-forest" hidden>
+            <h2>Recent forest</h2>
+            <button type="button" id="resume-forest"></button>
+          </div>
+        </section>
       </section>
       <section class="app-panel" id="workbench-panel" aria-label="Workbench" hidden></section>
     </main>

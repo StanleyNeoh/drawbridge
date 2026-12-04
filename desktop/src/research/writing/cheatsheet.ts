@@ -1,4 +1,5 @@
 import { chatLink, parseForestRelativePath, type UUID } from "../../shared/forest-contracts";
+import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
 
 export function parseRasterise(command: string) {
   const match = /^\/rasterise\s+(.+?)\s+as\s+(?:"([^"]+)"|(.+))$/is.exec(command.trim());
@@ -15,7 +16,7 @@ export const cheatsheetRequestPrefix = "Create a Markdown cheatsheet about ";
 
 export function cheatsheetRequest(topic: string) {
   return cheatsheetRequestPrefix + JSON.stringify(topic) +
-    "\nUse the conversation and supplied sources. Return one create_cheatsheet call with its title and Markdown.";
+    "\nUse the conversation and supplied sources. Return one " + createCheatsheet.name + " call with its title and Markdown.";
 }
 
 export function cheatsheetContent(title: string, markdown: string, chatId: UUID) {

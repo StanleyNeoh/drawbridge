@@ -4,3 +4,7 @@ export { MockProvider } from "../providers/mock-provider";
 export { DiscoveryService } from "../research/discovery/service";
 export { modelSettings } from "./model";
 export { webUrl } from "../shared/forest-contracts";
+export { pdfPageCount } from "../research/nodes/pdf";
+export { enabledTools } from "../shared/nodes";
+export { proposeMarkdownEdits } from "../shared/tools/propose-markdown-edits";
+export { markdownSelection, prepareMarkdownTask } from "../research/writing/edits";

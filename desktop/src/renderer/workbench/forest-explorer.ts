@@ -26,7 +26,7 @@ function bindContext(node: HTMLElement, open: (event: MouseEvent) => void) {
 export function drawForestTree(tree: HTMLElement, session: ForestSession, items: Map<string, HTMLButtonElement>, actions: ExplorerActions) {
   const collapsed = new Set(Array.from(tree.querySelectorAll<HTMLElement>("[data-path]")).filter(node =>
     node instanceof HTMLDetailsElement ? !node.open : node.hidden).map(node => node.dataset.path));
-  const focused = Array.from(items).find(([, item]) => item === document.activeElement)?.[0];
+  const focused = Array.from(items).find(([, item]) => item === tree.ownerDocument.activeElement)?.[0];
   const title = element("header", "wb-tree-title");
   title.append(element("h2", undefined, session.name), element("span", "wb-tree-directory", session.directory));
   tree.replaceChildren(title);
