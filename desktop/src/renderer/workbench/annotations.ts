@@ -1,4 +1,4 @@
-import { chatTitle, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
+import { chatTitle, type DeletionPlan, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
 import { button, element } from "./elements";
 import { visiblePassageText, type ChatRecordV1, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import type { ChatSummary } from "../../shared/chat-summary";
@@ -78,13 +78,7 @@ export function showAnnotations(root:HTMLElement, session:ForestSession,
   dialog.append(list); dialog.showModal();
 }
 
-export async function confirmRemoval(root: HTMLElement, session: ForestSession, host: ForestWorkbenchApi,
-  target: DeletionTarget, refresh: () => Promise<void>) {
-  if (!host.planDeletion || !host.confirmDeletion) throw new Error("Deletion is unavailable.");
-  const plan = await host.planDeletion(target);
-  if (!plan.notes.length && !plan.chats.length && !plan.anchors.length) throw new Error("This saved item has already been removed.");
-  if (!root.isConnected) return;
-  const dialog = makeDialog(root, "Confirm deletion");
+export function removalList(session: ForestSession, plan: DeletionPlan) {
   const list = element("ul");
   for (const id of plan.notes) {
     const record = session.notes?.find(note => note.id === id);
@@ -98,6 +92,16 @@ export async function confirmRemoval(root: HTMLElement, session: ForestSession, 
     const anchor = session.anchors?.find(a => a.id === id)?.anchor;
     list.append(element("li", undefined, "Highlight · " + (anchor && "text" in anchor ? visiblePassageText(anchor.text) : "Saved region")));
   }
+  return list;
+}
+
+export async function confirmRemoval(root: HTMLElement, session: ForestSession, host: ForestWorkbenchApi,
+  target: DeletionTarget, refresh: () => Promise<void>) {
+  if (!host.planDeletion || !host.confirmDeletion) throw new Error("Deletion is unavailable.");
+  const plan = await host.planDeletion(target);
+  if (!plan.notes.length && !plan.chats.length && !plan.anchors.length) throw new Error("This saved item has already been removed.");
+  if (!root.isConnected) return;
+  const dialog = makeDialog(root, "Confirm deletion");
   const message = element("p"); message.setAttribute("role", "alert");
   const remove = button("Delete listed items", async () => {
     remove.disabled = true;
@@ -105,5 +109,5 @@ export async function confirmRemoval(root: HTMLElement, session: ForestSession, 
     catch (error) { message.textContent = String(error); remove.disabled = false; }
   });
   const cancel = button("Cancel", () => dialog.close());
-  dialog.append(list, cancel, remove, message); dialog.showModal(); cancel.focus();
+  dialog.append(removalList(session, plan), cancel, remove, message); dialog.showModal(); cancel.focus();
 }

@@ -86,10 +86,10 @@ test("Explorer renames sources in place and deletion preserves research without 
     assert.ok((await readdir(join(root, dirname(target)))).includes("renamed.md"));
   }
   const selected = (await store.readResource(original.resourceId)).resource.relativePath;
-  const prior = await store.fileVersion(selected);
+  const { version: prior } = await store.planEntryDeletion(selected, "file");
   await writeFile(join(root, selected), "Replacement while confirmation is open.");
-  await assert.rejects(store.deleteFile(selected, prior), /file changed/i);
-  await store.deleteFile(selected, await store.fileVersion(selected));
+  await assert.rejects(store.deleteEntry(selected, "file", prior), /file changed/i);
+  await store.deleteEntry(selected, "file", (await store.planEntryDeletion(selected, "file")).version);
   await assert.rejects(readFile(join(root, selected)), { code: "ENOENT" });
   const reopened = await ForestStore.open(root);
   const replacement = await reopened.createMarkdown(selected, "Newly created file.");
@@ -104,14 +104,14 @@ test("interrupted Explorer deletion preserves a replacement at the original path
   const store = await ForestStore.open(root);
   const path = "source.md";
   const original = await store.createMarkdown(path, "Original source.");
-  const version = await store.fileVersion(path);
+  const { version } = await store.planEntryDeletion(path, "file");
   const write = ForestFiles.prototype.write;
   ForestFiles.prototype.write = function (name, ...args) {
     if (this.root === root && name === ".meta/forest.json") return Promise.reject(new Error("Interrupted manifest write"));
     return write.call(this, name, ...args);
   };
   try {
-    await assert.rejects(store.deleteFile(path, version), /Interrupted manifest write/);
+    await assert.rejects(store.deleteEntry(path, "file", version), /Interrupted manifest write/);
   } finally { ForestFiles.prototype.write = write; }
   await assert.rejects(readFile(join(root, path)), { code: "ENOENT" });
   await writeFile(join(root, path), "Replacement source.");
@@ -122,6 +122,48 @@ test("interrupted Explorer deletion preserves a replacement at the original path
   await assert.rejects(reopened.readResource(original.resourceId), /deleted/);
   assert.equal((await reopened.readResource(replacement.resourceId)).content, "Replacement source.");
   assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-file")));
+});
+
+test("folder deletion detects nested edits and recovers while preserving saved research", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  await mkdir(join(root, "readings", "nested"));
+  await mkdir(join(root, "readings-old"));
+  const nested = await store.createMarkdown("readings/nested/source.md", "Nested source.");
+  const adjacent = await store.createMarkdown("readings-old/source.md", "Adjacent source.");
+  const before = await store.explorerSnapshot();
+  const chat = before.chats.find(chat => chat.location.kind === "standalone")!;
+  await store.moveChat(chat.id, "readings/nested");
+  const { version } = await store.planEntryDeletion("readings", "folder");
+  await writeFile(join(root, nested.relativePath), "Changed nested source.");
+  await assert.rejects(store.deleteEntry("readings", "folder", version), /folder changed/i);
+  await assert.rejects(store.deleteEntry(".meta", "folder", version), /invalid forest-relative path/i);
+  assert.equal(await readFile(join(root, nested.relativePath), "utf8"), "Changed nested source.");
+
+  const { version: confirmed } = await store.planEntryDeletion("readings", "folder");
+  const write = ForestFiles.prototype.write;
+  ForestFiles.prototype.write = function (name, ...args) {
+    if (this.root === root && name === ".meta/forest.json") return Promise.reject(new Error("Interrupted manifest write"));
+    return write.call(this, name, ...args);
+  };
+  try {
+    await assert.rejects(store.deleteEntry("readings", "folder", confirmed), /Interrupted manifest write/);
+  } finally { ForestFiles.prototype.write = write; }
+  await assert.rejects(readdir(join(root, "readings")), { code: "ENOENT" });
+  await mkdir(join(root, "readings", "nested"), { recursive: true });
+  await writeFile(join(root, nested.relativePath), "Replacement source.");
+
+  const reopened = await ForestStore.open(root);
+  const after = await reopened.explorerSnapshot();
+  assert.deepEqual(after.chats.find(item => item.id === chat.id)?.location, { kind: "standalone", folder: "" });
+  assert.deepEqual(after.notes, before.notes);
+  assert.deepEqual(after.chats.filter(item => item.id !== chat.id), before.chats.filter(item => item.id !== chat.id));
+  await assert.rejects(reopened.readResource(nested.resourceId), /deleted/);
+  const replacement = after.forest.resources.find(item => item.relativePath === nested.relativePath && !item.deleted)!;
+  assert.notEqual(replacement.resourceId, nested.resourceId);
+  assert.equal((await reopened.readResource(replacement.resourceId)).content, "Replacement source.");
+  assert.equal((await reopened.readResource(adjacent.resourceId)).content, "Adjacent source.");
+  assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-")));
 });
 
 test("the chat index uses summaries on reopen and rebuilds after authoritative changes or damage", async () => {
@@ -387,6 +429,45 @@ test("a truncated manifest is restored with its unreadable bytes preserved", asy
 });
 
 const windowsFixtures = fileURLToPath(new URL("../../fixtures/windows/", import.meta.url));
+test("PDF deletion rejects a stale conversation preview and replays after partial removal", async () => {
+  const { root } = await temporary();
+  const path = "paper.pdf";
+  await cp(join(windowsFixtures, "faults/two-columns.replacement.pdf"), join(root, path));
+  const store = await ForestStore.open(root);
+  const historical = (await store.snapshot()).forest.resources.find(file => file.relativePath === path)!;
+  await cp(join(windowsFixtures, "forest/papers/two-columns.pdf"), join(root, path));
+  const before = await store.snapshot();
+  const source = before.forest.resources.find(file => file.relativePath === path && file.resourceId !== historical.resourceId)!;
+  const anchor = {
+    version: 1 as const, kind: "pdf-text" as const, source: { ...source, kind: "pdf" as const }, revision: source.revision,
+    pageIndex: 0, extractionVersion: "test-v1", text: { from: 0, to: 4, quote: "Keep", prefix: "", suffix: "" },
+  };
+  const parent = { kind: "source" as const, anchor };
+  await store.updateChat(before.chats[0].id, () => ({ ...before.chats[0], parent }));
+  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], parent: { ...parent,
+    anchor: { ...anchor, revision: historical.revision, source: { ...historical, kind: "pdf" } } } }));
+  const prior = await store.planEntryDeletion(path, "file");
+  assert.deepEqual(prior.research?.chats, before.chats.slice(0, 3).map(chat => chat.id));
+  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], parent }));
+  await assert.rejects(store.deleteEntry(path, "file", prior.version), /linked research changed/);
+  assert.equal((await store.snapshot()).chats.length, 5);
+  const confirmed = await store.planEntryDeletion(path, "file");
+  assert.deepEqual(confirmed.research?.chats, before.chats.slice(0, 4).map(chat => chat.id));
+
+  const remove = ForestFiles.prototype.remove;
+  ForestFiles.prototype.remove = function (name) {
+    if (this.root === root && name === `.chats/${before.chats[1].id}.json`) return Promise.reject(new Error("Interrupted chat removal"));
+    return remove.call(this, name);
+  };
+  try {
+    await assert.rejects(store.deleteEntry(path, "file", confirmed.version), /Interrupted chat removal/);
+  } finally { ForestFiles.prototype.remove = remove; }
+  await assert.rejects(readFile(join(root, path)), { code: "ENOENT" });
+  const reopened = await ForestStore.open(root);
+  assert.deepEqual((await reopened.snapshot()).chats, before.chats.slice(4));
+  assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-file")));
+});
+
 test("linked deletion previews distinct descendants, rejects stale confirmation and preserves unrelated conversations", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);

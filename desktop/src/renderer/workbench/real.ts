@@ -6,7 +6,7 @@ import type { ChatSummary } from "../../shared/chat-summary";
 import { button, element, iconButton, labelIconButton } from "./elements";
 import type { PanelContent } from "./panels";
 import { createReader, type ReaderState, type ReaderMark } from "../reader/reader";
-import { anchorKey, chatDetails, confirmRemoval, makeDialog, showAnnotations } from "./annotations";
+import { anchorKey, chatDetails, confirmRemoval, makeDialog, removalList, showAnnotations } from "./annotations";
 import { drawForestTree, explorerMoves, type ExplorerTarget } from "./forest-explorer";
 import { contextKey, contextMenu, contextPoint, type ContextAction } from "./context-menu";
 import { visiblePassageText, type DeletionTarget } from "../../shared/forest-contracts";
@@ -178,13 +178,13 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     if (!target) items.push({ label: "New chat", run: () => open(newChat) });
     else if (target.kind === "folder") items.push({
       label: target.folder.open ? "Collapse folder" : "Expand folder", run: () => { target.folder.open = !target.folder.open; },
-    });
+    }, entryDeleteAction(target));
     else if (target.kind === "file") {
       const id = target.id;
       if (id && session.availableResourceIds.includes(id)) items.push({ label: "Open file", run: () => open(id) });
       if (!id || session.availableResourceIds.includes(id)) {
         items.push({ label: "Rename file", run: () => nameExplorerItem(destination, "file", target.path) },
-          { label: "Delete file", run: () => { void confirmFileDeletion(target).catch(reason => report(fileActionError(reason))); } });
+          entryDeleteAction(target));
       }
     } else items.push(...removalActions(target));
     showMenu(explorer, event, "Explorer actions", items);
@@ -236,30 +236,46 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       name.setSelectionRange(0, extension > 0 ? extension : name.value.length);
     }
   }
-  async function confirmFileDeletion(target: Extract<ExplorerTarget, { kind: "file" }>) {
-    await Promise.all([...pendingWrites]);
-    if (target.id && unsaved.has(target.id)) throw new Error("Save your Markdown changes before deleting the file.");
-    const version = await host.fileVersion(target.path);
-    if (!workspace.isConnected) return;
-    const dialog = makeDialog(workspace, "Delete file");
-    const error = element("p");
-    error.setAttribute("role", "alert");
-    const cancel = button("Cancel", () => dialog.close());
-    const removeFile = button("Delete file", async () => {
-      removeFile.disabled = cancel.disabled = true;
-      try {
-        await host.deleteFile(target.path, version);
-        dialog.close();
-        await update();
-      } catch (reason) {
-        if (dialog.open) { error.textContent = fileActionError(reason); cancel.disabled = false; cancel.focus(); }
-        else report(fileActionError(reason));
+  function entryDeleteAction(target: Extract<ExplorerTarget, { kind: "file" | "folder" }>): ContextAction {
+    const { path, kind } = target;
+    const label = "Delete " + kind;
+    async function checkEdits() {
+      await Promise.all([...pendingWrites]);
+      const pending = target.kind === "file" ? target.id && unsaved.has(target.id) :
+        session.forest.resources.some(file => unsaved.has(file.resourceId) && file.relativePath.toLowerCase().startsWith(path.toLowerCase() + "/"));
+      if (pending) throw new Error(`Save your Markdown changes before deleting the ${kind}.`);
+    }
+    async function confirm() {
+      await checkEdits();
+      const { version, research } = await host.planEntryDeletion(path, kind);
+      if (!workspace.isConnected) return;
+      const dialog = makeDialog(workspace, label);
+      dialog.append(element("p", undefined, path));
+      if (kind === "folder") dialog.append(element("p", undefined, "This permanently deletes the folder, its files, and its subfolders."));
+      if (research?.chats.length) {
+        dialog.append(element("p", undefined, "Deleting this PDF also deletes the following saved research."), removalList(session, research));
       }
-    });
-    dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
-    dialog.append(element("p", undefined, target.path), error, cancel, removeFile);
-    dialog.showModal();
-    cancel.focus();
+      const error = element("p");
+      error.setAttribute("role", "alert");
+      const cancel = button("Cancel", () => dialog.close());
+      const remove = button(label, async () => {
+        remove.disabled = cancel.disabled = true;
+        try {
+          await checkEdits();
+          await host.deleteEntry(path, kind, version);
+          dialog.close();
+          await update();
+        } catch (reason) {
+          if (dialog.open) { error.textContent = fileActionError(reason); cancel.disabled = false; cancel.focus(); }
+          else report(fileActionError(reason));
+        }
+      });
+      dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
+      dialog.append(error, cancel, remove);
+      dialog.showModal();
+      cancel.focus();
+    }
+    return { label, run: () => { void confirm().catch(reason => report(fileActionError(reason))); } };
   }
   explorer.addEventListener("contextmenu", event => explorerContext(event));
   explorer.addEventListener("keydown", event => {

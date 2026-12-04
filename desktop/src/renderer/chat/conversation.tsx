@@ -41,8 +41,8 @@ export interface ForestSession {
 export interface ForestWorkbenchApi {
   moveEntry(path: string, folder: string, kind: "file" | "folder"): Promise<void>;
   renameFile(path: string, name: string): Promise<void>;
-  fileVersion(path: string): Promise<string>;
-  deleteFile(path: string, version: string): Promise<void>;
+  planEntryDeletion(path: string, kind: "file" | "folder"): Promise<{ version: string; research?: DeletionPlan }>;
+  deleteEntry(path: string, kind: "file" | "folder", version: string): Promise<void>;
   moveChat(id: string, folder: string): Promise<void>;
   createEntry(folder: string, name: string, kind: "file" | "folder"): Promise<void>;
   readChat(id: string): Promise<ChatRecordV1>;

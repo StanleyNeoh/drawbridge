@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rename, rm, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export function missing(error: unknown) {
@@ -100,4 +100,11 @@ export class ForestFiles {
   }
 
   async remove(name: string) { await unlink(await this.resolvePath(name)); }
+
+  async removeStagedFolder(name: string) {
+    if (!/^\.meta\/delete-folder-[0-9a-f-]{36}\.tmp$/.test(name)) throw new Error("Invalid staged folder path");
+    const path = await this.resolvePath(name);
+    if (!(await lstat(path)).isDirectory()) throw new Error("Expected a staged folder");
+    await rm(path, { recursive: true });
+  }
 }

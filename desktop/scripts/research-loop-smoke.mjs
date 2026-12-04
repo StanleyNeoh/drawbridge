@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, realpathSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -152,12 +153,66 @@ async function verifyBackground(page) {
   assert.equal(await unread.count(),0);
 
 }
+function seedPdfDeletion() {
+  const portable = path.join(desktop, "fixtures/portable-forest");
+  for (const dir of [".meta", ".chats"]) cpSync(path.join(portable, dir), path.join(folder, dir), { recursive: true });
+  const relativePath = "papers/two-columns.pdf";
+  const pdfPath = path.join(folder, relativePath);
+  const revision = "sha256:" + createHash("sha256").update(readFileSync(pdfPath)).digest("hex");
+  const source = { kind: "pdf", resourceId: "10000000-0000-4000-8000-000000000004", relativePath, revision };
+  const manifestPath = path.join(folder, ".meta", "forest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.resources.push(source);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const chatFolder = path.join(folder, ".chats");
+  const affected = readdirSync(chatFolder).sort().slice(0, 4).map((name, index) => {
+    const file = path.join(chatFolder, name);
+    const record = JSON.parse(readFileSync(file, "utf8"));
+    if (index === 0 || index === 3) {
+      const from = index * 4;
+      record.parent = { kind: "source", anchor: { version: 1, kind: "pdf-text", source, revision,
+        pageIndex: 0, extractionVersion: "test-v1", text: { from, to: from + 4, quote: "Keep", prefix: "", suffix: "" } } };
+    }
+    record.label = `PDF deletion fixture ${index + 1}`;
+    writeFileSync(file, JSON.stringify(record));
+    return { file, title: record.label };
+  });
+  return { pdfPath, affected, chatFolder };
+}
 try {
+  const pdfDeletion = process.argv.includes("--pdf-deletion") ? seedPdfDeletion() : undefined;
   let page = await launch();
   await app.evaluate(({dialog}, root) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[root]}); }, folder);
   await button(page,"Open forest").click();
   await button(page,"two-columns.pdf").click();
-  if (process.argv.includes("--icon-tooltips")) {
+  if (pdfDeletion) {
+    const { pdfPath, affected, chatFolder } = pdfDeletion;
+    const navigation = page.getByRole("navigation", { name: "Research forest" });
+    const pdfItem = button(navigation, "two-columns.pdf");
+    const deleteDialog = page.getByRole("dialog", { name: "Delete file" });
+    async function preview() {
+      await pdfItem.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Delete file", exact: true }).click();
+      for (const chat of affected) await deleteDialog.getByText("Conversation · " + chat.title, { exact: true }).waitFor();
+    }
+    await preview();
+    await button(deleteDialog, "Cancel").click();
+    assert.ok(existsSync(pdfPath) && affected.every(chat => existsSync(chat.file)));
+    await preview();
+    await button(deleteDialog, "Delete file").click();
+    await pdfItem.waitFor({ state: "detached" });
+    assert.ok(!existsSync(pdfPath) && affected.every(chat => !existsSync(chat.file)));
+    await app.close(); app = undefined;
+    page = await launch();
+    await page.locator("#resume-forest").click();
+    const reopened = page.getByRole("navigation", { name: "Research forest" });
+    await reopened.waitFor();
+    for (const title of ["two-columns.pdf", ...affected.map(chat => chat.title)]) assert.equal(await button(reopened, title).count(), 0);
+    assert.equal(readdirSync(chatFolder).length, 1);
+    assert.deepEqual(errors, []);
+    console.log("PDF deletion preview, cancellation, anchored conversations, and reopening passed.",
+      await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })));
+  } else if (process.argv.includes("--icon-tooltips")) {
     await button(page, "Ask about source").waitFor();
     await verifyIconTooltips(page);
     console.log("Icon tooltip hover, keyboard focus, toggle labels, and modal controls passed.");

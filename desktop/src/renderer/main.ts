@@ -22,8 +22,8 @@ declare global {
       search: Scoped<ForestApi["search"]>;
       moveEntry: Scoped<ForestApi["moveEntry"]>;
       renameFile: Scoped<ForestApi["renameFile"]>;
-      fileVersion: Scoped<ForestApi["fileVersion"]>;
-      deleteFile: Scoped<ForestApi["deleteFile"]>;
+      planEntryDeletion: Scoped<ForestApi["planEntryDeletion"]>;
+      deleteEntry: Scoped<ForestApi["deleteEntry"]>;
       moveChat: Scoped<ForestApi["moveChat"]>;
       createEntry: Scoped<ForestApi["createEntry"]>;
       ask: Scoped<ForestApi["ask"]>;
@@ -85,8 +85,8 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       refresh: () => host.refreshForest(id),
       moveEntry: (...args) => host.moveEntry(id, ...args),
       renameFile: (...args) => host.renameFile(id, ...args),
-      fileVersion: path => host.fileVersion(id, path),
-      deleteFile: (...args) => host.deleteFile(id, ...args),
+      planEntryDeletion: (...args) => host.planEntryDeletion(id, ...args),
+      deleteEntry: (...args) => host.deleteEntry(id, ...args),
       moveChat: (...args) => host.moveChat(id, ...args),
       createEntry: (...args) => host.createEntry(id, ...args),
       complete: prefix => host.complete(id, prefix),

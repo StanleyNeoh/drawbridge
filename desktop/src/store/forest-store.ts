@@ -9,7 +9,7 @@ import {
 import { ForestFiles, missing } from "./files";
 import * as records from "./records";
 import { reconcile, type ObservedResource } from "./resources";
-import { beginRemoval, deletionPlan, locationKey, recoverRemoval, type DeletionPlan } from "./deletion";
+import { beginRemoval, deletionPlan, locationKey, recoverRemoval, removalEntries, removeRecords, type DeletionPlan, type EntryDeletionPreview } from "./deletion";
 import { atOrBelow, explorerPath, movedPath, moveJournal, movePlan, refreshAnchorPath, refreshChatPaths } from "./relocation";
 import { ChatIndex } from "./chat-index";
 
@@ -17,7 +17,8 @@ const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
 const transactionPath = ".meta/create-chat.pending.json";
 const cheatsheetJournal = ".meta/create-cheatsheet.pending.json";
-const fileDeletionJournal = ".meta/delete-file.pending.json";
+// Retain the journal path and file record format for pending deletions from older versions.
+const entryDeletionJournal = ".meta/delete-file.pending.json";
 type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage; finishedAt: string };
 const pending = new Map<string, Promise<unknown>>();
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
@@ -91,7 +92,7 @@ export class ForestStore {
       await store.recoverChatCreation();
       await recoverRemoval(files, store.removeDeletedRoots);
     });
-    await store.serial(async () => { await store.recoverMove(); await store.recoverCheatsheet(); await store.recoverFileDeletion(); });
+    await store.serial(async () => { await store.recoverMove(); await store.recoverCheatsheet(); await store.recoverEntryDeletion(); });
     store.readyForRecovery = true;
     return store;
   }
@@ -99,7 +100,7 @@ export class ForestStore {
   private async serial<T>(fn: () => Promise<T>): Promise<T> {
     const key = process.platform === "win32" ? this.files.root.toLowerCase() : this.files.root;
     const next = (pending.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-      if (this.readyForRecovery) { await this.recoverMove(); await this.recoverCheatsheet(); await this.recoverFileDeletion(); }
+      if (this.readyForRecovery) { await this.recoverMove(); await this.recoverCheatsheet(); await this.recoverEntryDeletion(); }
       return fn();
     });
     pending.set(key, next);
@@ -190,54 +191,92 @@ export class ForestStore {
     await this.recoverMove();
   }
 
-  fileVersion(value: unknown) {
-    return this.serial(() => this.readFileVersion(explorerPath(value)));
+  planEntryDeletion(value: unknown, kind: "file" | "folder"): Promise<EntryDeletionPreview> {
+    return this.serial(async () => (await this.entryDeletion(explorerPath(value), kind)).preview);
   }
 
-  private async readFileVersion(path: string) {
-    const file = await this.files.stat(path);
-    if (!file.isFile()) throw new Error("The selected item is not a file");
-    return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(":");
+  private async entryDeletion(path: string, kind: "file" | "folder") {
+    const version = await this.readEntryVersion(path, kind);
+    const forest = await this.manifest();
+    const resources = forest.resources.filter(file => !file.deleted && atOrBelow(file.relativePath, path));
+    const pdfs = kind === "file" ? resources.filter(file => file.kind === "pdf" && atOrBelow(path, file.relativePath)) : [];
+    // A replaced PDF can leave multiple resource IDs at the same path.
+    const revision = pdfs.length ? document(await this.files.read(path), "pdf").revision : undefined;
+    const pdf = pdfs.find(file => file.revision === revision);
+    const research = pdf ? await this.linkedRecords({ kind: "pdf-file", id: pdf.resourceId }) : undefined;
+    const preview = { version: research ? `${version}:${research.revision}` : version, research };
+    return { forest, resources, version, preview };
   }
 
-  deleteFile(value: unknown, expectedVersion: unknown) {
+  private async readEntryVersion(path: string, kind: "file" | "folder") {
+    if (kind !== "file" && kind !== "folder") throw new Error("Invalid item type");
+    const entry = await this.files.stat(path);
+    const stamp = (stat: typeof entry) => [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    if (kind === "file") {
+      if (!entry.isFile()) throw new Error("The selected item is not a file");
+      return stamp(entry);
+    }
+    if (!entry.isDirectory()) throw new Error("The selected item is not a folder");
+    const digest = createHash("sha256").update(stamp(entry));
+    const visit = async (folder: string) => {
+      const names = (await this.files.entries(folder)).map(entry => entry.name).sort();
+      for (const name of names) {
+        const child = explorerPath(`${folder}/${name}`);
+        const stat = await this.files.stat(child);
+        digest.update(JSON.stringify([child, stamp(stat)]));
+        if (stat.isDirectory()) await visit(child);
+      }
+    };
+    try { await visit(path); }
+    catch (error) { if (missing(error)) throw new Error("The folder changed. Review the deletion again."); throw error; }
+    return digest.digest("hex");
+  }
+
+  deleteEntry(value: unknown, kind: "file" | "folder", expectedVersion: unknown) {
     return this.serial(async () => {
       const path = explorerPath(value);
-      if (expectedVersion !== await this.readFileVersion(path)) throw new Error("The file changed. Review the deletion again.");
-      const forest = await this.manifest();
-      const resourceIds = forest.resources.filter(file => !file.deleted && atOrBelow(file.relativePath, path))
-        .map(file => file.resourceId);
-      await this.files.write(fileDeletionJournal, json({ path, version: expectedVersion, resourceIds, stagedId: uuid() }));
-      await this.recoverFileDeletion(true);
+      const { version, preview, forest, resources } = await this.entryDeletion(path, kind);
+      if (expectedVersion !== preview.version) throw new Error(`The ${kind} changed or its linked research changed. Review the deletion again.`);
+      const research = preview.research && await removalEntries(this.files, preview.research);
+      const resourceIds = resources.map(file => file.resourceId);
+      const chatIds = kind === "folder" ? (await this.chatIndex.list(forest))
+        .filter(chat => chat.location.kind === "standalone" && atOrBelow(chat.location.folder, path))
+        .map(chat => chat.id) : [];
+      await this.files.write(entryDeletionJournal, json({ path, kind, version, resourceIds, chatIds, research, stagedId: uuid() }));
+      await this.recoverEntryDeletion(true);
     });
   }
 
-  private async recoverFileDeletion(confirming = false) {
-    let plan: { path: unknown; version: unknown; resourceIds: unknown; stagedId: unknown };
-    try { plan = await this.jsonFile(fileDeletionJournal) as typeof plan; }
+  private async recoverEntryDeletion(confirming = false) {
+    let plan: { path: unknown; kind?: unknown; version: unknown; resourceIds: unknown; chatIds?: unknown; research?: unknown; stagedId: unknown };
+    try { plan = await this.jsonFile(entryDeletionJournal) as typeof plan; }
     catch (error) { if (missing(error)) return; throw error; }
     const path = explorerPath(plan.path);
-    const staged = `.meta/delete-file-${parseUuid(plan.stagedId)}.tmp`;
-    if (typeof plan.version !== "string" || !Array.isArray(plan.resourceIds)) throw new Error("Invalid pending file deletion");
+    const kind = plan.kind ?? "file";
+    const chatIds = plan.chatIds ?? [];
+    if ((kind !== "file" && kind !== "folder") || typeof plan.version !== "string" ||
+      !Array.isArray(plan.resourceIds) || !Array.isArray(chatIds)) throw new Error("Invalid pending Explorer deletion");
+    const staged = `.meta/delete-${kind}-${parseUuid(plan.stagedId)}.tmp`;
     const ids = new Set(plan.resourceIds.map(parseUuid));
-    // The staged file distinguishes a completed move from a pre-move conflict.
+    const chats = chatIds.map(parseUuid);
+    // The staged entry distinguishes a completed move from a pre-move conflict.
     // Keep it until the manifest records the deletion, even if the path is reused.
     if (!await this.entryExists(staged)) {
-      const version = await this.readFileVersion(path).catch(async error => {
+      const version = await this.readEntryVersion(path, kind).catch(async error => {
         if (missing(error)) return undefined;
-        await this.files.remove(fileDeletionJournal);
+        await this.files.remove(entryDeletionJournal);
         throw error;
       });
       if (version !== undefined && version !== plan.version) {
-        await this.files.remove(fileDeletionJournal);
-        if (confirming) throw new Error("The file changed. Review the deletion again.");
+        await this.files.remove(entryDeletionJournal);
+        if (confirming) throw new Error(`The ${kind} changed. Review the deletion again.`);
         return;
       }
       try {
         if (version !== undefined) await this.files.move(path, staged);
       } catch (error) {
         if (!missing(error)) {
-          await this.files.remove(fileDeletionJournal);
+          await this.files.remove(entryDeletionJournal);
           throw error;
         }
       }
@@ -249,8 +288,19 @@ export class ForestStore {
       }
       await this.writeManifest(forest);
     }
-    try { await this.files.remove(staged); } catch (error) { if (!missing(error)) throw error; }
-    await this.files.remove(fileDeletionJournal);
+    if (plan.research !== undefined) await removeRecords(this.files, plan.research, this.removeDeletedRoots);
+    for (const id of chats) {
+      const chat = await this.readChat(id).catch(error => { if (!missing(error)) throw error; });
+      if (chat?.folder && atOrBelow(chat.folder, path)) {
+        delete chat.folder;
+        await this.files.write(`.chats/${id}.json`, json(chat));
+      }
+    }
+    try {
+      if (kind === "folder") await this.files.removeStagedFolder(staged);
+      else await this.files.remove(staged);
+    } catch (error) { if (!missing(error)) throw error; }
+    await this.files.remove(entryDeletionJournal);
   }
 
   moveChat(id: string, destination: unknown) {
@@ -586,11 +636,15 @@ export class ForestStore {
   private async affectedRecords(value: DeletionTarget) {
     const target = value && (value.kind === "conversation" || value.kind === "note" || value.kind === "highlight")
       ? { kind: value.kind, id: parseUuid(value.id) } : records.anchor(value);
+    return this.linkedRecords(target);
+  }
+
+  private async linkedRecords(target: Parameters<typeof deletionPlan>[0]) {
     const warnings: string[] = [];
     const chats = await this.gather(".chats", records.chat, warnings);
     const notes = await this.gather(".meta/notes", records.note, warnings);
     const anchors = await this.gather(".meta/anchors", standaloneAnchor, warnings);
-    if (warnings.length) throw new Error("Resolve unreadable research records before removing a linked highlight.");
+    if (warnings.length) throw new Error("Resolve unreadable research records before deleting linked research.");
     return deletionPlan(target, chats, notes, anchors);
   }
 
