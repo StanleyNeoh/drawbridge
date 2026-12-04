@@ -55,6 +55,27 @@ test("changing an Anchor within the same Parent validates the location and prese
   assert.deepEqual((await store.readChat(chat.id)).reference, { parent: change.parent, anchor });
 });
 
+test("a PDF text destination validates its saved offset and page before changing Parent", async () => {
+  const { root } = await temporary();
+  await cp(fileURLToPath(new URL("../../assets/Returning to a source.pdf", import.meta.url)), join(root, "Guide.pdf"));
+  const store = await ForestStore.open(root);
+  const snapshot = await store.snapshot();
+  const file = snapshot.forest.resources.find(file => file.relativePath === "Guide.pdf")!;
+  const { id } = snapshot.chats[0];
+  const quote = "DRAWBRIDGE / READING METHODS";
+  const change = {
+    node: { kind: "chat", id },
+    parent: { kind: "pdf", id: file.resourceId },
+    anchor: { version: 1, kind: "pdf-text", revision: file.revision, source: {
+      kind: "pdf", resourceId: file.resourceId, relativePath: file.relativePath,
+    }, pageIndex: 0, extractionVersion: "pdfjs-textlayer-v1", text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } },
+  } as const;
+  const preview = await store.previewParentChange(change);
+  await assert.rejects(store.confirmParentChange({ ...change, anchor: { ...change.anchor, pageIndex: 99 } }, preview.version), /Anchor/);
+  await store.confirmParentChange(change, preview.version);
+  assert.deepEqual((await store.readChat(id)).reference, { parent: change.parent, anchor: change.anchor });
+});
+
 test("changing a Conversation's Parent preserves its research and updates linked deletion after reopen", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);
