@@ -14,6 +14,14 @@ const ocrResult = z.object({ object: z.literal("ocr.result"), pages: z.array(z.o
 const transcript = z.object({ text: z.string(), request_id: z.string() });
 
 type Source = { path: string } | { bytes: Uint8Array; name: string };
+export type SpeechSocketConnect = (url: URL, protocols: string[]) => WebSocket;
+export interface SpeechSocketEvents {
+  start(url: URL, protocols: string[]): void;
+  open(): void;
+  send(frame: string): void;
+  receive(frame: string | ArrayBuffer): void;
+  close(code: number, reason: string): void;
+}
 
 async function mediaSource(source: Source, limit: number) {
   const blob = "path" in source ? await openAsBlob(source.path)
@@ -41,13 +49,15 @@ function wav(chunks: Buffer[], length: number) {
 }
 
 export function streamedSpeech(key: string, text: string, voice: "stella" | "tide", signal: AbortSignal,
-  connect = (url: URL, protocols: string[]) => new WebSocket(url, protocols)) {
+  connect: SpeechSocketConnect = (url, protocols) => new WebSocket(url, protocols), events?: SpeechSocketEvents) {
   return new Promise<Uint8Array>((resolve, reject) => {
     signal.throwIfAborted();
     const endpoint = new URL("wss://api.deepseek.com/v1/tools/tts");
     endpoint.searchParams.set("voice_id", voice);
     endpoint.searchParams.set("format", "pcm");
-    const socket = connect(endpoint, ["tts", "bearer." + key]);
+    const protocols = ["tts"];
+    events?.start(endpoint, protocols);
+    const socket = connect(endpoint, [...protocols, "bearer." + key]);
     socket.binaryType = "arraybuffer";
     let done = false;
     let length = 0;
@@ -61,41 +71,58 @@ export function streamedSpeech(key: string, text: string, voice: "stella" | "tid
       try { resolve(wav(chunks, length)); } catch (reason) { reject(reason); }
     }
     function abort() { finish(new Error("Speech synthesis canceled or timed out.")); }
+    function send(frame: object) {
+      const data = JSON.stringify(frame);
+      socket.send(data);
+      events?.send(data);
+    }
     signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
     socket.addEventListener("open", () => {
+      if (done) return;
+      events?.open();
       try {
         const characters = Array.from(text);
         for (let start = 0; start < characters.length; start += 512) {
-          socket.send(JSON.stringify({ event: "text", text: characters.slice(start, start + 512).join("") }));
+          send({ event: "text", text: characters.slice(start, start + 512).join("") });
         }
-        socket.send(JSON.stringify({ event: "finish_text" }));
+        send({ event: "finish_text" });
       } catch { finish(new Error("Could not send text to DeepSeek.")); }
     });
     socket.addEventListener("message", event => {
+      if (done) return;
       if (event.data instanceof ArrayBuffer) {
+        events?.receive(event.data);
         length += event.data.byteLength;
         if (length > playbackLimit) { finish(new Error("The speech response is too large.")); return; }
         chunks.push(Buffer.from(event.data));
       } else if (typeof event.data === "string") {
+        events?.receive(event.data);
         try {
           const result = z.object({ event: z.string(), code: z.string().optional() }).parse(JSON.parse(event.data));
           if (result.event === "finish") finish(result.code === "success" ? undefined : new Error("DeepSeek could not synthesize this text."));
         } catch { finish(new Error("DeepSeek returned an invalid speech result.")); }
       }
     });
-    socket.addEventListener("close", () => finish(new Error("DeepSeek closed the connection before speech finished.")));
+    socket.addEventListener("close", event => {
+      if (done) return;
+      events?.close(event.code, event.reason);
+      finish(new Error("DeepSeek closed the connection before speech finished."));
+    });
     socket.addEventListener("error", () => finish(new Error("Could not connect to the DeepSeek speech service.")));
   });
 }
 
 export async function runDeepSeekMedia(transport: DeepSeekTransport, key: string, signal: AbortSignal, request: MediaRequest,
-  source?: Source): Promise<MediaResult> {
+  source?: Source, stream?: { connect?: SpeechSocketConnect; events: SpeechSocketEvents }): Promise<MediaResult> {
   const headers = { Authorization: "Bearer " + key };
   if (request.kind === "speak") {
     const text = request.text.trim();
     const length = Array.from(text).reduce((count, char) => count + (/\p{Script=Han}/u.test(char) ? 2 : 1), 0);
     if (!text || length > 10000 || Buffer.byteLength(text) > 64000) throw new Error("Enter at most 10,000 characters for speech synthesis.");
-    if (request.mode === "stream") return { kind: "speak", bytes: await streamedSpeech(key, text, request.voice, signal) };
+    if (request.mode === "stream") {
+      return { kind: "speak", bytes: await streamedSpeech(key, text, request.voice, signal, stream?.connect, stream?.events) };
+    }
     const response = await transport(origin + "tts", { method: "POST", redirect: "error", signal,
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ text, voice_id: request.voice, format: "wav", filter_markdown: true }) });

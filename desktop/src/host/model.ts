@@ -4,7 +4,7 @@ import { parseMarkdownEdits } from "../research/writing/edits";
 import { answerDeepSeek, type DeepSeekTransport } from "../providers/deepseek";
 import { deepSeekFiles } from "../providers/deepseek-files";
 import { readDeepSeekAccount } from "../providers/deepseek-account";
-import { runDeepSeekMedia } from "../providers/deepseek-media";
+import { runDeepSeekMedia, type SpeechSocketConnect } from "../providers/deepseek-media";
 import { deepSeekWebResearch } from "../providers/deepseek-web-research";
 import type { MediaRequest } from "../shared/model-media";
 import { markdownEditRequest } from "../research/prompts/markdown-edit";
@@ -26,6 +26,7 @@ export function modelSettings(
   profile: string, mock: ModelProvider, safeStorage: CredentialStorage,
   transport: DeepSeekTransport = (url, init) => fetch(url, init),
   history = new ModelCallHistory(),
+  connectSpeech?: SpeechSocketConnect,
 ) {
   const file = path.join(profile, "provider.json");
   let settings: StoredModelSettings = { model: "mock", encrypted: "" };
@@ -68,16 +69,32 @@ export function modelSettings(
     listForAttachment: (revision: unknown, query: unknown, root: string) =>
       fileRequest({ root, feature: "Conversation attachment", initiator: "Conversation file picker" }, files => files.list(revision, query)),
   };
-  const webResearch = deepSeekWebResearch(transport, credential);
+  function webResearch(root?: string): ReturnType<typeof deepSeekWebResearch> {
+    const origin = { root, feature: "Web research" };
+    return {
+      search: (...args) => history.request(transport, origin, undefined, ({ transport }) =>
+        deepSeekWebResearch(transport, credential).search(...args)),
+      fetch: (...args) => history.request(transport, origin, undefined, ({ transport }) =>
+        deepSeekWebResearch(transport, credential).fetch(...args)),
+    };
+  }
   function accountDetails(root?: string) {
     const { key, signal } = credential(credentialRevision);
     return readDeepSeekAccount(transport, key, signal, request =>
       history.request(transport, { root, feature: "Provider account", initiator: "Provider Store" }, undefined,
         ({ transport }) => request(transport)));
   }
-  function media(revision: unknown, request: MediaRequest, signal: AbortSignal, source?: Parameters<typeof runDeepSeekMedia>[4]) {
+  function media(revision: unknown, request: MediaRequest, signal: AbortSignal, source?: Parameters<typeof runDeepSeekMedia>[4], root?: string) {
     const key = credential(revision);
-    return runDeepSeekMedia(transport, key.key, AbortSignal.any([signal, key.signal, AbortSignal.timeout(180_000)]), request, source);
+    const active = AbortSignal.any([signal, key.signal, AbortSignal.timeout(180_000)]);
+    const feature = request.kind === "ocr" ? "OCR" : request.kind === "transcribe" ? "Transcription" : "Text to speech";
+    if (request.kind === "speak" && request.mode === "stream") {
+      return history.speechSocket({ root, feature }, key.key, active, events =>
+        runDeepSeekMedia(transport, key.key, active, request, source, { connect: connectSpeech, events }));
+    }
+    const binaryResponse = request.kind === "speak" ? { filename: "speech.wav", mediaType: "audio/wav" } : undefined;
+    return history.request(transport, { root, feature, binaryResponse }, undefined, ({ transport }) =>
+      runDeepSeekMedia(transport, key.key, active, request, source));
   }
   function writeSettings(next: StoredModelSettings) {
     fs.writeFileSync(file + ".tmp", JSON.stringify(next));
