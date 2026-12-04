@@ -96,6 +96,8 @@ export interface MarkdownAnchorV1 {
   version: 1;
   kind: "markdown-text";
   source: ResourceRef & { kind: "markdown" };
+  /** Identity of a Markdown Anchor link in the Parent. Legacy anchors omit this field. */
+  redirectPath?: string;
   revision: DocumentRevision;
   text: QuotedRange;
 }

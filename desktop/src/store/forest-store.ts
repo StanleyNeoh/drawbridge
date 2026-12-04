@@ -5,8 +5,9 @@ import { isDeepStrictEqual } from "node:util";
 import {
   parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
   type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
-  type TreeRecordV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ForestRelativePath, type ParentChange, type ParentChangePreview,
+  type TreeRecordV1, type MarkdownAnchorV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ForestRelativePath, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
+import { formatMarkdownAnchorLink, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath } from "../shared/markdown-anchors";
 import { pdfPageCount, pdfPageText } from "../research/nodes/pdf";
 import { imageMetadataDirectory, managedImagePath, parseImageSource } from "../shared/image-records";
 import { conversation } from "../research/nodes/conversation";
@@ -37,6 +38,7 @@ const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
 // Retain the journal path and file record format for pending deletions from older versions.
 const entryDeletionJournal = ".meta/delete-file.pending.json";
 type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage; finishedAt: string };
+export type MarkdownAnchorPublication = { anchor: MarkdownAnchorV1 & { redirectPath: string }; text: string; destination: string };
 const pending = new Map<string, Promise<unknown>>();
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 const uuid = () => parseUuid(randomUUID());
@@ -59,14 +61,15 @@ export class ForestStore {
   private readonly childNotes: ChildNotes;
   private constructor(private files: ForestFiles) {
     this.chatIndex = new ChatIndex(files, id => this.readStoredChat(id));
-    this.childNotes = new ChildNotes(files, () => this.manifest(), forest => this.writeManifest(forest));
+    this.childNotes = new ChildNotes(files, () => this.manifest(), forest => this.writeManifest(forest),
+      (forest, publication) => this.publishMarkdownAnchor(forest, publication));
   }
 
   static async open(root: string) {
     const files = new ForestFiles(await realpath(root));
     const store = new ForestStore(files);
     await store.serial(async () => {
-      for (const dir of [".meta", ".meta/notes", ".meta/anchors"]) {
+      for (const dir of [".meta", ".meta/notes", ".meta/anchors", markdownRedirectDirectory]) {
         await files.directory(dir);
       }
       await prepareChatDirectory(files);
@@ -849,6 +852,19 @@ export class ForestStore {
     return { bytes, mediaType };
   }
 
+  async resolveMarkdownRedirect(value: unknown): Promise<{ path: string; node?: ForestNodeRef }[]> {
+    const path = parseMarkdownRedirectPath(value);
+    let destinations: unknown;
+    try { destinations = await this.jsonFile(path); } catch (error) { if (missing(error)) return []; throw error; }
+    if (!Array.isArray(destinations) || !destinations.every(destination => typeof destination === "string")) {
+      throw new Error("Invalid Markdown Anchor redirect record");
+    }
+    return Promise.all(destinations.map(async (path: string) => {
+      const node = await this.resolveNodePath(path);
+      return { path, ...(node && { node }) };
+    }));
+  }
+
   async resolveNodePath(value: unknown): Promise<ForestNodeRef | undefined> {
     if (typeof value !== "string") return;
     const metadata = /^\.meta\/(conversation|markdown|pdf|images)\/([0-9a-f-]+)\.json$/.exec(value);
@@ -1121,10 +1137,15 @@ export class ForestStore {
   }
 
   saveChat(record: ChatRecordV1) { return this.updateChat(record.id, () => record); }
-  saveNote(record: NoteRecordV1) {
+  saveNote(record: NoteRecordV1, useMarkdownRedirect = false) {
     return this.serial(async () => {
       const note = records.note(record);
-      return this.childNotes.create(note.anchor ? { ...note, anchor: await this.canonicalAnchor(note.anchor) } : note);
+      const anchor = note.anchor && await this.canonicalAnchor(note.anchor);
+      if (useMarkdownRedirect && anchor?.kind === "markdown-text") {
+        const markdown = await this.planMarkdownAnchor(anchor, `.meta/markdown/${note.id}.json`);
+        return this.childNotes.create({ ...note, anchor: markdown.anchor }, markdown);
+      }
+      return this.childNotes.create({ ...note, anchor });
     });
   }
   saveAnchor(id: string, anchor: PassageAnchorV1) {
@@ -1198,29 +1219,79 @@ export class ForestStore {
       const root = newTree.root;
       const tree = forest.trees.find(item => item.id === newTree.id || (root.kind !== "chat"
         && item.root.kind !== "chat" && item.root.resourceId === root.resourceId)) ?? newTree;
-      const chat = records.normalizeChat(records.chat({ ...record, treeId: tree.id }), tree.root);
+      let chat = records.normalizeChat(records.chat({ ...record, treeId: tree.id }), tree.root);
       try {
         await this.readChat(chat.id);
         throw new Error("Chat already exists");
       } catch (error) { if (!missing(error)) throw error; }
-      await this.files.write(transactionPath, json({ chat, tree }));
-      await this.recoverChatCreation();
+      const anchor = chat.reference?.anchor;
+      const markdown = anchor?.kind === "markdown-text"
+        ? await this.planMarkdownAnchor(anchor, `${chatDirectory}/${chat.id}.json`) : undefined;
+      if (markdown) chat = { ...chat, reference: referenceAt(markdown.anchor) };
+      await this.files.write(transactionPath, json({ chat, tree, markdown }));
+      if (await this.recoverChatCreation() === false) throw new Error("The Markdown selection has changed. Select it again.");
       return chat;
     });
+  }
+
+  private async planMarkdownAnchor(anchor: MarkdownAnchorV1, destination: string): Promise<MarkdownAnchorPublication> {
+    const source = (await this.manifest()).resources.find(item => item.resourceId === anchor.source.resourceId && item.kind === "markdown");
+    if (!source) throw new Error("Markdown document is unavailable");
+    const { resource, content } = await this.readFileBackedResource(source);
+    if (typeof content !== "string" || resource.relativePath !== anchor.source.relativePath || resource.revision !== anchor.revision ||
+        !validRange(content, anchor.text)) throw new Error("The Markdown selection has changed. Select it again.");
+    const { from, to, quote } = anchor.text;
+    if (markdownAnchorLinks(content).some(link => link.from < to && from < link.to)) {
+      throw new Error("The selection overlaps an existing Markdown Anchor link.");
+    }
+    const redirectPath = `${markdownRedirectDirectory}/${uuid()}.json`;
+    const text = content.slice(0, from) + formatMarkdownAnchorLink(redirectPath, quote) + content.slice(to);
+    return { anchor: { ...anchor, redirectPath }, text, destination };
+  }
+
+  private async publishMarkdownAnchor(forest: ForestManifestV1, publication: MarkdownAnchorPublication) {
+    const { anchor, text, destination } = publication;
+    const redirectPath = parseMarkdownRedirectPath(anchor.redirectPath);
+    const resource = forest.resources.find(item => item.resourceId === anchor.source.resourceId && item.kind === "markdown" && !item.deleted);
+    if (!resource) throw new Error("Markdown document is unavailable");
+    const current = await this.files.read(resource.relativePath);
+    const { content, revision } = document(current, "markdown");
+    const alreadyLinked = typeof content === "string" && markdownAnchorLinks(content).some(link => link.path === redirectPath);
+    if (!alreadyLinked && revision !== anchor.revision) return false;
+    if (!alreadyLinked) {
+      const original = current.toString("utf8");
+      const replacement = original.includes("\r\n") && !/(?<!\r)\n/.test(original) ? text.replace(/\n/g, "\r\n") : text;
+      await this.files.write(resource.relativePath, replacement, { beforeCommit: async () => {
+        if (!current.equals(await this.files.read(resource.relativePath))) throw new Error("Markdown changed while saving");
+      } });
+      resource.revision = document(Buffer.from(replacement), "markdown").revision;
+    } else resource.revision = revision;
+    if (!await this.entryExists(redirectPath)) await this.files.write(redirectPath, json([destination]), { createOnly: true });
+    return true;
   }
 
   private async recoverChatCreation() {
     let data;
     try { data = await this.jsonFile(transactionPath); } catch (error) { if (missing(error)) return; throw error; }
-    const transaction = data as { chat: unknown; tree: unknown };
+    const transaction = data as { chat: unknown; tree: unknown; markdown?: MarkdownAnchorPublication };
     const tree = records.tree(transaction.tree);
     const chat = records.normalizeChat(records.chat(transaction.chat), tree.root);
     if (chat.treeId !== tree.id) throw new Error("Invalid pending chat transaction");
     const forest = await this.manifest();
-    if (!forest.trees.some(t => t.id === tree.id)) {
-      forest.trees.push(tree);
-      await this.writeManifest(forest);
+    if (transaction.markdown) {
+      const { anchor, destination, text } = transaction.markdown;
+      if (!isDeepStrictEqual(records.anchor(anchor), chat.reference?.anchor) ||
+          destination !== `${chatDirectory}/${chat.id}.json` || typeof text !== "string") {
+        throw new Error("Invalid pending Markdown Anchor transaction");
+      }
+      if (!await this.publishMarkdownAnchor(forest, transaction.markdown)) {
+        await this.files.remove(transactionPath);
+        return false;
+      }
     }
+    const newTree = !forest.trees.some(t => t.id === tree.id);
+    if (newTree) forest.trees.push(tree);
+    if (newTree || transaction.markdown) await this.writeManifest(forest);
     try {
       const existing = await this.readStoredChat(chat.id);
       const migrated = records.normalizeChat(existing, tree.root);

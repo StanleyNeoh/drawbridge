@@ -182,6 +182,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   bound("complete", (_current, ...args) => model.complete(...args));
   bound("resource", (current, id) => current.store.readResource(id));
   bound("resolve-node-path", (current, path) => current.store.resolveNodePath(path));
+  bound("resolve-markdown-redirect", (current, path) => current.store.resolveMarkdownRedirect(path));
   bound("image", (current, id) => current.store.readImage(id));
   bound("chat", (current, id) => current.store.readChat(id));
   bound("search", (current, ...args) => current.discovery.search(...args));
@@ -290,7 +291,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   async function createNote(current, fields, title, body) {
     const id = randomUUID();
-    await current.store.saveNote({ version: 1, id, ...fields, title, body });
+    await current.store.saveNote({ version: 1, id, ...fields, title, body }, true);
     return id;
   }
   bound("save-note", (current, anchor, title, body) => createNote(current, { anchor }, title, body));

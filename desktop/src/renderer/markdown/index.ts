@@ -10,7 +10,8 @@ import "./markdown.css";
 import type { QuotedRange } from "../../shared/forest-contracts";
 import { inlineWriting } from "./inline";
 import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
-import { previewRange, researchPreview, selectedPreviewQuote } from "./preview";
+import { previewRange, renderResearchPreview, researchPreview, selectedPreviewQuote } from "./preview";
+import { markdownAnchorLinks } from "../../shared/markdown-anchors";
 import { locateQuote, markdownPassages, refreshSavedPassages, type SavedMarkdownPassage } from "./passages";
 import { passageHover } from "../workbench/passage-hover";
 import { watchPanelDocument } from "../workbench/panel-document";
@@ -28,6 +29,7 @@ interface OpenDocument {
   savedPassages?(): SavedMarkdownPassage[];
   externalText(): Promise<string | undefined>;
   openLink(href: string): void;
+  followAnchor(path: string): void;
   complete(prefix: string, suffix?: string): Promise<string>;
   name: string;
   content: string;
@@ -175,6 +177,8 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   function followLink() {
     const view = editors.current();
     const position = view.state.selection.main.head;
+    const anchor = markdownAnchorLinks(view.state.doc.toString()).find(link => position >= link.from && position < link.to);
+    if (anchor) { file.followAnchor(anchor.path); return true; }
     const line = view.state.doc.lineAt(position);
     for (const match of line.text.matchAll(/\[(?:\\.|[^\]\\])*\]\(([^)\n]+)\)/g)) {
       if (position >= line.from + match.index && position <= line.from + match.index + match[0].length) {
@@ -226,7 +230,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       clearPreviewMarks();
       rendered.remove(); rendered = undefined; panes.hidden = false; editors.focus();
     } else {
-      rendered = researchPreview(editors.current().state.doc.toString());
+      rendered = researchPreview(editors.current().state.doc.toString(), file.followAnchor);
       const article = rendered;
       article.tabIndex = -1;
       article.addEventListener("pointermove", event => {
@@ -442,6 +446,20 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       owner.removeEventListener("pointerdown", clearSelection, true);
     };
   });
+  async function syncExternalText() {
+    const view = editors.current();
+    const before = view.state.doc;
+    const disk = await file.externalText();
+    if (view.state.doc !== before || disk === undefined) return false;
+    syncing = true;
+    try { view.dispatch({ changes: { from: 0, to: before.length, insert: disk }, annotations: Transaction.addToHistory.of(false) }); }
+    finally { syncing = false; }
+    if (rendered) {
+      renderResearchPreview(rendered, disk, file.followAnchor);
+      updatePreviewMarks();
+    }
+    return true;
+  }
   return {
     refreshDocument: ownerEvents.refresh,
     relocate(name: string) { root.querySelector("h1")!.textContent = name; },
@@ -450,22 +468,16 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       for (const view of editors.views()) if (view.dom.isConnected) view.dispatch({effects: refreshSavedPassages.of()});
       updatePreviewMarks();
     },
-    async jump(saved: QuotedRange, sameRevision: boolean, pulse = false) {
+    syncExternalText,
+    async jump(saved: QuotedRange, sameRevision: boolean, pulse = false, redirectPath?: string) {
       const view = editors.current();
-      const before = view.state.doc;
-      const disk = await file.externalText();
-      if (view.state.doc !== before) return false;
-      if (disk !== undefined) {
-        syncing = true;
-        try { view.dispatch({changes:{from:0,to:before.length,insert:disk},annotations:Transaction.addToHistory.of(false)}); }
-        finally {syncing=false;}
-        sameRevision=false;
-        if (rendered) { togglePreview(); togglePreview(); }
-      }
+      if (await syncExternalText()) sameRevision = false;
       const text = view.state.doc.toString();
-      const from = pulse && !sameRevision ? -1 : locateQuote(text, saved, sameRevision);
+      const link = redirectPath && markdownAnchorLinks(text).find(link => link.path === redirectPath);
+      const from = redirectPath ? (link ? link.labelFrom : -1) : pulse && !sameRevision ? -1 : locateQuote(text, saved, sameRevision);
+      if (link) saved = { ...saved, from: link.labelFrom, to: link.labelTo, quote: text.slice(link.labelFrom, link.labelTo) };
       if (from < 0) {
-        currentStatus().textContent = "Original location unavailable. Saved excerpt: " + saved.quote;
+        currentStatus().textContent = redirectPath ? "Anchor location unavailable." : "Original location unavailable. Saved excerpt: " + saved.quote;
         return false;
       }
       currentStatus().textContent = rendered ? previewHint : editHint;

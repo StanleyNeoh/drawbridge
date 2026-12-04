@@ -1,3 +1,4 @@
+import { parseMarkdownRedirectPath } from "../shared/markdown-anchors";
 import {
   parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
   type ChatParentV1, type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
@@ -149,6 +150,7 @@ export function anchor(value: unknown): PassageAnchorV1 {
     check(value.kind === "markdown-text" ? ref.kind === "markdown" : value.kind === "image-region" ? ref.kind === "image"
       : (value.kind === "pdf-text" || value.kind === "pdf-region") && ref.kind === "pdf");
   }
+  if (value.kind === "markdown-text" && value.redirectPath !== undefined) parseMarkdownRedirectPath(value.redirectPath);
   if (value.kind === "pdf-text" || value.kind === "pdf-region") {
     check(typeof value.pageIndex === "number" && Number.isSafeInteger(value.pageIndex) && value.pageIndex >= 0);
     if (value.kind === "pdf-text") check(typeof value.extractionVersion === "string");

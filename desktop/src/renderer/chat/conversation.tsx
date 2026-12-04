@@ -68,6 +68,7 @@ export interface ForestWorkbenchApi {
   refresh(): Promise<ForestSession>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   resolveNodePath(path: string): Promise<ForestNodeRef | undefined>;
+  resolveMarkdownRedirect(path: string): Promise<{ path: string; node?: ForestNodeRef }[]>;
   setPdfSourceContext(id: string, range: PdfPageRange | null): Promise<void>;
   setConversationSourceContext(id: string, mode: ConversationContextMode | null): Promise<void>;
   readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;

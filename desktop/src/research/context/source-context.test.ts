@@ -285,7 +285,7 @@ test("all-pages PDF roots send full pages beyond the excerpt limit with the save
   });
 });
 
-test("anchored Markdown sends the focused section and whole file and reports supplied ranges", async () => {
+test("anchored Markdown sends the whole file with focus and reports supplied ranges", async () => {
   await withStore(async store => {
     const document = "# Study\n\nInitial claim.\n\nA second paragraph already in scope.\n\n## Results\n\nMeasured rainfall was 24 mm.";
     const file = await store.createMarkdown("rain.md", document);
@@ -311,14 +311,14 @@ test("anchored Markdown sends the focused section and whole file and reports sup
     const jobs = new ForestJobs(store, provider);
     const receipt = await jobs.ask({ kind: "source", anchor }, "How much rainfall was measured?");
     await wait(() => jobs.activeCount === 0);
-    expect(requests[0].evidence).toEqual([{ id: "source-1", kind: "text", location: { kind: "markdown", lines: [1, 6] },
-      text: expect.stringContaining("<focus>Initial claim.</focus>\n\nA second paragraph") }, { id: "source-2", kind: "text",
+    expect(requests[0].evidence).toEqual([{ id: "source-1", kind: "text",
       location: { kind: "markdown", lines: [1, 9] }, text: document.replace(quote, `<focus>${quote}</focus>`) }]);
     expect(requests[1].evidence).toEqual(requests[0].evidence);
     expect(requests[1].contextStatus).toContain("source-1 line 1–9 (already supplied or empty)");
     expect(requests[1].contextStatus).toHaveLength(4);
     const chat = await store.readChat(receipt.chatId);
-    expect(chat.reference).toEqual({ parent: { kind: "markdown", id: file.resourceId }, anchor });
+    expect(chat.reference).toMatchObject({ parent: { kind: "markdown", id: file.resourceId },
+      anchor: { ...anchor, redirectPath: expect.stringMatching(/^\.meta\/redirects\//) } });
     expect(chat.turns[0].attempt).toMatchObject({ status: "completed", answer: { text: "It was 24 mm." } });
   });
 });

@@ -11,6 +11,7 @@ const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).di
 
 // Source paths and capture IDs can change while the referenced passage remains the same.
 export function locationKey(anchor: PassageAnchorV1) {
+  if (anchor.kind === "markdown-text" && anchor.redirectPath) return JSON.stringify([anchor.kind, anchor.source.resourceId, anchor.redirectPath]);
   const source = "source" in anchor ? anchor.source.resourceId : [anchor.chatId, anchor.messageId];
   const range = "text" in anchor ? [anchor.text.from, anchor.text.to, anchor.text.quote] : undefined;
   const page = "pageIndex" in anchor ? anchor.pageIndex : undefined;

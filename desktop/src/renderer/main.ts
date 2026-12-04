@@ -40,6 +40,7 @@ declare global {
       refreshForest: Scoped<ForestApi["refresh"]>;
       readResource: Scoped<ForestApi["readResource"]>;
       resolveNodePath: Scoped<ForestApi["resolveNodePath"]>;
+      resolveMarkdownRedirect: Scoped<ForestApi["resolveMarkdownRedirect"]>;
       readForestImage: Scoped<NonNullable<ForestApi["readImage"]>>;
       readChat: Scoped<ForestApi["readChat"]>;
       search: Scoped<ForestApi["search"]>;
@@ -202,6 +203,7 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       complete: (...args) => host.complete(id, ...args),
       readResource: (...args) => host.readResource(id, ...args),
       resolveNodePath: path => host.resolveNodePath(id, path),
+      resolveMarkdownRedirect: path => host.resolveMarkdownRedirect(id, path),
       setPdfSourceContext: (...args) => host.setPdfSourceContext(id, ...args),
       setConversationSourceContext: (...args) => host.setConversationSourceContext(id, ...args),
       readImage: imageId => host.readForestImage(id, imageId),
