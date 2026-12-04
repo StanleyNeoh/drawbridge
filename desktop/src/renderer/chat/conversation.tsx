@@ -11,9 +11,8 @@ import { conversationContextLabels, isConversationContextMode } from "../../shar
 import type { ImageRecord } from "../../shared/image-records";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
 import { visiblePassageText, type DeletionTarget, type ParentChange, type ParentChangePreview, type PdfRegionAnchorV1 } from "../../shared/forest-contracts";
-import { exactRange, selectedQuote } from "../workbench/selection";
+import { containsPoint, exactRange, selectedQuote } from "../workbench/selection";
 import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../markdown/preview";
-import { containsPoint } from "../workbench/anchor-destinations";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { contextMenu, contextPoint } from "../workbench/context-menu";

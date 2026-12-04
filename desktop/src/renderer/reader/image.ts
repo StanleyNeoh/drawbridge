@@ -1,6 +1,6 @@
 import type { ImageRecord } from "../../shared/image-records";
 import type { ImageRegionAnchorV1 } from "../../shared/forest-contracts";
-import { containsPoint } from "../workbench/anchor-destinations";
+import { containsPoint } from "../workbench/selection";
 import { contextKey } from "../workbench/context-menu";
 import { evidencePulseDuration } from "../workbench/evidence-pulse";
 import { button, element, iconButton, labelIconButton } from "../workbench/elements";

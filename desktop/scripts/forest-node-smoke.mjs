@@ -155,8 +155,7 @@ try {
   await page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true })
     .locator(".cm-content").getByText(imageNoteText, { exact: true }).waitFor();
   await button(explorer, "Renamed.png").click();
-  const currentBounds = await img.boundingBox();
-  await page.mouse.click(currentBounds.x + currentBounds.width * 0.2, currentBounds.y + currentBounds.height * 0.2);
+  await imagePane.getByRole("button", { name: /The upper-left chart area\./ }).click({ position: { x: 4, y: 4 } });
   await page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true })
     .locator(".cm-content").getByText(imageNoteText, { exact: true }).waitFor();
   assert.equal(await overlap.count(), 0);
@@ -178,10 +177,15 @@ try {
       await host.saveNote(sessionId, anchor, titles[index], "Saved chat note");
     }
   }, { id: conversation.id, titles: overlapChatNotes });
-  await button(explorer, "Markdown document · " + overlapChatNotes[1]).waitFor();
   await conversationRow.click();
   const question = page.getByRole("tabpanel", { name: conversation.title, exact: true })
     .locator("[data-passage-message]").filter({ hasText: imageQuestion }).first();
+  await question.waitFor();
+  await page.waitForFunction(text => {
+    const highlights = [0, 1, 2].flatMap(i => [...(CSS.highlights.get("wb-chatmark-" + i) ?? [])]);
+    return highlights.filter(range =>
+      range.startContainer.parentElement?.closest("[data-passage-message]")?.textContent.includes(text)).length === 2;
+  }, imageQuestion);
   const point = await question.evaluate(node => {
     const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
     const range = document.createRange();

@@ -3,13 +3,12 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, PDFWorker 
 import { parseUuid, type PdfTextAnchorV1, type PdfRegionAnchorV1, type ResourceRecord } from "../../shared/forest-contracts";
 import type { PdfAnchorContext, PdfPageRange } from "../../shared/nodes";
 import { button, element, iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
-import { exactRange, selectedQuote } from "../workbench/selection";
+import { containsPoint, exactRange, selectedQuote } from "../workbench/selection";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { contextKey } from "../workbench/context-menu";
 import { evidencePulseDuration } from "../workbench/evidence-pulse";
 import { watchPanelDocument } from "../workbench/panel-document";
-import { containsPoint } from "../workbench/anchor-destinations";
 
 export type PdfAnchor = PdfTextAnchorV1 | PdfRegionAnchorV1;
 type WheelMode = "scroll" | "pages";
