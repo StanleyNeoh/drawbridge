@@ -90,7 +90,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   const readers = new Map<string, ReturnType<typeof createReader>>();
   const imagePanels = new Map<string, ReturnType<typeof createImagePanel>>();
   const documents = new Map<string, Promise<{ editor: ReturnType<typeof mountMarkdown>; revision(): string;
-    relocate(path: ResourceRecord["relativePath"]): boolean }>>();
+    relocate(path: ResourceRecord["relativePath"]): boolean; refreshParent(): void }>>();
   const readerState = new Map<string, ReaderState>();
   const drafts = new Map<string, ChatParentV1>();
   const unread = new Set<string>();
@@ -475,7 +475,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       }
     }
   }
-  async function jumpFromNote(note: NoteRecordV1) {
+  async function jumpFromNote(note: Pick<NoteRecordV1, "parent" | "anchor">) {
     const anchor = note.anchor;
     if (!anchor) {
       if (note.parent && valid(note.parent.id)) open(note.parent.id);
@@ -639,7 +639,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         if (panel.title !== tabTitle) panel.api.setTitle(tabTitle);
         readers.get(file.resourceId)?.relocate(file.relativePath);
         const document = documents.get(file.resourceId);
-        if (document) void document.then(({ editor, relocate }) => { if (relocate(file.relativePath)) editor.relocate(file.relativePath); }, () => {});
+        if (document) void document.then(({ editor, relocate, refreshParent }) => {
+          if (relocate(file.relativePath)) editor.relocate(file.relativePath);
+          refreshParent();
+        }, () => {});
       }
       for (const [id, view] of imagePanels) {
         const file = image(id);
@@ -851,18 +854,24 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         },
       });
       mounted = editor;
-      const linkedDocument = session.notes?.find(note => note.id === file.resourceId && note.relativePath);
-      if (linkedDocument) {
-        panel.querySelector(".md-filebar")?.append(button(linkedDocument.anchor ? "Jump to anchor" : "Open parent", () => {
-          const latest = session.notes?.find(entry => entry.id === file.resourceId);
-          if (latest) void jumpFromNote(latest);
-        }, "wb-source-link"));
+      const parentOfDocument = () => session.notes?.find(note => note.id === file.resourceId && note.relativePath)
+        ?? session.forest.resources.find(entry => entry.resourceId === file.resourceId);
+      const parentButton = button("", () => {
+        const latest = parentOfDocument();
+        if (latest) void jumpFromNote(latest);
+      }, "wb-source-link");
+      function refreshParent() {
+        const latest = parentOfDocument();
+        parentButton.hidden = !latest?.parent && !latest?.anchor;
+        parentButton.textContent = latest?.anchor ? "Jump to anchor" : "Open parent";
       }
+      panel.querySelector(".md-filebar")?.append(parentButton);
+      refreshParent();
       for (const id of markdownChatLinks(content)) {
         const source = chat(id);
         if (source) panel.querySelector(".md-filebar")?.append(button("Open conversation · " + chatTitle(source), () => open(id), "wb-source-link"));
       }
-      return { editor, revision: () => revision, relocate(relativePath: ResourceRecord["relativePath"]) {
+      return { editor, revision: () => revision, refreshParent, relocate(relativePath: ResourceRecord["relativePath"]) {
         if (writing.resourceId !== file.resourceId || writing.relativePath === relativePath) return false;
         writing = { ...writing, relativePath };
         return true;

@@ -23,7 +23,7 @@ import { readStorageManifest, rebuildResourceIndexes, storageVersion, writeResou
 import { rebuildLinks, rootEntries } from "./forest-indexes";
 import { deleteUserImagesAt, imageFilename, imageResources, observeUserImage, readUserImage, reconcileUserImages, relocateUserImages,
   type ObservedImage } from "./user-images";
-import { explorerManagedImages, hasImageStorage, prepareManagedImages, readImageRecord, readManagedScreenshot,
+import { discardInterruptedScreenshot, explorerManagedImages, hasImageStorage, prepareManagedImages, readImageRecord, readManagedScreenshot,
   saveManagedScreenshot, writeImageRecord } from "./managed-images";
 import { ChildNotes, childFolderMoves, noteParent } from "./child-notes";
 import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfPageRange } from "../shared/nodes";
@@ -45,6 +45,10 @@ function document(bytes: Buffer, kind: ResourceRecord["kind"]) {
   const content = kind === "markdown" ? bytes.toString("utf8").replace(/\r\n?/g, "\n") : bytes;
   const digest = createHash("sha256").update(content).digest("hex");
   return { content, revision: parseDocumentRevision("sha256:" + digest) };
+}
+
+function validRegionPng(bytes: Uint8Array) {
+  return bytes.byteLength <= 32 * 1024 * 1024 && Buffer.from(bytes.subarray(0, pngSignature.length)).equals(pngSignature);
 }
 
 export class ForestStore {
@@ -280,7 +284,8 @@ export class ForestStore {
 
   private async relocateEntry(from: ReturnType<typeof explorerPath>, to: typeof from, kind: "file" | "folder", detach?: UUID) {
     if (from === to) return;
-    const plan = movePlan({ from, to, kind, detach });
+    const detachedRevision = detach && "sha256:" + createHash("sha256").update(await this.files.read(from)).digest("hex");
+    const plan = movePlan({ from, to, kind, detach, detachedRevision });
     const entry = await this.files.stat(from);
     if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The selected item changed");
     const caseChange = atOrBelow(to, from) && atOrBelow(from, to);
@@ -450,7 +455,7 @@ export class ForestStore {
   }
 
   private async commitParentChange({ forest, chat, image, resource, reference, relocation }:
-    Awaited<ReturnType<ForestStore["parentChangePlan"]>>) {
+    Pick<Awaited<ReturnType<ForestStore["parentChangePlan"]>>, "forest" | "chat" | "image" | "resource" | "reference" | "relocation">) {
     if (chat) {
       const next = { ...chat, reference, folder: reference ? undefined : chat.folder };
       await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
@@ -468,20 +473,38 @@ export class ForestStore {
     let pending;
     try { pending = await this.jsonFile(regionParentJournal); } catch (error) { if (missing(error)) return; throw error; }
     const { change, capture } = pending as { change: ParentChange; capture: string };
-    if (typeof capture !== "string") throw new Error("Invalid pending region Anchor capture");
-    const plan = await this.parentChangePlan({ ...change, capture: Buffer.from(capture, "base64") }, true);
-    await this.publishRegionParentChange(plan);
+    const node = parseForestNodeRef(change.node);
+    const parent = parseForestNodeRef(change.parent);
+    const anchor = records.anchor(change.anchor);
+    const bytes = typeof capture === "string" ? Buffer.from(capture, "base64") : Buffer.alloc(0);
+    if ((anchor.kind !== "pdf-region" && anchor.kind !== "image-region") ||
+        !isDeepStrictEqual(parent, referenceAt(anchor).parent) || !validRegionPng(bytes)) {
+      throw new Error("Invalid pending region Anchor capture");
+    }
+    // Confirmation already validated the Parent and Anchor. Reopen must preserve that
+    // saved reference even when its destination is now unavailable.
+    const forest = await this.manifest();
+    const chat = node.kind === "chat" ? await this.readChat(node.id).catch(error => { if (!missing(error)) throw error; return undefined; }) : undefined;
+    const image = node.kind === "image"
+      ? await readImageRecord(this.files, node.id).catch(error => { if (!missing(error)) throw error; return undefined; }) : undefined;
+    const resource = forest.resources.find(file => !file.deleted && file.kind === node.kind && file.resourceId === node.id);
+    if (!chat && !resource && (!image || image.storage === "user" && image.deleted)) {
+      await discardInterruptedScreenshot(this.files, anchor.screenshotId, bytes);
+      await this.files.remove(regionParentJournal);
+      return;
+    }
+    await this.publishRegionParentChange({ forest, chat, resource, image, reference: { parent, anchor }, capture: { anchor, bytes } });
   }
 
-  private async publishRegionParentChange(plan: Awaited<ReturnType<ForestStore["parentChangePlan"]>>) {
+  private async publishRegionParentChange(plan: Omit<Awaited<ReturnType<ForestStore["parentChangePlan"]>>, "version" | "relocation">) {
     if (!plan.capture) throw new Error("Missing pending region Anchor capture");
     const { anchor, bytes } = plan.capture;
     await this.writeRegionCapture(anchor, bytes);
-    await this.commitParentChange(plan);
+    await this.commitParentChange({ ...plan, relocation: undefined });
     await this.files.remove(regionParentJournal);
   }
 
-  private async parentChangePlan(change: ParentChange, recoveringRegion = false) {
+  private async parentChangePlan(change: ParentChange) {
     const node = parseForestNodeRef(change.node);
     const parent = change.parent === null ? null : parseForestNodeRef(change.parent);
     const workspace = await this.collectWorkspace();
@@ -552,12 +575,11 @@ export class ForestStore {
       ancestry.push([current, entry.reference, entry.path]);
       current = entry.reference?.parent ?? null;
     }
-    const anchor = change.anchor === undefined ? undefined : await this.parentChangeAnchor(parent, change.anchor, recoveringRegion);
+    const anchor = change.anchor === undefined ? undefined : await this.parentChangeAnchor(parent, change.anchor);
     const reference = parent ? { parent, ...(anchor && { anchor }) } : undefined;
     let capture;
     if (anchor?.kind === "pdf-region" || anchor?.kind === "image-region") {
-      if (!(change.capture instanceof Uint8Array) || change.capture.byteLength > 32 * 1024 * 1024
-        || !Buffer.from(change.capture.subarray(0, pngSignature.length)).equals(pngSignature)) {
+      if (!(change.capture instanceof Uint8Array) || !validRegionPng(change.capture)) {
         throw new Error("The region Anchor requires a PNG capture.");
       }
       capture = { anchor, bytes: Buffer.from(change.capture) };
@@ -568,11 +590,10 @@ export class ForestStore {
     return { forest, chat, image, resource, reference, capture, version, relocation };
   }
 
-  private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1, recoveringRegion: boolean) {
+  private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1) {
     const anchor = records.anchor(value);
     const target = referenceAt(anchor).parent;
     if (parent?.kind !== target.kind || parent.id !== target.id) throw new Error("The Anchor must belong to the chosen Parent.");
-    if (recoveringRegion && (anchor.kind === "image-region" || anchor.kind === "pdf-region")) return anchor;
     const stale = () => new Error("The Anchor changed or is unavailable. Select the destination again.");
     if (anchor.kind === "chat-text" || anchor.kind === "whole-answer") {
       try { conversation(await this.readChat(anchor.chatId), anchor.messageId, anchor); }
@@ -635,13 +656,13 @@ export class ForestStore {
         plan.from, plan.to, plan.kind);
     }
     catch (error) { if (missing(error)) return; throw error; }
-    const { from, to, kind, detach } = plan;
+    const { from, to, kind, detach, detachedRevision } = plan;
     if (detach) {
       const current = (await this.manifest()).resources.find(file => file.resourceId === detach && !file.deleted);
       if (current?.kind !== "markdown" || (current.relativePath !== from && current.relativePath !== to)) {
         throw new Error("The pending detached Markdown Document changed");
       }
-      if (!await this.files.relocateDetachedFile(from, to)) {
+      if (!detachedRevision || !await this.files.relocateDetachedFile(from, to, detachedRevision)) {
         await this.files.remove(moveJournal);
         return false;
       }

@@ -88,9 +88,15 @@ test("a region Anchor publishes its capture only when the Parent change is confi
   } finally { ForestFiles.prototype.write = write; }
   const copied = join(parent, "Copied forest");
   await cp(root, copied, { recursive: true });
+  await rm(join(copied, "Chart.png"));
   const reopened = await ForestStore.open(copied);
   assert.deepEqual((await reopened.readChat(chat.id)).reference, referenceAt(anchor));
   assert.deepEqual(await reopened.readScreenshot(anchor.screenshotId), png);
+
+  await rm(join(root, ".meta", "chat", chat.id + ".json"));
+  const withoutConversation = await ForestStore.open(root);
+  await assert.rejects(withoutConversation.readScreenshot(anchor.screenshotId));
+  assert.equal((await withoutConversation.explorerSnapshot()).chats.some(item => item.id === chat.id), false);
 
   const managed = { kind: "image" as const, id: anchor.screenshotId };
   const expose = { node: managed, parent: null };
@@ -261,6 +267,38 @@ test("detaching managed Markdown recovers its placement and Reference together",
   assert.equal((await reopened.readResource(id)).resource.relativePath, "relocated/Observation.md");
   assert.equal(await readFile(join(root, "relocated", "Observation.md"), "utf8"), "Saved research");
   assert.equal(await readFile(destination, "utf8"), "Do not overwrite");
+});
+
+test("a replacement at an interrupted detachment destination retains a separate identity", async () => {
+  const { root } = await temporary(false);
+  await writeFile(join(root, "Parent.md"), "# Parent");
+  await mkdir(join(root, "archive"));
+  const store = await ForestStore.open(root);
+  const parent = (await store.explorerSnapshot()).forest.resources[0];
+  const id = parseUuid(randomUUID());
+  await store.saveNote({ version: 1, id, title: "Observation", body: "Saved research",
+    parent: { kind: "markdown", id: parent.resourceId } });
+  const original = (await store.readNote(id)).relativePath;
+  const change = { node: { kind: "markdown" as const, id }, parent: null, destinationFolder: "archive" };
+  const preview = await store.previewParentChange(change);
+  const write = ForestFiles.prototype.write;
+  ForestFiles.prototype.write = function (name, ...args) {
+    if (name === `.meta/markdown/${id}.json`) throw new Error("Interrupted relocation metadata");
+    return write.call(this, name, ...args);
+  };
+  try {
+    await assert.rejects(store.confirmParentChange(change, preview.version), /Interrupted relocation metadata/);
+  } finally { ForestFiles.prototype.write = write; }
+  const destination = join(root, "archive", "Observation.md");
+  await rename(destination, join(root, "recovered research.md"));
+  await writeFile(destination, "Independent replacement");
+
+  const reopened = await ForestStore.open(root);
+  const { forest } = await reopened.explorerSnapshot();
+  assert.notEqual(forest.resources.find(file => file.relativePath === "archive/Observation.md")?.resourceId, id);
+  assert.equal(forest.resources.find(file => file.resourceId === id)?.relativePath, original);
+  assert.equal(await readFile(destination, "utf8"), "Independent replacement");
+  assert.equal(await readFile(join(root, "recovered research.md"), "utf8"), "Saved research");
 });
 
 test("folder relocation replays after a rename and preserves path boundaries and stable IDs", async () => {

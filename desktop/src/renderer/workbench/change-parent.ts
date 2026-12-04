@@ -38,6 +38,7 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   const managed = node.kind === "markdown" ? session().notes?.find(note => note.id === node.id && note.relativePath) : undefined;
   const folderField = element("label", "wb-detail-field", "Folder for detached document");
   const folder = element("select");
+  folder.setAttribute("aria-label", "Folder for detached document");
   folder.add(new Option("Forest root folder", ""));
   for (const path of session().folders ?? []) {
     if (path.split("/").every(part => !part.startsWith("_"))) folder.add(new Option(path, path));

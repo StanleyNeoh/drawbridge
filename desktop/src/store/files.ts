@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readdir, realpath, rename, rm, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -64,7 +64,7 @@ export class ForestFiles {
     await rename(source, destination);
   }
 
-  async relocateDetachedFile(from: string, to: string) {
+  async relocateDetachedFile(from: string, to: string, revision: string) {
     // A journaled hard link claims the destination atomically. If interrupted before
     // unlinking, replay recognizes the exact same entry rather than claiming an occupied name.
     const source = await this.resolvePath(from, true, true);
@@ -75,11 +75,20 @@ export class ForestFiles {
     }
     const original = await stat(source);
     const existing = await stat(destination);
-    if (!original) {
-      if (!existing?.isFile() || existing.nlink !== 1n) throw new Error("The pending move destination changed");
-      return true;
+    async function matches(path: string, expected: NonNullable<typeof original>) {
+      if (!expected.isFile()) return false;
+      const file = await open(path, "r");
+      try {
+        const actual = await file.stat({ bigint: true });
+        if (actual.dev !== expected.dev || actual.ino !== expected.ino || actual.nlink !== expected.nlink) return false;
+        const hash = createHash("sha256").update(await file.readFile()).digest("hex");
+        return "sha256:" + hash === revision;
+      } finally { await file.close(); }
     }
-    if (!original.isFile()) throw new Error("The pending move source changed");
+    if (!original) {
+      return !!existing && existing.nlink === 1n && await matches(destination, existing);
+    }
+    if (!await matches(source, original)) return false;
     if (existing) {
       if (original.dev !== existing.dev || original.ino !== existing.ino) return false;
       if (original.nlink !== 2n || existing.nlink !== 2n) throw new Error("The pending move source changed");

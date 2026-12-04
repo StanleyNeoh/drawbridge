@@ -140,3 +140,14 @@ export async function saveManagedScreenshot(files: ForestFiles, id: UUID, png: U
   await publish(files, id, Buffer.from(png), provenance);
   await rebuildImageIndex(files);
 }
+
+export async function discardInterruptedScreenshot(files: ForestFiles, id: UUID, bytes: Buffer) {
+  const image = await readImageRecord(files, id).catch(error => { if (!missing(error)) throw error; });
+  if (image && (image.storage !== "managed" || image.revision !== screenshotRevision(bytes) || image.explorerVisible || image.parent)) return;
+  const path = managedImagePath(id);
+  const saved = await files.read(path).catch(error => { if (!missing(error)) throw error; });
+  if (saved && !saved.equals(bytes)) return;
+  if (image) await files.remove(metadataPath(id));
+  if (saved) await files.remove(path);
+  if (image || saved) await rebuildImageIndex(files);
+}

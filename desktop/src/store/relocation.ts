@@ -1,4 +1,4 @@
-import { parseForestRelativePath, parseUuid, type ChatRecordV1, type ForestRelativePath, type PassageAnchorV1,
+import { parseDocumentRevision, parseForestRelativePath, parseUuid, type ChatRecordV1, type ForestRelativePath, type PassageAnchorV1,
   type ResourceRef } from "../shared/forest-contracts";
 
 export const moveJournal = ".meta/move-entry.pending.json";
@@ -33,7 +33,8 @@ export function movePlan(value: unknown) {
       toParts.some(part => part.startsWith("_")) || !/\.(md|markdown)$/i.test(from))) {
     throw new Error("Invalid pending detached Markdown Document");
   }
-  return { from, to, kind: value.kind, detach };
+  const detachedRevision = detach && "detachedRevision" in value ? parseDocumentRevision(value.detachedRevision) : undefined;
+  return { from, to, kind: value.kind, detach, detachedRevision };
 }
 
 type ResolvePath = (source: ResourceRef) => ForestRelativePath;
