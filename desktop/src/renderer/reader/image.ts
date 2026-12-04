@@ -8,8 +8,8 @@ import "./image.css";
 export type ImageContent = { bytes: Uint8Array; mediaType: string };
 export type ImageRegion = { x: number; y: number; width: number; height: number };
 type ImageActions = {
-  note(region: ImageRegion, body: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
-  explain(region: ImageRegion, question: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
+  note?(region: ImageRegion, body: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
+  explain?(region: ImageRegion, question: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
   recognize?(region: ImageRegion, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
   canUseParentAnchor?(): boolean;
   useParentAnchor?(region: ImageRegion, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
@@ -148,27 +148,28 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
   function showSelectionMenu(x: number, y: number) {
     const region = selection;
     if (!actions || !region || drag) return;
+    const useAsAnchor = actions.canUseParentAnchor?.() && actions.useParentAnchor;
+    if (!actions.note && !actions.explain && !actions.recognize && !useAsAnchor) return;
     const revision = file.revision;
     async function capture() {
       if (file.revision !== revision) throw new Error("The image changed. Select the region again.");
       return crop(region!);
     }
     passageActions(panel, x, y, {
-      async note(body) { await actions.note(region, body, await capture(), revision); },
-      async explain(question) { await actions.explain(region, question, await capture(), revision); },
+      note: actions.note && (async body => { await actions.note!(region, body, await capture(), revision); }),
+      explain: actions.explain && (async question => { await actions.explain!(region, question, await capture(), revision); }),
       more: [
-        ...(actions.canUseParentAnchor?.() && actions.useParentAnchor ? [{ label: "Use as destination Anchor",
-          run: () => runWithCapture(actions.useParentAnchor!) }] : []),
+        ...(useAsAnchor ? [{ label: "Use as destination Anchor", run: () => runWithCapture(useAsAnchor) }] : []),
         ...(actions.recognize ? [{ label: "Recognize text with DeepSeek",
           run: () => runWithCapture(actions.recognize!) }] : []),
       ],
       restoreFocus: () => surface.focus({ preventScroll: true }),
     });
     function runWithCapture(action: NonNullable<ImageActions["useParentAnchor"]>) {
-        void capture().then(blob => action(region!, blob, revision)).catch(error => {
-          status.textContent = String(error);
-          status.hidden = false;
-        });
+      void capture().then(blob => action(region!, blob, revision)).catch(error => {
+        status.textContent = String(error);
+        status.hidden = false;
+      });
     }
   }
   surface.addEventListener("contextmenu", event => {

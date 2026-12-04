@@ -5,6 +5,7 @@ import {
 } from "../shared/forest-contracts";
 import { validateToolPreferences, type PdfPageRange } from "../shared/nodes";
 import { isConversationContextMode } from "../shared/nodes/conversation";
+import { parseImageSource } from "../shared/image-records";
 
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error("Invalid portable forest record");
@@ -144,7 +145,7 @@ export function anchor(value: unknown): PassageAnchorV1 {
     parseUuid(value.chatId);
     parseUuid(value.messageId);
   } else {
-    const ref = parseResourceRef(value.source);
+    const ref = value.kind === "image-region" ? parseImageSource(value.source) : parseResourceRef(value.source);
     check(value.kind === "markdown-text" ? ref.kind === "markdown" : value.kind === "image-region" ? ref.kind === "image"
       : (value.kind === "pdf-text" || value.kind === "pdf-region") && ref.kind === "pdf");
   }

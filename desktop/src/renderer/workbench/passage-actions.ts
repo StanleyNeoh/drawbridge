@@ -3,8 +3,8 @@ import { contextKey, contextMenu, placePopover, type ContextAction } from "./con
 import "./passage-actions.css";
 
 interface PassageActions {
-  note(text: string): Promise<void>;
-  explain(question: string): Promise<void>;
+  note?(text: string): Promise<void>;
+  explain?(question: string): Promise<void>;
   more?: ContextAction[];
   restoreFocus?: () => void;
 }
@@ -38,8 +38,8 @@ export function passageActions(panel: HTMLElement, x: number, y: number, actions
     if (prior instanceof HTMLElement) prior.focus({ preventScroll: true });
   });
   contextMenu(panel, point, "Selected passage", [
-    { label: "Add Markdown document", run: () => openPassageForm(panel, point, "Add Markdown document", actions.note, restore) },
-    { label: "Explain this", run: () => openPassageForm(panel, point, "Explain this", actions.explain, restore) },
+    ...(actions.note ? [{ label: "Add Markdown document", run: () => openPassageForm(panel, point, "Add Markdown document", actions.note!, restore) }] : []),
+    ...(actions.explain ? [{ label: "Explain this", run: () => openPassageForm(panel, point, "Explain this", actions.explain!, restore) }] : []),
     ...actions.more ?? [],
   ], restore);
 }

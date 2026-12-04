@@ -1,6 +1,6 @@
 import {
-  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseUuid,
-  type DocumentRevision, type ForestReference, type ForestRelativePath, type PassageAnchorV1, type PdfRegionAnchorV1, type UUID,
+  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid,
+  type DocumentRevision, type ForestReference, type ForestRelativePath, type ImageRegionAnchorV1, type PassageAnchorV1, type PdfRegionAnchorV1, type UUID,
 } from "./forest-contracts";
 
 export const imageStoreDirectory = ".meta/image-store";
@@ -8,6 +8,16 @@ export const imageMetadataDirectory = ".meta/images";
 
 export function managedImagePath(id: UUID): `${typeof imageStoreDirectory}/${string}.png` {
   return `${imageStoreDirectory}/${id}.png`;
+}
+
+export function parseImageSource(value: unknown): ImageRegionAnchorV1["source"] {
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "image"
+    || !("resourceId" in value) || !("relativePath" in value)) throw new Error("Expected an Image source");
+  const resourceId = parseUuid(value.resourceId);
+  // An exposed managed Image can be an Anchor source only at its canonical UUID path.
+  const relativePath = value.relativePath === managedImagePath(resourceId)
+    ? value.relativePath as ForestRelativePath : parseResourceRef(value).relativePath;
+  return { kind: "image", resourceId, relativePath };
 }
 
 export type ImageProvenance = {
