@@ -80,29 +80,34 @@ export class ForestJobs {
       });
     } else {
       const id = uuid();
-      let treeId = uuid();
-      const parent = target?.kind === "source" || target?.kind === "branch" ? target : null;
-      const record = { version: 1, id, ...(parent && { reference: referenceAt(parent.anchor) }), turns: [turn],
+      const record = { version: 1, id, turns: [turn],
         ...(this.provider.titleInAnswer || this.provider.generateLabel ? { labelOrigin: "pending" } : {}),
       } as const satisfies Omit<ChatRecordV1, "treeId">;
-      if (parent?.kind === "branch") {
-        const ancestor = await this.store.readChat(parseUuid(parent.anchor.chatId));
-        conversation(ancestor, parseUuid(parent.anchor.messageId), parent.anchor);
-        treeId = ancestor.treeId;
-        chat = await this.store.updateChat(id, () => ({ ...record, treeId }));
+      if (target?.kind === "branch" || target?.kind === "unanchored-branch") {
+        const anchor = target.kind === "branch" ? target.anchor : undefined;
+        const ancestor = await this.store.readChat(parseUuid(target.kind === "branch" ? target.anchor.chatId : target.chatId));
+        if (anchor) conversation(ancestor, parseUuid(anchor.messageId), anchor);
+        const latest = ancestor.turns.findLast(turn => turn.attempt.status === "completed")?.attempt;
+        chat = await this.store.updateChat(id, () => ({
+          ...record, treeId: ancestor.treeId,
+          reference: anchor ? referenceAt(anchor) : { parent: { kind: "chat", id: ancestor.id } },
+          ...(!anchor && { parentHistoryThrough: latest?.status === "completed" ? latest.answer.id : null }),
+        }));
       } else {
-        const resourceId = parent?.kind === "source" ? parent.anchor.source.resourceId : typeof resourceOrTarget === "string" ? resourceOrTarget : null;
+        const treeId = uuid();
+        const anchor = target?.kind === "source" ? target.anchor : undefined;
+        const resourceId = anchor?.source.resourceId ?? (typeof resourceOrTarget === "string" ? resourceOrTarget : null);
         let tree: TreeRecordV1 = { version: 1, id: treeId, root: { kind: "chat", chatId: id }, title: turn.question.text.slice(0, 80), overrides: {} };
-        let reference = record.reference;
+        let reference = anchor ? referenceAt(anchor) : undefined;
         if (resourceId !== null) {
           const manifest = await this.store.readManifest();
           const resource = manifest.resources.find(file => file.resourceId === parseUuid(resourceId));
           if (!resource) throw new Error("Forest node is unavailable");
           const existing = manifest.trees.find(item => item.root.kind !== "chat" && item.root.resourceId === resourceId);
-          if (parent?.kind === "source") {
+          if (anchor) {
             if (!eligible(resource, policy(manifest.settings, existing))) throw new Error("This source is excluded from research");
             const loaded = await this.store.readResource(resourceId);
-            validateSource(parent.anchor, loaded.resource, loaded.content);
+            validateSource(anchor, loaded.resource, loaded.content);
           }
           const { kind, relativePath, resourceId: key } = resource;
           tree = { ...tree, root: { kind, relativePath, resourceId: key }, title: relativePath.split("/").at(-1)! };

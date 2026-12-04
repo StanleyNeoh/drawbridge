@@ -216,11 +216,16 @@ export function chat(value: unknown): StoredChat {
     object(value.reference);
     const parent = parseForestNodeRef(value.reference.parent);
     check(parent.id !== value.id && value.folder === undefined);
+    if (value.parentHistoryThrough !== undefined) check(parent.kind === "chat" && value.reference.anchor === undefined);
     if (value.reference.anchor !== undefined) {
       const location = anchor(value.reference.anchor);
       check("source" in location ? parent.id === location.source.resourceId && parent.kind === location.source.kind
         : parent.id === location.chatId && parent.kind === "chat");
     }
+  }
+  if (value.parentHistoryThrough !== undefined) {
+    check(value.reference !== undefined);
+    if (value.parentHistoryThrough !== null) parseUuid(value.parentHistoryThrough);
   }
   check(Array.isArray(value.turns));
   for (const turn of value.turns) {

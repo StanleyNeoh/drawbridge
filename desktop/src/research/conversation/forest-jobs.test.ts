@@ -103,6 +103,61 @@ test("a follow-up and retry keep the Conversation's saved passage and its Parent
   });
 });
 
+test("an unanchored branch keeps only the Parent history through its last completed Turn", async () => {
+  await withForest(async (store, dir) => {
+    const firstReply = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
+    const secondReply = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
+    const branchRequests = new Map<string, string[][]>();
+    const mock = new MockProvider(0);
+    const provider: ModelProvider = {
+      propose: mock.propose.bind(mock),
+      async answer(request) {
+        const texts = request.messages.map(message => message.text);
+        const question = texts.at(-1)!;
+        if (question === "First Parent question") return firstReply.promise;
+        if (question === "Second Parent question") return secondReply.promise;
+        const requests = branchRequests.get(question) ?? [];
+        requests.push(texts);
+        branchRequests.set(question, requests);
+        if (question === "Retry the branch" && requests.length === 1) return { status: "canceled" };
+        return { status: "completed", answer: { text: "Branch answer", citations: [] } };
+      },
+    };
+    const jobs = new ForestJobs(store, provider);
+    const { chatId: parentId } = await jobs.ask(null, "First Parent question");
+    const target = { kind: "unanchored-branch", chatId: parentId } as const;
+    const empty = await jobs.ask(target, "Start without inherited Turns");
+    firstReply.resolve({ status: "completed", answer: { text: "First Parent answer", citations: [] } });
+    await idle(jobs);
+    expect(branchRequests.get("Start without inherited Turns")).toEqual([["Start without inherited Turns"]]);
+
+    await jobs.ask(null, "Second Parent question", parentId);
+    const branch = await jobs.ask(target, "Start with one inherited Turn");
+    secondReply.resolve({ status: "completed", answer: { text: "Second Parent answer", citations: [] } });
+    await idle(jobs);
+    const parentHistory = ["First Parent question", "First Parent answer"];
+    expect(branchRequests.get("Start with one inherited Turn")).toEqual([[...parentHistory, "Start with one inherited Turn"]]);
+    await jobs.ask(null, "Later Parent question", parentId);
+    await idle(jobs);
+
+    const reopened = await ForestStore.open(dir);
+    const resumed = new ForestJobs(reopened, provider);
+    await resumed.ask(null, "Resume the empty branch", empty.chatId);
+    const retry = await resumed.ask(null, "Retry the branch", branch.chatId);
+    await idle(resumed);
+    await resumed.retry(branch.chatId, retry.questionId, retry.attemptId);
+    await idle(resumed);
+    expect(branchRequests.get("Resume the empty branch")).toEqual([[
+      "Start without inherited Turns", "Branch answer", "Resume the empty branch",
+    ]]);
+    const retryHistory = [...parentHistory, "Start with one inherited Turn", "Branch answer", "Retry the branch"];
+    expect(branchRequests.get("Retry the branch")).toEqual([retryHistory, retryHistory]);
+    const saved = await reopened.readChat(branch.chatId);
+    expect(saved.reference).toEqual({ parent: { kind: "chat", id: parentId } });
+    expect(saved.turns.map(turn => turn.question.text)).toEqual(["Start with one inherited Turn", "Retry the branch"]);
+  });
+});
+
 test("a Conversation created at a PDF region sends the capture and the Parent page range on follow-up", async () => {
   await withForest(async (store, dir) => {
     await cp(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(dir, "Guide.pdf"));
