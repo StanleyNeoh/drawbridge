@@ -1,7 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { PdfRegionAnchorV1 } from "../../shared/forest-contracts";
-import { allowsPdfPages } from "../../shared/nodes/pdf";
 import { excerpt, focused, fullRange } from "../context/ranges";
 import type { SourceInput } from "../context/source-input";
 import { drawImageFocus } from "../context/focus-image";
@@ -49,23 +48,28 @@ async function renderFocus(page: PDFPageProxy, region: PdfRegionAnchorV1["region
 export async function retrievePdf({ result, file, content, revision, original, limit, question,
   signal, pages, sourcePage, expansion, root, add }: SourceInput) {
   if (typeof content === "string") throw new Error("Expected PDF source content");
-  const range = root?.kind === "pdf" && "from" in root ? root : undefined;
-  const focusOutsideRange = original && "pageIndex" in original && !allowsPdfPages(root, original.pageIndex + 1);
-  if (focusOutsideRange) result.history.skipped.push(file.relativePath + " (focus is outside the configured page range)");
   const source = { resourceId: file.resourceId, relativePath: file.relativePath };
   await withPdf(content, async pdf => {
     const selected = original?.kind === "pdf-text" ? original : undefined;
     const center = Math.min(pdf.numPages - 1, selected?.pageIndex ?? (original?.kind === "pdf-region" ? original.pageIndex : sourcePage));
     if (expansion && (expansion.unit !== "page" || expansion.to > pdf.numPages)) throw new Error("PDF range is unavailable");
     if (original && "pageIndex" in original && original.pageIndex >= pdf.numPages) throw new Error("PDF anchor is unavailable");
-    if (range && range.to > pdf.numPages) throw new Error("PDF page range is unavailable");
-    const mode = root?.kind === "pdf" && "mode" in root ? root : undefined;
+    const mode = root?.kind === "pdf" ? root : undefined;
     const whole = mode?.mode === "all-pages";
     const window = mode?.mode === "page-window" ? mode : pages;
-    const fullPages = whole || !!window || !!range || !!expansion;
-    const start = expansion ? expansion.from - 1 : range ? range.from - 1 : whole ? 0 : window ? Math.max(0, center - window.before) : center;
-    const stop = expansion?.to ?? range?.to ?? (whole ? pdf.numPages
+    const requested = mode?.mode === "requested-pages" ? mode : undefined;
+    const fullPages = whole || !!window || !!expansion || !!requested;
+    let start = expansion ? expansion.from - 1 : whole ? 0 : window ? Math.max(0, center - window.before) : center;
+    let stop = expansion?.to ?? (whole ? pdf.numPages
       : Math.min(pdf.numPages, window ? center + window.after + 1 : start + (selected && limit !== "resource" ? 1 : 8)));
+    if (requested) {
+      start = Math.min(pdf.numPages - 1, requested.from - 1);
+      stop = Math.min(pdf.numPages, requested.to);
+      if (original && "pageIndex" in original) {
+        start = Math.min(start, original.pageIndex);
+        stop = Math.max(stop, original.pageIndex + 1);
+      }
+    }
     if (original?.kind === "pdf-region" && original.pageIndex >= start && original.pageIndex < stop) {
       const page = original.pageIndex + 1;
       const bytes = await renderFocus(await pdf.getPage(page), original.region, signal);

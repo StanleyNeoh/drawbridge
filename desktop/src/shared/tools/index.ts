@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { expandSourceContext } from "./expand-source-context";
 import { createMarkdownFile } from "./create-markdown-file";
+import { requestAnchorContext } from "./request-anchor-context";
 import { proposeMarkdownEdits } from "./propose-markdown-edits";
 
 export const toolDefinitions = {
   [expandSourceContext.name]: expandSourceContext,
   [createMarkdownFile.name]: createMarkdownFile,
+  [requestAnchorContext.name]: requestAnchorContext,
   [proposeMarkdownEdits.name]: proposeMarkdownEdits,
 };
 

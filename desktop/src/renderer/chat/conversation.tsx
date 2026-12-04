@@ -6,7 +6,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from "re
 import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui";
 import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, ForestNodeRef, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
-import type { ConversationContextMode, PdfPageRange } from "../../shared/nodes";
+import type { ConversationContextMode, PdfAnchorContext } from "../../shared/nodes";
 import { conversationContextLabels, isConversationContextMode } from "../../shared/nodes/conversation";
 import type { ImageRecord } from "../../shared/image-records";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
@@ -68,7 +68,7 @@ export interface ForestWorkbenchApi {
   refresh(): Promise<ForestSession>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   resolveNodePath(path: string): Promise<ForestNodeRef | undefined>;
-  setPdfSourceContext(id: string, range: PdfPageRange | null): Promise<void>;
+  setPdfSourceContext(id: string, context: PdfAnchorContext | null): Promise<void>;
   setConversationSourceContext(id: string, mode: ConversationContextMode | null): Promise<void>;
   readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;
   ask(resourceId: string | null, question: string, chatId?: string, scope?: ResearchScope, modelFileId?: string): Promise<{ chatId: string; attemptId: string }>;

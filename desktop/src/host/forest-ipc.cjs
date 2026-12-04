@@ -263,13 +263,10 @@ function registerForestHandlers(profile, getWindow, trusted) {
     return { count: await pdfPageCount(content), revision: resource.revision };
   }
   bound("pdf-page-count", async (current, id) => (await pdfSource(current, id)).count);
-  bound("pdf-source-context", async (current, id, range) => {
-    if (range === null) return current.store.updatePdfSourceContext(id, null);
-    if (range?.kind !== "pdf" || !Number.isSafeInteger(range.from) || !Number.isSafeInteger(range.to) || range.from < 1 || range.to < range.from)
-      throw new Error("Enter a valid inclusive PDF page range.");
-    const { count, revision } = await pdfSource(current, id);
-    if (range.to > count) throw new Error(`End page must be ${count} or lower.`);
-    return current.store.updatePdfSourceContext(id, { kind: "pdf", from: range.from, to: range.to }, revision);
+  bound("pdf-source-context", async (current, id, context) => {
+    if (context === null) return current.store.updatePdfSourceContext(id, null);
+    const { resource } = await current.store.readResource(id);
+    return current.store.updatePdfSourceContext(id, context, resource.revision);
   });
   bound("open-evidence", async (current, chat, attempt, id, kind) => {
     const record = await current.store.readChat(chat);

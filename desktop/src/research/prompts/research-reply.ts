@@ -3,6 +3,7 @@ import { nodeDefinitions } from "../../shared/nodes";
 import type { ChatProviderRequest } from "../../shared/provider-contracts";
 import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
+import { requestAnchorContext } from "../../shared/tools/request-anchor-context";
 import type { ToolName } from "../../shared/tools";
 
 const nonempty = z.string().regex(/\S/);
@@ -16,6 +17,7 @@ const defaultTools = [expandSourceContext.name, createMarkdownFile.name] as cons
 function toolCallSchema(tools: readonly ToolName[]) {
   return z.union([
     tools.includes(expandSourceContext.name) ? expandSourceContext.schema : z.never(),
+    tools.includes(requestAnchorContext.name) ? requestAnchorContext.schema : z.never(),
     tools.includes(createMarkdownFile.name) ? createMarkdownFile.schema : z.never(),
   ]);
 }
@@ -26,6 +28,10 @@ function structuredSchema(tools: readonly ToolName[]) {
     localCitations: z.array(localCitationSchema),
     toolCalls: z.array(toolCallSchema(tools)),
   }).superRefine((reply, context) => {
+    const requested = reply.toolCalls.some(call => call.name === requestAnchorContext.name);
+    if (requested && (reply.answerMarkdown !== "" || reply.localCitations.length || reply.toolCalls.length !== 1)) {
+      context.addIssue({ code: "custom", message: "An Anchor Context request must be the only tool call in its reply" });
+    }
     const expands = reply.toolCalls.some(call => call.name === expandSourceContext.name);
     if (expands && (reply.answerMarkdown !== "" || reply.localCitations.length ||
       reply.toolCalls.some(call => call.name !== expandSourceContext.name))) {
@@ -102,11 +108,14 @@ function structuredEnding(tools: readonly ToolName[]) {
   const expansion = tools.includes(expandSourceContext.name)
     ? expandSourceContext.instructions + " For this reply, leave answerMarkdown and localCitations empty."
     : "";
+  const requested = tools.includes(requestAnchorContext.name)
+    ? requestAnchorContext.instructions + " Return just that tool call, with empty answerMarkdown and localCitations."
+    : "";
   const markdown = tools.includes(createMarkdownFile.name) ? createMarkdownFile.instructions : "";
   return [
     "Return one JSON object matching this schema.\n" + JSON.stringify(z.toJSONSchema(structuredSchema(tools))),
     "Include answerMarkdown, localCitations, and toolCalls. Use empty arrays when there are no citations or calls.",
-    localCitationInstructions, expansion, markdown,
+    localCitationInstructions, expansion, requested, markdown,
     "Example JSON\n" + JSON.stringify(example, null, 2),
   ].filter(Boolean).join("\n\n");
 }
@@ -115,16 +124,20 @@ function hostedEnding(tools: readonly ToolName[]) {
   const expansion = tools.includes(expandSourceContext.name)
     ? expandSourceContext.instructions + " For this reply, return only a <drawbridge> block with expansion calls and an empty localCitations array."
     : "";
+  const requested = tools.includes(requestAnchorContext.name)
+    ? requestAnchorContext.instructions + " Return only a <drawbridge> block with that tool call and an empty localCitations array."
+    : "";
   return [
     "Use hosted web search when it helps answer the question. Attach native web citations to the claims they support. Include a short source quote or section heading when you can identify it precisely.",
-    expansion,
+    expansion, requested,
     tools.includes(createMarkdownFile.name) && createMarkdownFile.instructions,
     `When answering, write the final Markdown followed by a <drawbridge> block on a new line.
 Use an empty toolCalls array when no Forest tool is needed. Include localCitations for claims supported by local evidence,
 or use an empty array. Keep native web citations in the Markdown.`,
     localCitationInstructions,
     "Put the <drawbridge> block last, without code fences. Its contents must match this schema.\n" + JSON.stringify(z.toJSONSchema(hostedSchema(tools))),
-    expansion && `Example request for more PDF context\n<drawbridge>\n${JSON.stringify({ localCitations: [], toolCalls: [expandSourceContext.example] })}\n</drawbridge>`,
+    expansion && `Example source context request\n<drawbridge>\n${JSON.stringify({ localCitations: [], toolCalls: [expandSourceContext.example] })}\n</drawbridge>`,
+    requested && `Example Anchor Context request\n<drawbridge>\n${JSON.stringify({ localCitations: [], toolCalls: [requestAnchorContext.example] })}\n</drawbridge>`,
   ].filter(Boolean).join("\n\n");
 }
 

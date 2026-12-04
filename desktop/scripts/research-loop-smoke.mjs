@@ -173,7 +173,7 @@ async function verifyRootContext(page) {
   });
   const completed = chat => completedAttempt(page, seeded.sessionId, chat);
   const original = await completed(seeded.chat);
-  assert.deepEqual(original.evidence.skipped, []);
+  assert.deepEqual(original.requests[0].body.research.source, { kind: "pdf", mode: "all-pages" });
   await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   const fields = page.locator(".settings-node-context:visible");
@@ -181,11 +181,7 @@ async function verifyRootContext(page) {
   await fields.getByText("Whole document", { exact: true }).waitFor();
   assert.equal(await fields.locator("input, select, button").count(), 0);
   await button(settings, "PDF").click();
-  assert.deepEqual(await fields.locator("label").allTextContents(), ["All pages", "Pages before", "Pages after"]);
-  assert.equal(await fields.locator("fieldset, select").count(), 0);
-  await page.getByRole("spinbutton", { name: "Pages after", exact: true }).fill("1");
-  await button(fields, "Save source context").click();
-  await fields.getByText("Source context saved.", { exact: true }).waitFor();
+  await fields.getByText("Set Anchor Context in each PDF's reader.", { exact: true }).waitFor();
   await button(settings, "Conversation").click();
   const mode = fields.getByRole("combobox", { name: "Conversation context", exact: true });
   assert.deepEqual(await mode.locator("option").allTextContents(), ["Current bubble", "Chat history"]);
@@ -196,20 +192,19 @@ async function verifyRootContext(page) {
   await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
   await page.evaluate(({ sessionId, pdf, chat }) => window.drawbridge.ask(sessionId, pdf, "Check the updated PDF pages", chat), seeded);
   const updated = await completed(seeded.chat);
-  assert.deepEqual(updated.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
+  assert.deepEqual(updated.requests[0].body.research.source, { kind: "pdf", mode: "all-pages" });
   const selectedQuestion = await page.evaluate(async ({ sessionId, chat }) =>
     (await window.drawbridge.readChat(sessionId, chat)).turns[1].question, seeded);
   await button(page.getByRole("navigation", { name: "Research forest" }), "mixed-scan.pdf").click();
   const reader = page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true });
-  await button(reader, "PDF source context").click();
-  const rangeDialog = page.getByRole("dialog", { name: "PDF source context", exact: true });
-  await rangeDialog.getByRole("spinbutton", { name: "Last page" }).fill("1");
-  await button(rangeDialog, "Save page range").click();
+  await button(reader, "PDF Anchor Context").click();
+  const rangeDialog = page.getByRole("dialog", { name: "PDF Anchor Context", exact: true });
+  await rangeDialog.getByRole("spinbutton", { name: "Pages after the Anchor" }).fill("1");
+  await button(rangeDialog, "Save Anchor Context").click();
   await rangeDialog.waitFor({ state: "hidden" });
-  await page.evaluate(({ sessionId, pdf, chat }) => window.drawbridge.ask(sessionId, pdf, "Read just the saved PDF range", chat), seeded);
-  const restricted = await completed(seeded.chat);
-  assert.deepEqual(restricted.requests[0].body.research.source, { kind: "pdf", from: 1, to: 1 });
-  assert.deepEqual(restricted.evidence.skipped, []);
+  await page.evaluate(({ sessionId, pdf, chat }) => window.drawbridge.ask(sessionId, pdf, "Read without a PDF Anchor", chat), seeded);
+  const unanchored = await completed(seeded.chat);
+  assert.deepEqual(unanchored.requests[0].body.research.source, { kind: "pdf", mode: "all-pages" });
   const quote = selectedQuestion.text;
   const branchFromQuestion = question => page.evaluate(async ({ seeded, selectedQuestion, question }) => {
     const { sessionId, chat } = seeded;
@@ -794,8 +789,6 @@ try {
     await page.locator("#resume-forest").click();
     await button(page, "Settings").click();
     const nav = page.getByRole("navigation", { name: "Settings pages" });
-    await button(nav, "PDF").click();
-    assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
     await button(nav, "Conversation").click();
     assert.equal(await page.getByRole("combobox", { name: "Conversation context", exact: true }).inputValue(), "selected-message");
     await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
@@ -812,10 +805,15 @@ try {
     assert.equal(await branchContext.inputValue(), "");
     await button(conversationDialog, "Cancel").click();
     await button(page.getByRole("navigation", { name: "Research forest" }), "mixed-scan.pdf").click();
-    await button(page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true }), "PDF source context").click();
-    const rangeDialog = page.getByRole("dialog", { name: "PDF source context", exact: true });
-    assert.equal(await rangeDialog.getByRole("spinbutton", { name: "Last page" }).inputValue(), "1");
-    await button(rangeDialog, "Use forest defaults").click();
+    await button(page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true }), "PDF Anchor Context").click();
+    const rangeDialog = page.getByRole("dialog", { name: "PDF Anchor Context", exact: true });
+    assert.equal(await rangeDialog.getByRole("spinbutton", { name: "Pages after the Anchor" }).inputValue(), "1");
+    await rangeDialog.getByRole("checkbox", { name: "Whole PDF" }).check();
+    await button(rangeDialog, "Save Anchor Context").click();
+    await rangeDialog.waitFor({ state: "hidden" });
+    await button(page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true }), "PDF Anchor Context").click();
+    assert.equal(await rangeDialog.getByRole("checkbox", { name: "Whole PDF" }).isChecked(), true);
+    await button(rangeDialog, "Reset to Anchor page").click();
     await rangeDialog.waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(async () => {
       const { sessionId, forest } = await window.drawbridge.restoreForest();

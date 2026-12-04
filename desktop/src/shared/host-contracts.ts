@@ -1,6 +1,6 @@
 import type {
   ChatAttemptV1,
-  ChatParentV1,
+  ChatDraft,
   ChatRecordV1,
   DocumentRevision,
   ForestManifestV1,
@@ -25,7 +25,7 @@ interface ForestCommand {
   sessionId: UUID;
 }
 
-type ChatTarget = ChatParentV1 | { kind: "standalone" } | { kind: "continue"; chatId: UUID };
+type ChatTarget = ChatDraft | { kind: "standalone" } | { kind: "continue"; chatId: UUID };
 
 interface QuestionReceipt {
   chatId: UUID;

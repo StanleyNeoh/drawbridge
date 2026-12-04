@@ -28,7 +28,7 @@ async function idle(jobs: ForestJobs) {
   expect(jobs.activeCount).toBe(0);
 }
 
-test("a Root Conversation can use its hosted model to save a named Markdown Branch Node", async () => {
+test("Conversations with or without a Parent save named Markdown Branch Nodes under themselves", async () => {
   await withForest(async (store, dir) => {
     const mock = new MockProvider(0);
     const requests: ChatProviderRequest[] = [];
@@ -44,6 +44,9 @@ test("a Root Conversation can use its hosted model to save a named Markdown Bran
     });
     const { chatId } = await jobs.ask(null, "Save these findings as a Markdown Document.");
     await idle(jobs);
+    const source = await store.createMarkdown("Source.md", "Original work");
+    const second = await jobs.ask(source.resourceId, "Save findings from this source as Markdown.");
+    await idle(jobs);
     expect(requests[0].research?.tools).toContain("create_markdown_file");
     expect(requests[0].research?.tools).not.toContain("create_cheatsheet");
     const reopened = await ForestStore.open(dir);
@@ -55,6 +58,14 @@ test("a Root Conversation can use its hosted model to save a named Markdown Bran
     expect(document.resource.parent).toEqual({ kind: "chat", id: chatId });
     expect(document.resource.anchor).toBeUndefined();
     expect(document.content).toBe("# Reading findings\n\nA first draft.");
+    const nested = (await reopened.readChat(second.chatId)).turns[0].attempt;
+    if (nested.status !== "completed" || !nested.markdownFile) throw new Error("Expected a second saved Markdown Document");
+    const copy = await reopened.readResource(nested.markdownFile.resourceId);
+    if (copy.resource.kind !== "markdown") throw new Error("Expected a Markdown Document");
+    expect(copy.resource.relativePath).toBe(parseForestRelativePath("Reading findings (2).md"));
+    expect(copy.resource.parent).toEqual({ kind: "chat", id: second.chatId });
+    expect(copy.resource.anchor).toBeUndefined();
+    expect((await reopened.readResource(source.resourceId)).content).toBe("Original work");
   });
 });
 
@@ -134,11 +145,66 @@ test("a follow-up and retry keep the Conversation's saved passage and its Parent
   });
 });
 
+test("an unanchored branch keeps only the Parent history through its last completed Turn", async () => {
+  await withForest(async (store, dir) => {
+    const firstReply = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
+    const secondReply = Promise.withResolvers<ProviderReply<ChatProviderAnswer>>();
+    const branchRequests = new Map<string, string[][]>();
+    const mock = new MockProvider(0);
+    const provider: ModelProvider = {
+      propose: mock.propose.bind(mock),
+      async answer(request) {
+        const texts = request.messages.map(message => message.text);
+        const question = texts.at(-1)!;
+        if (question === "First Parent question") return firstReply.promise;
+        if (question === "Second Parent question") return secondReply.promise;
+        const requests = branchRequests.get(question) ?? [];
+        requests.push(texts);
+        branchRequests.set(question, requests);
+        if (question === "Retry the branch" && requests.length === 1) return { status: "canceled" };
+        return { status: "completed", answer: { text: "Branch answer", citations: [] } };
+      },
+    };
+    const jobs = new ForestJobs(store, provider);
+    const { chatId: parentId } = await jobs.ask(null, "First Parent question");
+    const target = { kind: "unanchored-branch", chatId: parentId } as const;
+    const empty = await jobs.ask(target, "Start without inherited Turns");
+    firstReply.resolve({ status: "completed", answer: { text: "First Parent answer", citations: [] } });
+    await idle(jobs);
+    expect(branchRequests.get("Start without inherited Turns")).toEqual([["Start without inherited Turns"]]);
+
+    await jobs.ask(null, "Second Parent question", parentId);
+    const branch = await jobs.ask(target, "Start with one inherited Turn");
+    secondReply.resolve({ status: "completed", answer: { text: "Second Parent answer", citations: [] } });
+    await idle(jobs);
+    const parentHistory = ["First Parent question", "First Parent answer"];
+    expect(branchRequests.get("Start with one inherited Turn")).toEqual([[...parentHistory, "Start with one inherited Turn"]]);
+    await jobs.ask(null, "Later Parent question", parentId);
+    await idle(jobs);
+
+    const reopened = await ForestStore.open(dir);
+    const resumed = new ForestJobs(reopened, provider);
+    await resumed.ask(null, "Resume the empty branch", empty.chatId);
+    const retry = await resumed.ask(null, "Retry the branch", branch.chatId);
+    await idle(resumed);
+    await resumed.retry(branch.chatId, retry.questionId, retry.attemptId);
+    await idle(resumed);
+    expect(branchRequests.get("Resume the empty branch")).toEqual([[
+      "Start without inherited Turns", "Branch answer", "Resume the empty branch",
+    ]]);
+    const retryHistory = [...parentHistory, "Start with one inherited Turn", "Branch answer", "Retry the branch"];
+    expect(branchRequests.get("Retry the branch")).toEqual([retryHistory, retryHistory]);
+    const saved = await reopened.readChat(branch.chatId);
+    expect(saved.reference).toEqual({ parent: { kind: "chat", id: parentId } });
+    expect(saved.turns.map(turn => turn.question.text)).toEqual(["Start with one inherited Turn", "Retry the branch"]);
+  });
+});
+
 test("a Conversation created at a PDF region sends the enclosing page and red focus on follow-up", async () => {
   await withForest(async (store, dir) => {
     await cp(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(dir, "Guide.pdf"));
     const file = (await store.snapshot()).forest.resources.find(item => item.relativePath === "Guide.pdf")!;
-    await store.updatePdfSourceContext(file.resourceId, { kind: "pdf", from: 1, to: 1 }, file.revision);
+    await store.updatePdfSourceContext(file.resourceId, { kind: "pdf", mode: "page-window", before: 0, after: 0 }, file.revision);
     const requests: ChatProviderRequest[] = [];
     const mock = new MockProvider(0);
     const jobs = new ForestJobs(store, {
