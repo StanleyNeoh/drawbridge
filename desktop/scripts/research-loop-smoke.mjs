@@ -243,20 +243,9 @@ async function verifyToolSettings(page) {
   await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
-  await button(settings, "Markdown").click();
-  await web.uncheck();
-  await page.getByText("Tool preference saved.", { exact: true }).waitFor();
-  const info = button(page, "About Search the web");
-  const docs = await openDesktopPanel(app, () => info.click(), "Documentation");
-  await docs.panel.getByRole("heading", { name: "How it is called" }).waitFor();
-  await button(docs.panel, "Raw JSON").click();
-  const schema = JSON.parse(await docs.panel.locator(".wb-verbatim").textContent());
-  assert.deepEqual(schema.anyOf[0].properties.tools.prefixItems.map(item => item.properties.type.const), ["deepseek_web_search", "deepseek_read_url"]);
-  await closeDesktopPanel(docs.panel);
-  if (!await settings.isVisible()) await button(page, "Settings").click();
-  for (const kind of ["PDF", "Conversation"]) {
+  for (const kind of ["Markdown", "PDF", "Conversation"]) {
     await button(settings, kind).click();
-    assert.ok(await web.isChecked());
+    assert.equal(await web.count(), 0);
   }
   await page.keyboard.press("Escape");
   const { sessionId, forest } = await page.evaluate(() => window.drawbridge.restoreForest());
@@ -266,7 +255,7 @@ async function verifyToolSettings(page) {
     const attempt = await completedAttempt(page, sessionId, receipt.chatId);
     const research = attempt.requests[0].body.research;
     assert.equal(research.kind, kind);
-    assert.equal(research.tools.includes("web_search"), kind !== "markdown");
+    assert.equal(research.tools.includes("web_search"), false);
   }
 }
 
@@ -279,7 +268,7 @@ async function verifyDocumentation(page) {
   await button(guide, "Workbench controls").click();
   await docs.panel.getByRole("article").getByRole("heading", { name: "Workbench controls", exact: true }).waitFor();
   const labels = await tools.getByRole("button").allTextContents();
-  assert.ok(labels.length >= 4);
+  assert.ok(labels.length > 0);
   const schemas = new Map();
   async function rawSchema(panel) {
     await button(panel, "Raw JSON").click();
@@ -648,7 +637,7 @@ function seedPdfDeletion() {
   manifest.resources.push(source);
   writeFileSync(manifestPath, JSON.stringify(manifest));
   const legacyChatFolder = path.join(folder, ".chats");
-  const chatFolder = path.join(folder, ".meta", "chat");
+  const chatFolder = path.join(folder, ".meta", "conversation");
   const affected = readdirSync(legacyChatFolder).sort().slice(0, 4).map((name, index) => {
     const file = path.join(legacyChatFolder, name);
     const record = JSON.parse(readFileSync(file, "utf8"));
@@ -750,8 +739,6 @@ try {
     await clear.waitFor({ state: "hidden" });
     assert.deepEqual(JSON.parse(readFileSync(path.join(profile, "provider.json"), "utf8")), { model: "deepseek-v4-pro", encrypted: "" });
     await button(detachedNav, "Conversation").click();
-    await detached.panel.getByRole("checkbox", { name: "Search the web", exact: true }).uncheck();
-    await detached.panel.getByText("Tool preference saved.", { exact: true }).waitFor();
     await dockDesktopPanel(app, page, detached.page, detached.panel, "Settings");
     assert.equal(await button(nav, "Conversation").getAttribute("aria-current"), "page");
     await button(nav, "PDF").click();
@@ -794,9 +781,6 @@ try {
     assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
     assert.equal(await page.getByRole("checkbox", { name: "All pages", exact: true }).isChecked(), true);
     assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).isDisabled(), true);
-    assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), true);
-    await button(reopenedNav, "Conversation").click();
-    assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), false);
     console.log("Settings icon, shared tabs, detach and dock, provider model selection, key clearing and replacement, and persisted settings passed.");
   } else if (process.argv.includes("--root-context")) {
     await verifyRootContext(page);
@@ -882,13 +866,11 @@ try {
     await button(page, "Settings").click();
     const settings = page.getByRole("navigation", { name: "Settings pages" });
     const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
-    await button(settings, "Markdown").click();
-    assert.equal(await web.isChecked(), false);
-    for (const kind of ["PDF", "Conversation"]) {
+    for (const kind of ["Markdown", "PDF", "Conversation"]) {
       await button(settings, kind).click();
-      assert.ok(await web.isChecked());
+      assert.equal(await web.count(), 0);
     }
-    console.log("Per-kind tool preferences affected requests and persisted across reopening. The tool information window matched the hosted schema.");
+    console.log("Hosted web search is absent from per-kind tool settings and Conversation tool requests.");
   } else if (process.argv.includes("--documentation")) {
     await verifyDocumentation(page);
     console.log("Documentation opened from Home and the workbench. Every tool page matched across browsing, search, and its Settings information button. Views reused the window and docking preserved its page.");

@@ -4,7 +4,7 @@ import { MarkdownText } from "@/renderer/components/markdown-text";
 import { ActionBarMorePrimitive, useAuiState, type TextMessagePartProps, type ThreadMessageLike } from "@assistant-ui/react";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui";
-import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
+import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, ForestNodeRef, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
 import type { ConversationContextMode, PdfAnchorContext } from "../../shared/nodes";
 import { conversationContextLabels, isConversationContextMode } from "../../shared/nodes/conversation";
@@ -67,6 +67,7 @@ export interface ForestWorkbenchApi {
   cancelProposal(requestId: string): Promise<void>;
   refresh(): Promise<ForestSession>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
+  resolveNodePath(path: string): Promise<ForestNodeRef | undefined>;
   setPdfSourceContext(id: string, context: PdfAnchorContext | null): Promise<void>;
   setConversationSourceContext(id: string, mode: ConversationContextMode | null): Promise<void>;
   readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;

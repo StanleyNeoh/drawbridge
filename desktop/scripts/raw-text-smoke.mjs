@@ -192,7 +192,7 @@ try {
   console.log("Both raw inspectors and the documentation schema passed the shared viewer checks.");
   await closeFixture();
 
-  const chats = path.join(folder, ".meta", "chat");
+  const chats = path.join(folder, ".meta", "conversation");
   const [file] = (await readdir(chats)).filter(name => name.endsWith(".json") && name !== "index.json");
   const target = path.join(chats, file);
   const chat = JSON.parse(await readFile(target, "utf8"));

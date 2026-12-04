@@ -2,7 +2,7 @@ import type { NodeDefinition } from "./types";
 
 export const pdf: NodeDefinition = {
   label: "PDF",
-  tools: ["web_search", "request_anchor_context", "create_cheatsheet"],
+  tools: ["request_anchor_context", "create_cheatsheet"],
   sourceContext: {
     label: "Anchor Context",
     resolve(context) {

@@ -781,17 +781,17 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           revision = disk.resource.revision;
           return disk.content;
         },
-        openLink(href) {
+        async openLink(href) {
           if (href.startsWith("drawbridge:chat/")) {
             const id = href.slice("drawbridge:chat/".length);
             if (chat(id)) open(id); else report("Linked conversation unavailable.");
             return;
           }
           const parts = writing.relativePath.split("/").slice(0, -1);
-        if (/[:\\?#]/.test(href) || href.startsWith("/")) { report("Choose a forest-relative file link."); return; }
-        let target;
-        try { target = decodeURIComponent(href); } catch { report("Invalid file link."); return; }
-        if (/[:\\?]/.test(target) || target.startsWith("/")) { report("Choose a forest-relative file link."); return; }
+          if (/[:\\?#]/.test(href) || href.startsWith("/")) { report("Choose a forest-relative file link."); return; }
+          let target;
+          try { target = decodeURIComponent(href); } catch { report("Invalid file link."); return; }
+          if (/[:\\?]/.test(target) || target.startsWith("/")) { report("Choose a forest-relative file link."); return; }
           for (const part of target.split("/")) {
             if (part === "..") {
               if (!parts.length) { report("File link leaves the forest."); return; }
@@ -799,6 +799,15 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
             } else if (part && part !== ".") parts.push(part);
           }
           const relativePath = parts.join("/").toLowerCase();
+          if (relativePath.startsWith(".meta/")) {
+            try {
+              const node = await host.resolveNodePath(relativePath);
+              if (node && !valid(node.id)) await update();
+              if (node && valid(node.id)) { open(node.id); return; }
+            } catch { /* The Forest or linked record may no longer be available. */ }
+            report("Linked Forest Node unavailable.");
+            return;
+          }
           const candidate = session.forest.resources.find(entry =>
             entry.relativePath.toLowerCase() === relativePath && session.availableResourceIds.includes(entry.resourceId));
           const linkedImage = session.images?.find(entry => entry.storage === "user" && entry.relativePath.toLowerCase() === relativePath);

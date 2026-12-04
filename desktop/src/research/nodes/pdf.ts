@@ -1,6 +1,9 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { createCanvas } from "@napi-rs/canvas";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import type { PdfRegionAnchorV1 } from "../../shared/forest-contracts";
 import { excerpt, focused, fullRange } from "../context/ranges";
 import type { SourceInput } from "../context/source-input";
+import { drawImageFocus } from "../context/focus-image";
 
 async function withPdf<T>(content: Uint8Array, read: (pdf: PDFDocumentProxy) => T | Promise<T>) {
   const modulePath = "pdfjs-dist/legacy/build/pdf.mjs";
@@ -23,16 +26,28 @@ export function pdfPageText(content: Uint8Array, pageIndex: number) {
   });
 }
 
-export async function retrievePdf({ store, result, file, content, revision, original, limit, question,
+async function renderFocus(page: PDFPageProxy, region: PdfRegionAnchorV1["region"], signal: AbortSignal) {
+  const fullSize = page.getViewport({ scale: 1 });
+  const scale = Math.min(2, 1800 / Math.max(fullSize.width, fullSize.height));
+  const viewport = page.getViewport({ scale });
+  const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  signal.throwIfAborted();
+  const render = page.render({ canvas: canvas as unknown as HTMLCanvasElement, viewport });
+  const cancel = () => render.cancel();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await render.promise;
+    signal.throwIfAborted();
+    drawImageFocus(canvas, region);
+    return canvas.toBuffer("image/png");
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+export async function retrievePdf({ result, file, content, revision, original, limit, question,
   signal, pages, sourcePage, expansion, root, add }: SourceInput) {
   if (typeof content === "string") throw new Error("Expected PDF source content");
-  if (original?.kind === "pdf-region" && !expansion) {
-    const bytes = await store.readScreenshot(original.screenshotId);
-    const id = "source-" + (result.payload.length + 1);
-    result.history.sources.push({ id, kind: "local", anchor: original });
-    result.payload.push({ id, kind: "image", mimeType: "image/png", page: original.pageIndex + 1, bytes });
-    if (!pages && !root) return;
-  }
   const source = { resourceId: file.resourceId, relativePath: file.relativePath };
   await withPdf(content, async pdf => {
     const selected = original?.kind === "pdf-text" ? original : undefined;
@@ -54,6 +69,13 @@ export async function retrievePdf({ store, result, file, content, revision, orig
         start = Math.min(start, original.pageIndex);
         stop = Math.max(stop, original.pageIndex + 1);
       }
+    }
+    if (original?.kind === "pdf-region" && original.pageIndex >= start && original.pageIndex < stop) {
+      const page = original.pageIndex + 1;
+      const bytes = await renderFocus(await pdf.getPage(page), original.region, signal);
+      const id = "source-" + (result.payload.length + 1);
+      result.history.sources.push({ id, kind: "local", anchor: original });
+      result.payload.push({ id, kind: "image", mimeType: "image/png", page, bytes });
     }
     for (let index = start; index < stop; index++) {
       signal.throwIfAborted();

@@ -12,6 +12,21 @@ async function readJson(files: ForestFiles, path: string) {
   return JSON.parse((await files.read(path)).toString("utf8")) as unknown;
 }
 
+export async function readResourceMetadata(files: ForestFiles, kind: ResourceRecord["kind"], id: ResourceRecord["resourceId"]) {
+  const record = await readJson(files, metadata(kind, id));
+  const ref = parseResourceRef(record);
+  if (ref.kind !== kind || ref.resourceId !== id || !record || typeof record !== "object"
+    || !("revision" in record) || !("version" in record) || record.version !== 1) {
+    throw new Error("Forest metadata does not match the resource reference");
+  }
+  return { ...ref, revision: parseDocumentRevision(record.revision),
+    ...("parent" in record && record.parent !== undefined && { parent: parseForestNodeRef(record.parent) }),
+    ...("anchor" in record && record.anchor !== undefined && { anchor: anchor(record.anchor) }),
+    ...("title" in record && typeof record.title === "string" && { title: record.title }),
+    ...("sourceContext" in record && { sourceContext: record.sourceContext }),
+    ...("deleted" in record && record.deleted === true ? { deleted: true as const } : {}) };
+}
+
 export async function writeChanged(files: ForestFiles, path: string, data: string) {
   try { if ((await files.read(path)).toString("utf8") === data) return; }
   catch (error) { if (!missing(error)) throw error; }
@@ -26,20 +41,7 @@ export async function readStorageManifest(files: ForestFiles, value: unknown) {
   const resources = await Promise.all(value.resources.map(async (entry: unknown) => {
     if (!entry || typeof entry !== "object" || !("kind" in entry) || !("resourceId" in entry)
       || (entry.kind !== "pdf" && entry.kind !== "markdown")) throw new Error("Invalid forest resource reference");
-    const id = parseUuid(entry.resourceId);
-    const record = await readJson(files, metadata(entry.kind, id));
-    const ref = parseResourceRef(record);
-    if (ref.kind !== entry.kind || ref.resourceId !== id || !record || typeof record !== "object"
-      || !("revision" in record) || !("version" in record) || record.version !== 1) {
-      throw new Error("Forest metadata does not match the resource reference");
-    }
-    const revision = parseDocumentRevision(record.revision);
-    return { ...ref, revision,
-      ...("parent" in record && record.parent !== undefined && { parent: parseForestNodeRef(record.parent) }),
-      ...("anchor" in record && record.anchor !== undefined && { anchor: anchor(record.anchor) }),
-      ...("title" in record && typeof record.title === "string" && { title: record.title }),
-      ...("sourceContext" in record && { sourceContext: record.sourceContext }),
-      ...("deleted" in record && record.deleted === true ? { deleted: true as const } : {}) };
+    return readResourceMetadata(files, entry.kind, parseUuid(entry.resourceId));
   }));
   return { ...manifest({ ...value, version: 1, resources }), needsStorageUpgrade: false };
 }

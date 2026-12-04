@@ -15,7 +15,6 @@ import { enabledTools, nodeDefinitions } from "../../shared/nodes";
 import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
 import { requestAnchorContext, type RequestedPdfPages } from "../../shared/tools/request-anchor-context";
-import { webSearch } from "../../shared/tools/web-search";
 import { expandContext } from "../tools/expand-source-context";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
 import { conversation, conversationContext } from "../nodes/conversation";
@@ -227,7 +226,7 @@ export class ForestJobs {
         if (!request.research.tools.includes(createCheatsheet.name)) throw new Error("Create cheat sheet is disabled in Settings.");
         request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
       }
-      const answer = (!cheatsheet && request.research.tools.includes(webSearch.name) && this.provider.answerHosted) || this.provider.answer;
+      const answer = (!cheatsheet && this.provider.answerHosted) || this.provider.answer;
       const reply = await this.answerWithContext(answer, request, research, job, running, inspect);
       if (cheatsheet && reply.status === "completed") {
         const calls = reply.answer.research?.toolCalls;

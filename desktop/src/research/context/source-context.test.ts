@@ -81,14 +81,11 @@ test("a shared tool can be enabled independently by node kind after reopening", 
   await withStore(async (store, root) => {
     const markdown = await store.createMarkdown("research.md", "Source material.");
     await Promise.all([
-      store.updateResearchSettings(null, { toolPreferences: { markdown: { web_search: false } } }),
-      store.updateResearchSettings(null, { toolPreferences: { chat: { web_search: true } } }),
       store.updateResearchSettings(null, { toolPreferences: { markdown: { create_cheatsheet: false } } }),
     ]);
     const reopened = await ForestStore.open(root);
     expect((await reopened.readManifest()).settings.toolPreferences).toEqual({
-      markdown: { web_search: false, create_cheatsheet: false },
-      chat: { web_search: true },
+      markdown: { create_cheatsheet: false },
     });
     const received: Array<{ hosted: boolean; research: ChatProviderRequest["research"] }> = [];
     function answer(hosted: boolean): ModelProvider["answer"] {
@@ -102,11 +99,11 @@ test("a shared tool can be enabled independently by node kind after reopening", 
     await wait(() => jobs.activeCount === 0);
     await jobs.ask(null, "Start a conversation.");
     await wait(() => jobs.activeCount === 0);
-    expect(received[0]).toMatchObject({ hosted: false, research: { kind: "markdown" } });
+    expect(received[0]).toMatchObject({ hosted: true, research: { kind: "markdown" } });
     expect(received[0].research?.tools).not.toContain("web_search");
     expect(received[0].research?.tools).not.toContain("create_cheatsheet");
     expect(received[1]).toMatchObject({ hosted: true, research: { kind: "chat" } });
-    expect(received[1].research?.tools).toContain("web_search");
+    expect(received[1].research?.tools).not.toContain("web_search");
     expect(received[1].research?.tools).toContain("create_cheatsheet");
   });
 });
@@ -217,7 +214,7 @@ test("PDF requests use saved offsets after reopening, allow a same-Turn override
         requests.push(request);
         if (requests.length === 1) return { status: "completed", answer: { text: "", citations: [], research: {
           answerMarkdown: "", localCitations: [], toolCalls: [
-            { name: "request_anchor_context", range: { from: 1, to: 2 } },
+            { name: "request_anchor_context", range: { from: 10, to: 11 } },
           ],
         } } };
         return { status: "completed", answer: { text: "Read the requested pages.", citations: [] } };
@@ -236,7 +233,7 @@ test("PDF requests use saved offsets after reopening, allow a same-Turn override
       request.evidence.map(item => item.kind === "text" && item.location?.kind === "pdf" ? item.location.page : undefined);
     expect(requests[0].research?.tools).toContain("request_anchor_context");
     expect(pagesIn(requests[0])).toEqual([24, 25, 26]);
-    expect(pagesIn(requests[1])).toEqual(Array.from({ length: pageCount }, (_, index) => index + 1));
+    expect(pagesIn(requests[1])).toEqual(Array.from({ length: 17 }, (_, index) => index + 10));
     expect(pagesIn(requests[2])).toEqual([24, 25, 26]);
     for (const request of requests) {
       expect(request.evidence.at(-1)).toMatchObject({ text: expect.stringContaining(`<focus>${focus}</focus>`) });

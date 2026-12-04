@@ -43,13 +43,20 @@ test("an attached model file survives a portable forest copy and uses the Flash 
       }
       expect(url).toBe("https://api.deepseek.com/chat/completions");
       const body = JSON.parse(String(init.body));
-      if (body.response_format) sent.push(body.messages.at(-1).content);
+      if (body.response_format) {
+        expect(body.tools).toEqual([{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }]);
+        sent.push(body.messages.at(-1).content);
+      }
       return Response.json({ choices: [{ finish_reason: "stop", message: { content: body.response_format
-        ? JSON.stringify({ answerMarkdown: "The file was read.", localCitations: [], toolCalls: [] }) : "File research" } }] });
+        ? 'The file was read.\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' : "File research" } }] });
     });
     settings.configure("deepseek-flash", "fixture-first");
     const store = await ForestStore.open(forest);
-    await store.updateResearchSettings(null, { toolPreferences: { chat: { web_search: false } } });
+    const manifestPath = path.join(forest, ".meta", "forest.json");
+    const manifest = await store.readManifest();
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, settings: {
+      ...manifest.settings, toolPreferences: { chat: { web_search: false } },
+    } }));
     const jobs = new ForestJobs(store, settings.provider);
     const attached = await settings.attachment(first.id);
     const receipt = await jobs.ask(null, "Summarise this file.", undefined, undefined, attached);

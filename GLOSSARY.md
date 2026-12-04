@@ -4,15 +4,21 @@ Drawbridge organizes source material and the research tied to it in a local work
 
 ## Language
 
+**Provider**:
+A service Drawbridge interacts with to access **Models** or related capabilities, such as file storage and web research.
+
+**Model**:
+A named capability offered by a **Provider** that processes input to produce output.
+
 **Forest**:
-A portable research workspace containing **Forest Nodes** and the relationships between them.
+A folder opened in Drawbridge as a portable workspace containing **Forest Nodes** and the relationships between them.
 
 **Forest Node**:
 A **Conversation**, **Markdown Document**, **PDF Document**, or **Image** in a **Forest**. Each is either a **Root Node** or a **Branch Node**.
 _Avoid_: Resource
 
 **Conversation**:
-A **Forest Node** that holds a sequence of **Turns** between the user and the model. Its **Parent** and **Anchor** are fixed at creation, including when either is absent.
+A **Forest Node** that holds a sequence of **Turns** between the user and the model. Its **Parent** and whether it starts with an **Anchor** are set at creation.
 
 **Markdown Document**:
 A **Forest Node** whose content is written in Markdown.
@@ -37,6 +43,12 @@ _Avoid_: Tree title
 **Branch Node**:
 A **Forest Node** with a **Parent**. It can itself be the **Parent** of another **Branch Node**.
 
+**Anchored Branch Node**:
+A **Branch Node** with an **Anchor** in its **Parent**.
+
+**Unanchored Branch Node**:
+A **Branch Node** with no **Anchor** that refers to its **Parent** as a whole.
+
 **Parent**:
 The **Forest Node** to which a **Branch Node** is directly connected.
 
@@ -44,7 +56,13 @@ The **Forest Node** to which a **Branch Node** is directly connected.
 The connection from a **Parent** to a **Branch Node**. A **Markdown Document**, **PDF Document**, or **Image** can gain a **Reference**, change its **Parent**, or remove its **Reference** to become a **Root Node**.
 
 **Anchor**:
-The location in a **Parent** where a **Reference** starts, such as a selected passage, region, or message. A **Markdown Document**, **PDF Document**, or **Image** can add, move, or remove its **Anchor**.
+A selection of part or all of a **Parent** that identifies the focus of a **Branch Node**. A **Markdown Document**, **PDF Document**, or **Image** can add, move, or remove its **Anchor**.
+
+**Text Anchor**:
+An **Anchor** that selects a substring of its **Parent**'s text.
+
+**Image Anchor**:
+An **Anchor** that selects a rectangular region of its **Parent**.
 
 **Anchored Reference**:
 A **Reference** with an **Anchor** in its **Parent**.
@@ -52,8 +70,9 @@ A **Reference** with an **Anchor** in its **Parent**.
 **Unanchored Reference**:
 A **Reference** that connects its **Branch Node** to its **Parent** as a whole.
 
-**Source Context**:
-The material provided to the model in a conversation. A conversation's default **Source Context** comes from its immediate **Parent** and can include its full content, a selected region, or another subset of its content.
+**Anchor Context**:
+The part or whole of a **Conversation**'s immediate **Parent** supplied to the model, typically including the **Anchor** and its surroundings.
+_Avoid_: Source Context
 
 **Evidence**:
 Material identified as potential support for an answer, whether or not the answer cites it.

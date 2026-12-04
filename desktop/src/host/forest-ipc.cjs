@@ -181,6 +181,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   }));
   bound("complete", (_current, ...args) => model.complete(...args));
   bound("resource", (current, id) => current.store.readResource(id));
+  bound("resolve-node-path", (current, path) => current.store.resolveNodePath(path));
   bound("image", (current, id) => current.store.readImage(id));
   bound("chat", (current, id) => current.store.readChat(id));
   bound("search", (current, ...args) => current.discovery.search(...args));
