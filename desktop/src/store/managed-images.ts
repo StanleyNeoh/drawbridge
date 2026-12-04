@@ -35,14 +35,14 @@ export async function hasImageStorage(files: ForestFiles) {
   return directories.some(directory => directory.some(entry => /\.(png|json)$/i.test(entry.name)));
 }
 
-async function record(files: ForestFiles, id: UUID) {
+export async function readImageRecord(files: ForestFiles, id: UUID) {
   const image = parseImageRecord(JSON.parse((await files.read(metadataPath(id))).toString("utf8")));
   if (image.id !== id) throw new Error("Image metadata ID differs from its filename");
   return image;
 }
 
 async function managedRecord(files: ForestFiles, id: UUID) {
-  const image = await record(files, id);
+  const image = await readImageRecord(files, id);
   if (image.storage !== "managed") throw new Error("Managed screenshot ID is occupied by a user image");
   return image;
 }
@@ -78,7 +78,7 @@ export async function rebuildImageIndex(files: ForestFiles) {
   const paths = new Set<string>();
   for (const id of ids) {
     let image;
-    try { image = await record(files, id); } catch { continue; }
+    try { image = await readImageRecord(files, id); } catch { continue; }
     if (image.storage === "user" && (image.deleted || image.available === false)) continue;
     const key = process.platform === "win32" ? image.relativePath.toLowerCase() : image.relativePath;
     if (paths.has(key)) throw new Error("Multiple image metadata records refer to the same file");
@@ -115,6 +115,25 @@ export async function readManagedScreenshot(files: ForestFiles, value: string) {
   const bytes = await files.read(image.relativePath);
   if (screenshotRevision(bytes) !== image.revision) throw new Error("Managed screenshot content no longer matches its saved revision");
   return bytes;
+}
+
+export async function explorerManagedImages(files: ForestFiles) {
+  const ids = idsIn(await entries(files, imageMetadataDirectory), ".json");
+  const images: ImageRecord[] = [];
+  for (const id of ids) {
+    try {
+      const image = await readImageRecord(files, id);
+      if (image.storage === "managed" && (image.explorerVisible === true || image.parent)) {
+        await readManagedScreenshot(files, id);
+        images.push(image);
+      }
+    } catch { continue; }
+  }
+  return images;
+}
+
+export async function writeImageRecord(files: ForestFiles, image: ImageRecord) {
+  await files.write(metadataPath(image.id), JSON.stringify(image, null, 2) + "\n");
 }
 
 export async function saveManagedScreenshot(files: ForestFiles, id: UUID, png: Uint8Array, provenance?: ImageProvenance) {

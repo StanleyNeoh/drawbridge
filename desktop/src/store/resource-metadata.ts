@@ -57,7 +57,7 @@ export async function rebuildResourceIndexes(files: ForestFiles, resources: Reso
   }
 }
 
-export async function writeResourceMetadata(files: ForestFiles, resource: ResourceRecord) {
+export async function writeResourceMetadata(files: ForestFiles, resource: ResourceRecord, detachManagedMarkdown = false) {
   const path = metadata(resource.kind, resource.resourceId);
   let additional: object = {};
   try {
@@ -66,7 +66,9 @@ export async function writeResourceMetadata(files: ForestFiles, resource: Resour
       additional = previous;
     }
   } catch (error) { if (!missing(error)) throw error; }
-  await writeChanged(files, path, json({ ...additional, version: 1, ...resource, deleted: resource.deleted, sourceContext: resource.sourceContext }));
+  await writeChanged(files, path, json({ ...additional, version: 1, ...resource, deleted: resource.deleted,
+    sourceContext: resource.sourceContext, parent: resource.parent, anchor: resource.anchor,
+    ...(detachManagedMarkdown ? { note: undefined } : {}) }));
 }
 
 export async function writeStorageManifest(files: ForestFiles, forest: ForestManifestV1) {

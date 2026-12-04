@@ -204,13 +204,15 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     if (explorer.ownerDocument !== document) window.focus();
     action();
   }
+  function openParentChange(node: ForestNodeRef) {
+    changeParentDialog(explorer, node, () => session, host,
+      () => update().catch(reason => report(fileActionError(reason))));
+  }
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
     const items: ContextAction[] = [];
     if (target?.kind === "conversation") {
-      items.push({ label: "Change parent", run: () =>
-        changeParentDialog(explorer, { kind: "chat", id: parseUuid(target.id) }, () => session, host,
-          () => update().catch(reason => report(fileActionError(reason)))) });
+      items.push({ label: "Change parent", run: () => openParentChange({ kind: "chat", id: parseUuid(target.id) }) });
     }
     if (host.saveNodeNote && target?.kind === "conversation") {
       items.push({ label: "Add Markdown document", run: () => noteDialog({ kind: "chat", id: parseUuid(target.id) }, undefined, explorer) });
@@ -232,10 +234,21 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     }, entryDeleteAction(target));
     else if (target.kind === "file") {
       const id = target.id;
-      if (id && (session.availableResourceIds.includes(id) || image(id))) items.push({ label: "Open file", run: () => activateFromExplorer(() => open(id)) });
+      const imageFile = id ? image(id) : undefined;
+      const source = id ? resource(id) ?? imageFile : undefined;
+      if (id && source && (session.availableResourceIds.includes(id) || imageFile)) {
+        items.push({ label: "Open file", run: () => activateFromExplorer(() => open(id)) },
+          { label: "Change parent", run: () => openParentChange({ kind: source.kind, id: parseUuid(id) }) });
+      }
       if (target.anchor && !target.note) {
         const anchor = target.anchor;
         items.push({ label: "Jump to anchor", run: () => activateFromExplorer(() => { void jump(anchor); }) });
+      } else if (!target.note && source?.parent) {
+        const parent = source.parent;
+        items.push({ label: "Open parent", run: () => activateFromExplorer(() => {
+          if (valid(parent.id)) open(parent.id);
+          else report("The parent is unavailable.");
+        }) });
       }
       if (target.note) {
         const note = target.note;
@@ -244,7 +257,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           items.push({ label: "Rename file", run: () => nameExplorerItem(destination, "file", target.path) });
         }
         items.push(...removalActions({ kind: "note", id: note.id }, explorer));
-      } else if (!id || session.availableResourceIds.includes(id) || image(id)) {
+      } else if (!id || session.availableResourceIds.includes(id) || imageFile?.storage === "user") {
         items.push({ label: "Rename file", run: () => nameExplorerItem(destination, "file", target.path) },
           entryDeleteAction(target));
       }
@@ -353,7 +366,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   report("");
 
   function resource(id: string) { return session.forest.resources.find(entry => entry.resourceId === id); }
-  function image(id: string) { return session.images?.find(entry => entry.id === id && entry.storage === "user"); }
+  function image(id: string) { return session.images?.find(entry => entry.id === id); }
   function chat(id: string) { return summaries.get(id); }
   function readConversation(id: string, force = false) {
     const view = conversations.get(id);
@@ -951,14 +964,14 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       const preview = imageFile && createImagePanel(imageFile, () => {
         if (!host.readImage) return Promise.reject(new Error("Image storage is unavailable."));
         return host.readImage(id);
-      }, {
+      }, imageFile.storage === "user" ? {
         async note(region, body, capture, revision) { await savePassage(await captureImage(id, region, capture, revision), body); },
         async explain(region, question, capture, revision) { await explain({ kind: "source", anchor: await captureImage(id, region, capture, revision) }, question); },
         recognize: host.runMedia ? async (region, capture, revision) => {
           const anchor = await captureImage(id, region, capture, revision);
           media?.show({ kind: "ocr", screenshotId: anchor.screenshotId });
         } : undefined,
-      });
+      } : undefined);
       if (preview) imagePanels.set(id, preview);
       const content: PanelContent = file && file.kind !== "image" ? resourceViews[file.kind](file) : preview || makeConversation(id);
       content.element.tabIndex = -1;

@@ -243,6 +243,7 @@ export interface ParentChange {
   node: ForestNodeRef;
   parent: ForestNodeRef | null;
   anchor?: PassageAnchorV1;
+  destinationFolder?: string;
 }
 
 export interface ParentChangePreview {

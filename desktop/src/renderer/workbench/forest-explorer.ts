@@ -184,7 +184,8 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     item.title = file.relativePath + (item.disabled ? " (missing)" : "");
     addFile(file.resourceId, file.relativePath, item, file.parent?.id);
   }
-  const userImages = (session.images ?? []).filter(file => file.storage === "user");
+  const images = session.images ?? [];
+  const userImages = images.filter(file => file.storage === "user");
   const imagePaths = new Set(userImages.map(file => file.relativePath.toLowerCase()));
   for (const file of userImages.sort((a, b) => a.relativePath.localeCompare(b.relativePath))) {
     if (!visiblePath(file.relativePath) && !indexedParents.has(file.id)) continue;
@@ -197,6 +198,13 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     item.dataset.moveKind = "file";
     item.title = file.relativePath;
     addFile(file.id, file.relativePath, item, file.parent?.id);
+  }
+  for (const file of images) {
+    if (file.storage !== "managed") continue;
+    const name = file.title || "Image capture " + file.id.slice(0, 8);
+    const item = row(file.id, name, "Image", () => actions.open(file.id),
+      { kind: "file", id: file.id, path: file.relativePath, anchor: file.anchor });
+    addFile(file.id, name, item, file.parent?.id);
   }
   for (const { folder, row } of rootRows) appendAnnotation(folderFor(folder), row);
   for (const path of session.otherFiles ?? []) {
