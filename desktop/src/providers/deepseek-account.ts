@@ -48,15 +48,13 @@ export async function readDeepSeekAccount(transport: DeepSeekTransport, key: str
       return parsed.data;
     });
   }
-  const [balance, models] = await Promise.allSettled([get("user/balance", balanceSchema), get("models", modelsSchema)]);
-  if (balance.status === "rejected") throw balance.reason;
-  if (models.status === "rejected") throw models.reason;
+  const [balance, models] = await Promise.all([get("user/balance", balanceSchema), get("models", modelsSchema)]);
   return {
-    available: balance.value.is_available,
-    balances: balance.value.balance_infos.map(row => ({
+    available: balance.is_available,
+    balances: balance.balance_infos.map(row => ({
       currency: row.currency, total: row.total_balance, granted: row.granted_balance, toppedUp: row.topped_up_balance,
     })),
-    models: models.value.data.map(model => ({
+    models: models.data.map(model => ({
       id: model.id, label: model.name || model.id, contextWindow: model.context_window,
       maxOutputTokens: model.max_output_tokens, inputs: model.input_modalities,
     })),

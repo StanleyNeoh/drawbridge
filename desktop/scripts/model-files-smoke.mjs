@@ -229,7 +229,8 @@ try {
   await button(page, "New chat").click();
   await button(page, "Attach model file").click();
   const attachmentPicker = page.getByRole("dialog", { name: "Attach model file", exact: true });
-  await attachmentPicker.getByRole("option", { name: /Draft.pdf/ }).waitFor();
+  await attachmentPicker.getByRole("option", { name: /Draft.pdf/ }).waitFor({ state: "attached" });
+  await attachmentPicker.locator("button:enabled", { hasText: "Attach selected file" }).waitFor();
   await button(attachmentPicker, "Cancel").click();
   const beforeRestart = await page.evaluate(sessionId => window.drawbridge.listModelCalls(sessionId), reopenedSession);
   assert.ok(beforeRestart.some(call => call.scope === "forest" && call.initiator === "Conversation file picker" && call.status === "completed"));
@@ -245,6 +246,14 @@ try {
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
     "--user-data-dir=" + profile], env, timeout: 15000 });
   const restarted = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(1000, 650);
+    globalThis.providerRequestsAfterRestart = 0;
+    globalThis.fetch = async () => {
+      globalThis.providerRequestsAfterRestart += 1;
+      throw new Error("Unexpected provider request after restart");
+    };
+  });
   await restarted.locator("#resume-forest").click();
   await restarted.waitForFunction(() => document.title.startsWith("First Forest"));
   const restartedSession = (await restarted.evaluate(() => window.drawbridge.restoreForest())).sessionId;
@@ -269,6 +278,7 @@ try {
   assert.equal(await detailTabs.count(), 1);
   assert.equal(await restarted.evaluate(({ id, sessionId }) => window.drawbridge.readModelCall(id, sessionId, "forest"),
     { id: uploadIds.forest, sessionId: restartedSession }), undefined);
+  assert.equal(await app.evaluate(() => globalThis.providerRequestsAfterRestart), 0);
   assert.equal(await readFile(upload, "utf8"), uploadBytes);
   console.log("Provider Store covered account details, file management, and upload overlay focus. Provider traffic kept Home and Forest requests scoped through a Forest switch, Conversation file selection, app restart, and scoped clear.");
 } finally {

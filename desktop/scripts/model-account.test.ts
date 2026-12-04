@@ -49,7 +49,11 @@ test("records balance and catalog independently when one account response is inv
       Response.json({ is_available: true, balance_infos: [] }, { headers: { "x-request-id": "balance-request" } }));
     settings.configure("mock", "fixture-key");
     await expect(settings.accountDetails(forest)).rejects.toThrow("invalid account details");
-    const calls = await settings.history.list(forest);
+    let calls = await settings.history.list(forest);
+    for (let retry = 0; retry < 50 && calls.some(call => call.status === "running"); retry++) {
+      await Bun.sleep(20);
+      calls = await settings.history.list(forest);
+    }
     expect(calls.map(call => [call.endpoint, call.feature, call.scope, call.status]).sort()).toEqual([
       ["models", "Provider account", "forest", "failed"],
       ["user/balance", "Provider account", "forest", "completed"],
