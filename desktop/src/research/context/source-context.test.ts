@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, rm, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { ForestJobs } from "../conversation/forest-jobs";
 import { MockProvider } from "../../providers/mock-provider";
 import { ForestStore } from "../../store/forest-store";
@@ -148,7 +149,7 @@ test("PDF retrieval records exact page spans and distinguishes image-only pages"
   });
 });
 
-test("a legacy absolute PDF range cannot limit an unanchored request", async () => {
+test("image-only PDF pages are sent in the Anchor Context window, with focus only for a region Anchor", async () => {
   await withStore(async (store, root) => {
     await copyFile(fileURLToPath(new URL("../../../fixtures/windows/forest/papers/mixed-scan.pdf", import.meta.url)), join(root, "paper.pdf"));
     const file = (await store.snapshot()).forest.resources[0];
@@ -168,7 +169,44 @@ test("a legacy absolute PDF range cannot limit an unanchored request", async () 
     await wait(() => jobs.activeCount === 0);
     expect(requests[0].research?.source).toEqual({ kind: "pdf", mode: "all-pages" });
     expect(requests[0].evidence[0]).toMatchObject({ location: { kind: "pdf", page: 1 } });
-    expect(requests[0].contextStatus?.join(" ")).toContain("p. 2");
+    const scan = requests[0].evidence[1];
+    if (scan?.kind !== "image") throw new Error("Expected the second page as image evidence.");
+    expect(scan).toMatchObject({ page: 2, focus: false });
+    expect(requests[0].contextStatus ?? []).toEqual([]);
+
+    const page = await loadImage(Buffer.from(scan.bytes));
+    expect(page.width).toBeGreaterThan(1000);
+    expect(page.height).toBeGreaterThan(page.width);
+
+    await reopened.updatePdfSourceContext(file.resourceId, { kind: "pdf", mode: "page-window", before: 0, after: 1 }, file.revision);
+    const firstPage = emptyResearch();
+    await retrieve(reopened, firstPage, file, undefined, "resource", "", new AbortController().signal, { before: 0, after: 0 });
+    const first = firstPage.history.sources[0];
+    if (first?.kind !== "local" || first.anchor.kind !== "pdf-text") throw new Error("Expected the first page text.");
+    const quote = first.anchor.text.quote.slice(0, 12);
+    await jobs.ask({ kind: "source", anchor: { ...first.anchor,
+      text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } }, "Read the following page.");
+    await wait(() => jobs.activeCount === 0);
+    expect(requests[1].evidence[0]).toMatchObject({ kind: "text", text: expect.stringContaining(`<focus>${quote}</focus>`) });
+    expect(requests[1].evidence[1]).toEqual(scan);
+
+    const region = { version: 1, kind: "pdf-region", source: first.anchor.source, revision: file.revision, pageIndex: 1,
+      region: { x: 0.1, y: 0.15, width: 0.7, height: 0.4 }, screenshotId: parseUuid(crypto.randomUUID()) } as const;
+    await jobs.ask({ kind: "source", anchor: region }, "Read the selected part of the scanned page.");
+    await wait(() => jobs.activeCount === 0);
+    expect(requests[2].evidence).toHaveLength(1);
+    const focusedPage = requests[2].evidence[0];
+    if (focusedPage?.kind !== "image") throw new Error("Expected a focused page image.");
+    expect(focusedPage.page).toEqual(2);
+    expect(requests[2].contextStatus ?? []).toEqual([]);
+    const canvas = createCanvas(page.width, page.height);
+    const context = canvas.getContext("2d");
+    const outline = (image: typeof page) => {
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(Math.round(page.width * region.region.x), Math.round(page.height / 3), 1, 1).data];
+    };
+    expect(outline(page)).not.toEqual([255, 0, 0, 255]);
+    expect(outline(await loadImage(Buffer.from(focusedPage.bytes)))).toEqual([255, 0, 0, 255]);
   });
 });
 

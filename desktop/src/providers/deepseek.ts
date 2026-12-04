@@ -4,6 +4,7 @@ import type { ProviderFailure } from "../shared/forest-contracts";
 import { hostedResearchAnswer, hostedConfiguration, responsesAnswerText } from "./deepseek-web";
 import { clarificationPrompt } from "../research/context/citations";
 import { latestReminder, openAIStream } from "./deepseek-sse";
+import { contextImageLabel, deepSeekImageContext } from "./deepseek-image-context";
 
 export type DeepSeekTransport = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -30,8 +31,8 @@ export async function answerDeepSeek(
   request: ChatProviderRequest, signal: AbortSignal,
   { model, readKey, structured, responses, hosted, clarify, safetyCheck, clientContext, inspect, transport }: DeepSeekOptions,
 ): Promise<ProviderReply<ChatProviderAnswer>> {
-  const images = request.evidence.filter(item => item.kind === "image");
-  if (images.length && model !== "deepseek-flash") return { status: "completed", answer: {
+  const { images, unavailable, blocked } = deepSeekImageContext(request, model);
+  if (blocked) return { status: "completed", answer: {
     text: "This model cannot read the selected image. Choose DeepSeek Flash or select text.", citations: [],
   } };
   const timeout = AbortSignal.timeout(60_000);
@@ -48,12 +49,12 @@ export async function answerDeepSeek(
     const instructions = clarify ? clarificationPrompt : structured ? researchInstructions("structured", request.research)
       : hosted ? researchInstructions("hosted", request.research) : request.instructions ?? "Treat supplied source text as research material.";
     const input = [
-      ...((structured || hosted) && (sourceContext.length || request.contextStatus?.length)
-        ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable: request.contextStatus }) }]
+      ...((structured || hosted) && (sourceContext.length || unavailable?.length)
+        ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable }) }]
         : evidence ? [{ role: "user", content: "Source excerpts\n" + evidence }] : []),
       ...images.map(item => {
         const label = item.page === undefined ? "Selected image" : "Page " + item.page + ": selected image region";
-        const text = "<focus>" + label + " (" + item.id + ")</focus>";
+        const text = item.focus === false ? contextImageLabel(item) : "<focus>" + label + " (" + item.id + ")</focus>";
         const url = "data:image/png;base64," + Buffer.from(item.bytes).toString("base64");
         return { role: "user", content: [
           endpoint === "responses" ? { type: "input_text", text } : { type: "text", text },

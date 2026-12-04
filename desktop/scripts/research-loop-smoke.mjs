@@ -174,6 +174,9 @@ async function verifyRootContext(page) {
   const completed = chat => completedAttempt(page, seeded.sessionId, chat);
   const original = await completed(seeded.chat);
   assert.deepEqual(original.requests[0].body.research.source, { kind: "pdf", mode: "all-pages" });
+  const scannedPage = original.requests[0].body.evidence.find(item => item.kind === "image");
+  assert.equal(scannedPage?.page, 2);
+  assert.equal(scannedPage?.focus, false);
   await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   const fields = page.locator(".settings-node-context:visible");
