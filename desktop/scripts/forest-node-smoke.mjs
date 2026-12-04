@@ -107,6 +107,39 @@ try {
   await annotate(page, "Explain this", imageQuestion, selectionBox);
   await page.getByText(/mock model cannot interpret/i).first().waitFor();
 
+  const conversation = (await getForest()).chats.find(chat => chat.reference?.parent.id === original.id);
+  assert.ok(conversation?.reference?.anchor);
+  const conversationRow = button(explorer, conversation.title);
+  async function previewParent(destination) {
+    await conversationRow.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Change parent", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Change parent", exact: true });
+    await dialog.getByRole("combobox").selectOption(destination);
+    await button(dialog, "Preview destination").click();
+    return dialog;
+  }
+  const canceled = await previewParent("");
+  await canceled.getByText("This node will become a Root Node.", { exact: true }).waitFor();
+  await button(canceled, "Cancel").click();
+  assert.deepEqual((await getForest()).chats.find(chat => chat.id === conversation.id)?.reference, conversation.reference);
+
+  const detached = await previewParent("");
+  await detached.getByText("This node will become a Root Node.", { exact: true }).waitFor();
+  await button(detached, "Confirm change").click();
+  await detached.waitFor({ state: "hidden" });
+  await page.waitForFunction(async id => {
+    const session = await window.drawbridge.restoreForest();
+    return session.chats.some(chat => chat.id === id && chat.location.kind === "standalone");
+  }, conversation.id);
+
+  const reading = (await getForest()).forest.resources.find(resource => resource.relativePath === "Reading.md");
+  assert.ok(reading);
+  const attached = await previewParent(reading.resourceId);
+  await attached.getByRole("status").filter({ hasText: /Reading\.md/ }).waitFor();
+  await button(attached, "Confirm change").click();
+  const readingChildren = explorer.locator(`.wb-node-children[data-path="${reading.resourceId}"]`);
+  await button(readingChildren, conversation.title).waitFor();
+
   await button(explorer, "Reading.md").click();
   const source = page.getByRole("tabpanel", { name: "Reading.md", exact: true });
   await button(source, "Preview").click();
@@ -154,6 +187,8 @@ try {
   assert.equal((await getForest()).images.find(file => file.relativePath === "figures/Renamed.png")?.id, original.id);
   const copiedNote = (await getForest()).notes.find(entry => entry.id === data.id);
   assert.equal(copiedNote?.anchor.text.quote, selectText);
+  assert.deepEqual((await getForest()).chats.find(chat => chat.id === conversation.id)?.reference,
+    { parent: { kind: "markdown", id: reading.resourceId } });
   await button(noteGroup, "Markdown document · " + nestedText).waitFor();
   await imageNote.click();
   const imageNotePane = page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true });
@@ -161,7 +196,7 @@ try {
   await selectionBox.waitFor();
   const restored = await selectionBox.boundingBox();
   assert.ok(Math.abs(restored.width - bounds.width * imageNoteData.anchor.region.width) < 3);
-  console.log("Image nodes and Markdown child notes passed native Explorer, image decode, rename, region capture and research, nested notes, return jumps, and forest copy checks.");
+  console.log("Forest nodes passed native Explorer, region capture, reparenting preview and cancel, detach and reattach, return jumps, and forest copy checks.");
 } finally {
   await app?.close();
   const resolved = await realpath(scratch);
