@@ -71,10 +71,14 @@
 }
 
 .md-filebar h1 {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 13px;
   font-weight: 650;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .md-file-actions, .md-proposal-actions {
