@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   parseDocumentRevision, parseUuid, referenceAt, type ChatAttemptV1, type ChatMessage, type ChatRequestSnapshot,
-  type ChatRecordV1, type ResourceRecord,
+  type ChatRecordV1, type ResourceRecord, type ResourceRef,
   type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope,
 } from "../../shared/forest-contracts";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
@@ -14,16 +14,17 @@ import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheat
 import { enabledTools, nodeDefinitions } from "../../shared/nodes";
 import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
+import { ocrToMarkdown } from "../../shared/tools/ocr-to-markdown";
 import { requestAnchorContext, type RequestedPdfPages } from "../../shared/tools/request-anchor-context";
 import { expandContext } from "../tools/expand-source-context";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
+import { ImageOcrFailure, saveImageOcr, type ImageOcrStore, type RecognizeImage } from "../tools/ocr-to-markdown";
 import { conversation, conversationContext } from "../nodes/conversation";
 import { validRange } from "../context/ranges";
 
-interface JobStore extends ResearchStore, CheatsheetStore {
+interface JobStore extends ResearchStore, CheatsheetStore, ImageOcrStore {
   chatSummaries(): Promise<ChatSummary[]>;
   readTree(id: string): Promise<TreeRecordV1>;
-  readScreenshot(id: string): Promise<Uint8Array>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   readChat(id: string): Promise<ChatRecordV1>;
   updateChat(id: string, update: (current: ChatRecordV1 | null) => ChatRecordV1): Promise<ChatRecordV1>;
@@ -56,7 +57,8 @@ const cleanTitle = (title: string | undefined) => title?.trim().replace(/\s+/g, 
 export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
   private readonly labels = new Map<UUID, { controller: AbortController; done: Promise<void> }>();
-  constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider()) {}
+  constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider(),
+    private readonly recognizeImage?: RecognizeImage) {}
 
   async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope,
     modelFile?: import("../../shared/model-files").ModelFileReference) {
@@ -248,9 +250,11 @@ export class ForestJobs {
         return;
       }
       const markdownCalls = reply.answer.research?.toolCalls.filter(call => call.name === createMarkdownFile.name) ?? [];
-      if (markdownCalls.length > 1) throw new Error("Create one Markdown Document per Turn.");
+      const ocrCalls = reply.answer.research?.toolCalls.filter(call => call.name === ocrToMarkdown.name) ?? [];
+      if (markdownCalls.length + ocrCalls.length > 1) throw new Error("Create one Markdown Document per Turn.");
       const output = markdownCalls[0];
-      const text = reply.answer.text.trim() ? reply.answer.text : output ? "Markdown file saved." : undefined;
+      const ocr = ocrCalls[0];
+      const text = reply.answer.text.trim() ? reply.answer.text : output || ocr ? "Markdown file saved." : undefined;
       if (!text) throw new Error("The model did not return an answer.");
       const clarify = this.provider.clarifyCitations;
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
@@ -279,12 +283,19 @@ export class ForestJobs {
         });
         return;
       }
-      await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(),
+      let markdownFile: ResourceRef | undefined;
+      if (ocr) {
+        if (!request.evidence.some(item => item.kind === "image")) throw new ImageOcrFailure("The source Image is unavailable.");
+        markdownFile = await saveImageOcr(this.store, this.recognizeImage, ocr, chat.reference, job.controller.signal, () => {
+          job.committing = true;
+        });
+      }
+      await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(), ...(markdownFile && { markdownFile }),
         evidence: research.history, answer: response }), reply.answer.title);
     } catch (error) {
       const question = chat.turns.find(turn => turn.question.id === job.questionId)?.question.text ?? "";
       const statusMessage = isRasterise(question) ? "Could not save cheatsheet. " + (error instanceof Error ? error.message : "Try again.")
-        : error instanceof Error && error.name === "UnavailableModelFile" ? error.message : undefined;
+        : error instanceof ImageOcrFailure || error instanceof Error && error.name === "UnavailableModelFile" ? error.message : undefined;
       await this.transition(job, attempt => ({ ...attempt, status: "failed", code: "unavailable", finishedAt: now(), statusMessage }));
     }
   }

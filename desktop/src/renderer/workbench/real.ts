@@ -427,7 +427,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   }
   function isConversation(id: string) { return id === newChat || id.startsWith(newChat + "/") || !!chat(id); }
   function valid(id: string) {
-    return !!resource(id) || !!image(id) || !!chat(id) || drafts.has(id) || id === newChat || (id.startsWith(newChat + "/") && !!resource(sourceId(id)!));
+    return !!resource(id) || !!image(id) || !!chat(id) || drafts.has(id) || id === newChat ||
+      (id.startsWith(newChat + "/") && !!(resource(sourceId(id)!) ?? image(sourceId(id)!)));
   }
   function openDraft(parent: ChatDraft) {
     const id = newChat + "/" + crypto.randomUUID();
@@ -1041,6 +1042,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         if (!host.readImage) return Promise.reject(new Error("Image storage is unavailable."));
         return host.readImage(id);
       }, {
+        ask: () => open(sourceDraft(id)),
         canUseParentAnchor: () => choosingAnchorIn(id),
         async useParentAnchor(region, capture, revision) { await useParentAnchor(imageRegionAnchor(id, region, revision), capture); },
         ...(imageFile.storage === "user" ? {

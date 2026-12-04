@@ -8,6 +8,7 @@ import "./image.css";
 export type ImageContent = { bytes: Uint8Array; mediaType: string };
 export type ImageRegion = { x: number; y: number; width: number; height: number };
 type ImageActions = {
+  ask?(): void;
   note?(region: ImageRegion, body: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
   explain?(region: ImageRegion, question: string, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
   recognize?(region: ImageRegion, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
@@ -51,6 +52,7 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
     selectRegion.setAttribute("aria-pressed", "false");
     const toolbar = element("header", "wb-panel-bar wb-image-toolbar");
     toolbar.append(selectRegion);
+    if (actions?.ask) toolbar.append(button("Ask about this image", actions.ask));
     panel.append(toolbar);
   }
   panel.append(viewport, status, retry);

@@ -70,7 +70,7 @@ function settings(value: unknown, partial = false) {
         check(context.mode === "whole-file");
         break;
       case "image":
-        check(context.mode === "region");
+        check(context.mode === "region" || context.mode === "whole-image");
         break;
       case "chat":
         check(isConversationContextMode(context.mode));

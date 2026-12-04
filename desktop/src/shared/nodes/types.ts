@@ -16,7 +16,7 @@ export type ConversationSourceContext = { kind: "chat"; mode: ConversationContex
 export type NodeSourceContext =
   | PdfAnchorContext
   | { kind: "markdown"; mode: "whole-file" }
-  | { kind: "image"; mode: "region" }
+  | { kind: "image"; mode: "whole-image" }
   | ConversationSourceContext;
 
 export type EffectiveSourceContext = NodeSourceContext | ({ kind: "pdf"; mode: "requested-pages" } & RequestedPdfPages);
