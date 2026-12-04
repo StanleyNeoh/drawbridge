@@ -20,6 +20,10 @@ const targetLine="Second experiment with a different source. "+markdownQuote+" A
 const mdContents=["# Navigation fixture","", "A different lead. "+markdownQuote+" The first experimental condition.", "", targetLine,
   "", "[Open source PDF](../papers/two-columns.pdf)"].join("\n");
 writeFileSync(mdPath,mdContents);
+if (process.argv.includes("--tool-settings")) {
+  writeFileSync(path.join(folder, "chart.png"), Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64"));
+}
 // This font explicitly maps byte 01 to U+FB01, the fi ligature.
 const textStream="BT /F1 24 Tf 42 140 Td (of\\001ce) Tj ET";
 const cmap="/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Ligature def /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <01> <FB01> endbfchar 2 beginbfrange <20> <7E> <0020> <A0> <FF> <00A0> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end";
@@ -246,19 +250,29 @@ async function verifyToolSettings(page) {
   await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
-  for (const kind of ["Markdown", "PDF", "Conversation"]) {
+  for (const kind of ["Markdown", "PDF", "Conversation", "Image"]) {
     await button(settings, kind).click();
     assert.equal(await web.count(), 0);
   }
   await page.keyboard.press("Escape");
   const { sessionId, forest } = await page.evaluate(() => window.drawbridge.restoreForest());
-  for (const kind of ["markdown", "pdf", "chat"]) {
-    const id = kind === "chat" ? null : forest.resources.find(file => file.kind === kind).resourceId;
-    const receipt = await page.evaluate(({ sessionId, id, kind }) => window.drawbridge.ask(sessionId, id, `Check ${kind} tools`), { sessionId, id, kind });
-    const attempt = await completedAttempt(page, sessionId, receipt.chatId);
+  const parentTools = { chat: [], markdown: ["edit_inline"], pdf: ["request_anchor_context"], image: ["ocr_to_markdown"] };
+  async function verifyRequest(chatId, kind) {
+    const attempt = await completedAttempt(page, sessionId, chatId);
     const research = attempt.requests[0].body.research;
     assert.equal(research.kind, kind);
-    assert.equal(research.tools.includes("web_search"), false);
+    assert.deepEqual(research.tools.toSorted(), ["create_markdown_file", ...parentTools[kind]]);
+  }
+  const { chatId: rootId } = await page.evaluate(sessionId => window.drawbridge.ask(sessionId, null, "Check Root Conversation tools"), sessionId);
+  await verifyRequest(rootId, "chat");
+  const branch = await page.evaluate(({ sessionId, rootId }) =>
+    window.drawbridge.askTarget(sessionId, { kind: "unanchored-branch", chatId: rootId }, "Check Conversation Parent tools"), { sessionId, rootId });
+  await verifyRequest(branch.chatId, "chat");
+  for (const kind of ["markdown", "pdf", "image"]) {
+    const id = forest.resources.find(file => file.kind === kind).resourceId;
+    const receipt = await page.evaluate(({ sessionId, id, kind }) =>
+      window.drawbridge.ask(sessionId, id, "Check " + kind + " tools"), { sessionId, id, kind });
+    await verifyRequest(receipt.chatId, kind);
   }
 }
 
@@ -271,7 +285,9 @@ async function verifyDocumentation(page) {
   await button(guide, "Workbench controls").click();
   await docs.panel.getByRole("article").getByRole("heading", { name: "Workbench controls", exact: true }).waitFor();
   const labels = await tools.getByRole("button").allTextContents();
-  assert.ok(labels.length > 0);
+  assert.ok(labels.includes("Edit inline"));
+  assert.ok(labels.includes("Recognize text and save Markdown"));
+  assert.ok(!labels.includes("Expand source context"));
   const schemas = new Map();
   async function rawSchema(panel) {
     await button(panel, "Raw JSON").click();
@@ -303,7 +319,7 @@ async function verifyDocumentation(page) {
   for (const [label, schema] of schemas) {
     if (!await settings.isVisible()) await button(page, "Settings").click();
     let info;
-    for (const kind of ["Markdown", "PDF", "Conversation"]) {
+    for (const kind of ["Markdown", "PDF", "Conversation", "Image"]) {
       await button(settings, kind).click();
       const candidate = button(page, `About ${label}`);
       if (await candidate.isVisible()) { info = candidate; break; }
@@ -869,11 +885,11 @@ try {
     await button(page, "Settings").click();
     const settings = page.getByRole("navigation", { name: "Settings pages" });
     const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
-    for (const kind of ["Markdown", "PDF", "Conversation"]) {
+    for (const kind of ["Markdown", "PDF", "Conversation", "Image"]) {
       await button(settings, kind).click();
       assert.equal(await web.count(), 0);
     }
-    console.log("Hosted web search is absent from per-kind tool settings and Conversation tool requests.");
+    console.log("The Root Conversation and four Parent kinds offered their expected tools. Settings still excluded web search after reopening.");
   } else if (process.argv.includes("--documentation")) {
     await verifyDocumentation(page);
     console.log("Documentation opened from Home and the workbench. Every tool page matched across browsing, search, and its Settings information button. Views reused the window and docking preserved its page.");

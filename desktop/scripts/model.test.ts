@@ -279,11 +279,22 @@ test("node prompts carry effective scope and omit disabled tools across provider
     const markdown = requestFor({ kind: "markdown", mode: "whole-file" });
     expect(await settings.provider.answerHosted!(markdown, signal)).toMatchObject({ status: "completed" });
     expect(wire!.messages[0].content).toContain("Markdown document as source context");
-    expect(wire!.messages[0].content).toContain("expand_source_context");
+    expect(wire!.messages[0].content).toContain("edit_inline");
+    expect(wire!.messages[0].content).not.toMatch(/expand_source_context|propose_markdown_edits/);
+    const edit = { answerMarkdown: "", localCitations: [], toolCalls: [
+      { name: "edit_inline", changes: [{ before: "draft", replacement: "revision" }] },
+    ] };
+    reply = edit;
+    expect(await settings.provider.answer(markdown, signal)).toMatchObject({ status: "completed", answer: { research: edit } });
+    const disabledEdit = { ...markdown, research: { ...markdown.research!, tools: enabledTools("markdown", { markdown: { edit_inline: false } }) } };
+    expect(await settings.provider.answer(disabledEdit, signal)).toEqual({ status: "failed", code: "unavailable" });
+    expect(wire!.messages[0].content).not.toContain("edit_inline");
     const chat = requestFor({ kind: "chat", mode: "selected-message" });
     expect(await settings.provider.answerHosted!(chat, signal)).toMatchObject({ status: "completed" });
     const instructions = wire!.messages[0].content;
     expect(instructions).toContain("selected message from the parent conversation");
+    expect(instructions).toContain("create_markdown_file");
+    expect(instructions).not.toMatch(/expand_source_context|edit_inline|ocr_to_markdown|request_anchor_context/);
     expect(await settings.provider.answerHosted!({ ...chat, hostedHistory: [{ endpoint: "chat/completions",
       items: [{ role: "assistant", content: "Prior context expansion." }] }] }, signal)).toMatchObject({ status: "completed" });
     expect(wire!.messages[0].content).toBe(instructions);
