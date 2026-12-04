@@ -174,6 +174,7 @@ try {
   assert.equal(await note.count(), 1);
   assert.equal(await explorer.locator('[data-folder-path^="_"]').count(), 0);
   const data = (await getForest()).notes.find(entry => entry.body.trim() === noteText);
+  assert.match(data.anchor.redirectPath, /^\.meta\/redirects\//);
   assert.match(data.relativePath, /^_Reading\.md_childrens\/.+\.md$/);
   assert.match(await readFile(path.join(forest, data.relativePath), "utf8"), /A note saved as a Markdown document\./);
   await note.click();
@@ -261,6 +262,11 @@ try {
   const imageChildren = explorer.locator(`.wb-node-children[data-path="${original.id}"]`);
   await button(imageChildren, "Markdown document · " + noteText).waitFor();
   assert.equal((await readdir(imageStore)).length, capturesBefore.length + 1);
+  await button(explorer, "Reading.md").click();
+  await source.getByRole("link", { name: selectText, exact: true }).click();
+  const formerDestination = page.getByRole("dialog", { name: "Anchor destinations" });
+  await formerDestination.getByText(/Unavailable/).waitFor();
+  await button(formerDestination, "Close").click();
 
   await cp(forest, copied, { recursive: true });
   await rename(path.join(copied, ".meta", "conversation"), path.join(copied, ".meta", "chat"));

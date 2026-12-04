@@ -33,7 +33,8 @@ const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
 const transactionPath = ".meta/create-chat.pending.json";
 const cheatsheetJournal = ".meta/create-cheatsheet.pending.json";
-const regionParentJournal = ".meta/change-region-parent.pending.json";
+// Preserve the journal path used by earlier region Anchor changes.
+const parentChangeJournal = ".meta/change-region-parent.pending.json";
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
 // Retain the journal path and file record format for pending deletions from older versions.
 const entryDeletionJournal = ".meta/delete-file.pending.json";
@@ -41,6 +42,15 @@ type MarkdownOutput = { title: string; evidence: NonNullable<ChatAttemptV1["evid
 type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage;
   finishedAt: string; output?: MarkdownOutput };
 export type MarkdownAnchorPublication = { anchor: MarkdownAnchorV1 & { redirectPath: string }; text: string; destination: string };
+type MarkdownParentPublication = {
+  kind: "markdown";
+  node: ForestNodeRef;
+  reference?: ForestReference;
+  markdown?: MarkdownAnchorPublication;
+  previousRedirect?: string;
+  relocation?: ForestRelativePath;
+  originalPath?: ForestRelativePath;
+};
 const pending = new Map<string, Promise<unknown>>();
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 const uuid = () => parseUuid(randomUUID());
@@ -131,7 +141,7 @@ export class ForestStore {
       await store.childNotes.recover();
       await store.recoverMove();
       await store.recoverCheatsheet();
-      await store.recoverRegionParentChange();
+      await store.recoverParentChange();
       await store.recoverEntryDeletion();
       await archiveStandaloneAnchors(files);
       await prepareManagedImages(files);
@@ -159,7 +169,7 @@ export class ForestStore {
         await this.childNotes.recover();
         await this.recoverMove();
         await this.recoverCheatsheet();
-        await this.recoverRegionParentChange();
+        await this.recoverParentChange();
         await this.recoverEntryDeletion();
       }
       return fn();
@@ -446,16 +456,30 @@ export class ForestStore {
     return this.serial(async () => {
       const plan = await this.parentChangePlan(change);
       if (plan.version !== expectedVersion) throw new Error("The forest hierarchy changed. Review the destination again.");
-      if (!plan.capture) return this.commitParentChange(plan);
+      if (!plan.capture) {
+        const anchor = plan.reference?.anchor;
+        const markdown = anchor?.kind === "markdown-text"
+          ? await this.planMarkdownAnchor(anchor, markdownParentDestination(plan.node)) : undefined;
+        if (!markdown && !plan.previousRedirect) return this.commitParentChange(plan);
+        const pending: MarkdownParentPublication = {
+          kind: "markdown", node: plan.node, reference: markdown ? referenceAt(markdown.anchor) : plan.reference, markdown,
+          previousRedirect: plan.previousRedirect,
+          ...(plan.relocation && { relocation: plan.relocation, originalPath: plan.resource?.relativePath }),
+        };
+        await this.files.write(parentChangeJournal, json(pending), { createOnly: true });
+        if (!await this.publishMarkdownParentChange(pending)) throw new Error("The Markdown selection has changed. Select it again.");
+        return;
+      }
       const { anchor, bytes } = plan.capture;
       if (await this.entryExists(managedImagePath(anchor.screenshotId))
         || await this.entryExists(`${imageMetadataDirectory}/${anchor.screenshotId}.json`)) {
         throw new Error("The Anchor capture already exists. Select the destination again.");
       }
-      await this.files.write(regionParentJournal, json({
+      await this.files.write(parentChangeJournal, json({
         change: { node: change.node, parent: change.parent, anchor }, capture: bytes.toString("base64"),
+        previousRedirect: plan.previousRedirect,
       }), { createOnly: true });
-      await this.publishRegionParentChange(plan);
+      await this.publishRegionParentChange(plan, plan.node, plan.previousRedirect);
     });
   }
 
@@ -470,10 +494,14 @@ export class ForestStore {
     }
   }
 
-  private async recoverRegionParentChange() {
+  private async recoverParentChange() {
     let pending;
-    try { pending = await this.jsonFile(regionParentJournal); } catch (error) { if (missing(error)) return; throw error; }
-    const { change, capture } = pending as { change: ParentChange; capture: string };
+    try { pending = await this.jsonFile(parentChangeJournal); } catch (error) { if (missing(error)) return; throw error; }
+    if ((pending as Partial<MarkdownParentPublication>).kind === "markdown") {
+      await this.publishMarkdownParentChange(pending as MarkdownParentPublication);
+      return;
+    }
+    const { change, capture, previousRedirect } = pending as { change: ParentChange; capture: string; previousRedirect?: string };
     const node = parseForestNodeRef(change.node);
     const parent = parseForestNodeRef(change.parent);
     const anchor = records.anchor(change.anchor);
@@ -490,7 +518,7 @@ export class ForestStore {
       if (!savedAnchor || !("screenshotId" in savedAnchor) || savedAnchor.screenshotId !== anchor.screenshotId) {
         await discardInterruptedScreenshot(this.files, anchor.screenshotId, bytes);
       }
-      await this.files.remove(regionParentJournal);
+      await this.files.remove(parentChangeJournal);
       return;
     }
     // Confirmation already validated the Reference, even if its destination is now unavailable.
@@ -500,19 +528,81 @@ export class ForestStore {
     const resource = forest.resources.find(file => !file.deleted && file.kind === node.kind && file.resourceId === node.id);
     if (!resource && (!image || image.storage === "user" && image.deleted)) {
       await discardInterruptedScreenshot(this.files, anchor.screenshotId, bytes);
-      await this.files.remove(regionParentJournal);
+      await this.files.remove(parentChangeJournal);
       return;
     }
-    await this.publishRegionParentChange({ resource, image, reference: { parent, anchor }, capture: { anchor, bytes } });
+    await this.publishRegionParentChange({ resource, image, reference: { parent, anchor }, capture: { anchor, bytes } }, node, previousRedirect);
   }
 
   private async publishRegionParentChange(plan: Pick<Awaited<ReturnType<ForestStore["parentChangePlan"]>>,
-    "image" | "resource" | "reference" | "capture">) {
+    "image" | "resource" | "reference" | "capture">, node: ForestNodeRef, previousRedirect?: string) {
     if (!plan.capture) throw new Error("Missing pending region Anchor capture");
     const { anchor, bytes } = plan.capture;
     await this.writeRegionCapture(anchor, bytes);
     await this.commitParentChange({ ...plan, relocation: undefined });
-    await this.files.remove(regionParentJournal);
+    if (previousRedirect) await this.removeMarkdownRedirectDestination(previousRedirect, node);
+    await this.files.remove(parentChangeJournal);
+  }
+
+  private async publishMarkdownParentChange(pending: MarkdownParentPublication) {
+    const node = parseForestNodeRef(pending.node);
+    if (node.kind === "chat") throw new Error("Invalid pending file-backed Anchor change");
+    const parent = pending.reference && parseForestNodeRef(pending.reference.parent);
+    const anchor = pending.reference?.anchor && records.anchor(pending.reference.anchor);
+    if (anchor && !isDeepStrictEqual(parent, referenceAt(anchor).parent)) throw new Error("Invalid pending Anchor Parent");
+    const reference = parent && { parent, ...(anchor && { anchor }) };
+    const { markdown, previousRedirect } = pending;
+    if (markdown && (!isDeepStrictEqual(records.anchor(markdown.anchor), reference?.anchor) ||
+        markdown.destination !== markdownParentDestination(node) || typeof markdown.text !== "string")) {
+      throw new Error("Invalid pending Markdown Anchor transaction");
+    }
+    if (previousRedirect) parseMarkdownRedirectPath(previousRedirect);
+    const forest = await this.manifest();
+    const image = node.kind === "image"
+      ? await readImageRecord(this.files, node.id).catch(error => { if (!missing(error)) throw error; return undefined; }) : undefined;
+    const resource = forest.resources.find(file => !file.deleted && file.kind === node.kind && file.resourceId === node.id);
+    if (!resource && (!image || image.storage === "user" && image.deleted)) {
+      await this.files.remove(parentChangeJournal);
+      return false;
+    }
+    let relocation: ForestRelativePath | undefined;
+    if (pending.relocation !== undefined) {
+      const target = parseForestRelativePath(pending.relocation);
+      const original = parseForestRelativePath(pending.originalPath);
+      if (reference || markdown || resource?.kind !== "markdown" ||
+          resource.relativePath !== original && resource.relativePath !== target) {
+        throw new Error("Invalid pending detached Markdown Document location");
+      }
+      if (resource.relativePath !== target) relocation = target;
+    }
+    if (markdown) {
+      if (!await this.publishMarkdownAnchor(forest, markdown)) {
+        await this.files.remove(parentChangeJournal);
+        return false;
+      }
+      await this.writeManifest(forest);
+    }
+    await this.commitParentChange({ image, resource, reference, relocation });
+    if (previousRedirect && previousRedirect !== markdown?.anchor.redirectPath) {
+      await this.removeMarkdownRedirectDestination(previousRedirect, node);
+    }
+    await this.files.remove(parentChangeJournal);
+    return true;
+  }
+
+  private async removeMarkdownRedirectDestination(value: string, node: ForestNodeRef) {
+    const path = parseMarkdownRedirectPath(value);
+    let previous: Buffer;
+    try { previous = await this.files.read(path); } catch (error) { if (missing(error)) return; throw error; }
+    let destinations: unknown;
+    try { destinations = JSON.parse(previous.toString("utf8")); } catch { return; }
+    if (!Array.isArray(destinations)) return;
+    const destination = markdownParentDestination(node);
+    const remaining = destinations.filter(entry => entry !== destination);
+    if (remaining.length === destinations.length) return;
+    await this.files.write(path, json(remaining), { beforeCommit: async () => {
+      if (!previous.equals(await this.files.read(path))) throw new Error("The Markdown Anchor redirect changed while saving.");
+    } });
   }
 
   private async parentChangePlan(change: ParentChange) {
@@ -585,6 +675,8 @@ export class ForestStore {
     }
     const anchor = change.anchor === undefined ? undefined : await this.parentChangeAnchor(parent, change.anchor);
     const reference = parent ? { parent, ...(anchor && { anchor }) } : undefined;
+    const previous = source.reference?.anchor;
+    const previousRedirect = previous?.kind === "markdown-text" ? previous.redirectPath : undefined;
     let capture;
     if (anchor?.kind === "pdf-region" || anchor?.kind === "image-region") {
       if (!(change.capture instanceof Uint8Array) || !validRegionPng(change.capture)) {
@@ -595,7 +687,7 @@ export class ForestStore {
     const captureRevision = capture && createHash("sha256").update(capture.bytes).digest("hex");
     const version = createHash("sha256").update(json([forest.id, node, source, resource?.revision ?? image?.revision,
       reference, relocation, ancestry, captureRevision])).digest("hex");
-    return { image, resource, reference, capture, version, relocation };
+    return { node, image, resource, reference, capture, version, relocation, previousRedirect };
   }
 
   private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1) {
@@ -1345,6 +1437,11 @@ export class ForestStore {
     if (this.readyForRecovery) await this.chatIndex.updated(forest, chat);
     await this.files.remove(transactionPath);
   }
+}
+
+function markdownParentDestination(node: ForestNodeRef) {
+  const directory = node.kind === "image" ? imageMetadataDirectory : ".meta/" + node.kind;
+  return `${directory}/${node.id}.json`;
 }
 
 function standaloneAnchor(value: unknown) {

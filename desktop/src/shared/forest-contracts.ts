@@ -255,6 +255,7 @@ export interface ParentChange {
 
 export interface ParentChangePreview {
   version: string;
+  markdownLabel?: string;
 }
 
 export function referenceAt(anchor: PassageAnchorV1): ForestReference {
