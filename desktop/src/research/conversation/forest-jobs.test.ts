@@ -223,7 +223,7 @@ test("question is durable before dispatch and a canceled provider cannot overwri
         if (calls === 1) {
           const { chats } = await store.snapshot();
           const chat = chats.find(item => item.turns.at(-1)?.question.text === "Is this durable?")!;
-          savedAtDispatch = await readFile(join(dir, ".meta", "chat", chat.id + ".json"), "utf8");
+          savedAtDispatch = await readFile(join(dir, ".meta", "conversation", chat.id + ".json"), "utf8");
           entered.resolve();
           return first.promise;
         }

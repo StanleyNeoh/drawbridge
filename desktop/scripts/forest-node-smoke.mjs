@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -222,6 +222,11 @@ try {
   assert.equal((await readdir(imageStore)).length, capturesBefore.length + 1);
 
   await cp(forest, copied, { recursive: true });
+  await rename(path.join(copied, ".meta", "conversation"), path.join(copied, ".meta", "chat"));
+  const hiddenImage = (await getForest()).images.find(file => file.relativePath === "_hidden/Hidden chart.png");
+  await writeFile(path.join(copied, "Node links.md"),
+    `[Open the Conversation](.meta/conversation/${conversation.id}.json)\n` +
+    `[Open the Image](.meta/images/${hiddenImage.id}.json)\n`);
   await choose(copied, "Open forest");
   await verifyImage("Renamed.png");
   assert.equal((await getForest()).images.find(file => file.relativePath === "figures/Renamed.png")?.id, original.id);
@@ -262,7 +267,20 @@ try {
   assert.match(await readFile(path.join(copied, newPath), "utf8"), /A note saved as a Markdown document\./);
   assert.equal((await getForest()).notes.find(entry => entry.id === nested.id)?.anchor.source.resourceId, data.id);
   await noteJump.waitFor({ state: "hidden" });
-  console.log("Forest nodes passed Explorer reparenting, text and region Anchors, preview cancellation, managed document relocation, return jumps, and forest copy checks.");
+
+  async function followMetadataLink(label) {
+    await button(explorer, "Node links.md").click();
+    const links = page.getByRole("tabpanel", { name: "Node links.md", exact: true });
+    const line = links.locator(".cm-line").filter({ hasText: label });
+    await line.click();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Alt+Enter");
+  }
+  await followMetadataLink("Open the Conversation");
+  await page.getByText(imageQuestion, { exact: true }).last().waitFor();
+  await followMetadataLink("Open the Image");
+  await page.getByRole("tabpanel", { name: "Hidden chart.png", exact: true }).getByRole("img").waitFor();
+  console.log("Forest nodes passed metadata navigation after Conversation migration, Explorer reparenting, text and region Anchors, preview cancellation, relocation, return jumps, and forest copy checks.");
 } finally {
   await app?.close();
   const resolved = await realpath(scratch);

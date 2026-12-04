@@ -63,8 +63,8 @@ try {
   await mark.waitFor({ state: "hidden" });
   const manifest = JSON.parse(await readFile(path.join(folder, ".meta/forest.json"), "utf8"));
   const { readdir } = await import("node:fs/promises");
-  const [name] = (await readdir(path.join(folder, ".meta", "chat"))).filter(file => file.endsWith(".json") && file !== "index.json");
-  const record = JSON.parse(await readFile(path.join(folder, ".meta", "chat", name), "utf8"));
+  const [name] = (await readdir(path.join(folder, ".meta", "conversation"))).filter(file => file.endsWith(".json") && file !== "index.json");
+  const record = JSON.parse(await readFile(path.join(folder, ".meta", "conversation", name), "utf8"));
   assert.deepEqual(manifest.settings.pageWindow, { before: 0, after: 1 });
   assert.deepEqual(record.turns[0].attempt.requests[0].body.evidence[0].location, { kind: "pdf", page: 1 });
   assert.deepEqual(record.turns[0].attempt.evidence.searches, []);

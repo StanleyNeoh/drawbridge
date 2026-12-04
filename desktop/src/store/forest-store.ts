@@ -19,7 +19,7 @@ import { atOrBelow, explorerPath, movedPath, moveJournal, movePlan, refreshAncho
 import { ChatIndex } from "./chat-index";
 import { summarizeChat, type ChatSummary } from "../shared/chat-summary";
 import { archiveStandaloneAnchors, chatDirectory, chatIndexFilename, prepareChatDirectory } from "./layout";
-import { readStorageManifest, rebuildResourceIndexes, storageVersion, writeResourceMetadata, writeStorageManifest } from "./resource-metadata";
+import { readResourceMetadata, readStorageManifest, rebuildResourceIndexes, storageVersion, writeResourceMetadata, writeStorageManifest } from "./resource-metadata";
 import { rebuildLinks, rootEntries } from "./forest-indexes";
 import { deleteUserImagesAt, imageFilename, imageResources, observeUserImage, readUserImage, reconcileUserImages, relocateUserImages,
   type ObservedImage } from "./user-images";
@@ -849,6 +849,41 @@ export class ForestStore {
     return { bytes, mediaType };
   }
 
+  async resolveNodePath(value: unknown): Promise<ForestNodeRef | undefined> {
+    if (typeof value !== "string") return;
+    const metadata = /^\.meta\/(conversation|markdown|pdf|images)\/([0-9a-f-]+)\.json$/.exec(value);
+    try {
+      if (metadata) {
+        const id = parseUuid(metadata[2]);
+        switch (metadata[1]) {
+          case "conversation":
+            await this.readStoredChat(id);
+            return { kind: "chat", id };
+          case "images":
+            await this.readImage(id);
+            return { kind: "image", id };
+          case "pdf":
+          case "markdown": {
+            const kind = metadata[1];
+            const resource = await readResourceMetadata(this.files, kind, id);
+            await this.readFileBackedResource(resource);
+            return { kind, id };
+          }
+        }
+      }
+      const path = parseForestRelativePath(value).toLowerCase();
+      const manifest = await this.readManifest();
+      for (const node of manifest.resources) {
+        if (node.deleted || node.relativePath.toLowerCase() !== path) continue;
+        try {
+          if (node.kind === "image") await this.readImage(node.resourceId);
+          else await this.readFileBackedResource(node);
+          return { kind: node.kind, id: node.resourceId };
+        } catch { /* A previous resource at this path can have different content. */ }
+      }
+    } catch { /* An invalid or unavailable target cannot be opened. */ }
+  }
+
   async readResource(id: string) {
     const resource = (await this.manifest()).resources.find(item => item.resourceId === parseUuid(id));
     if (!resource) {
@@ -860,6 +895,10 @@ export class ForestStore {
       const { record, bytes } = await readUserImage(this.files, id);
       return { content: bytes, resource: { kind: "image", resourceId: record.id, relativePath: record.relativePath, revision: record.revision } as const };
     }
+    return this.readFileBackedResource(resource);
+  }
+
+  private async readFileBackedResource<T extends Pick<ResourceRecord, "kind" | "relativePath" | "revision" | "deleted">>(resource: T) {
     if (resource.deleted) throw new Error("The forest node was deleted");
     const { content, revision } = document(await this.files.read(resource.relativePath), resource.kind);
     if (resource.kind === "pdf" && revision !== resource.revision) throw new Error("The saved PDF is unavailable at this path");

@@ -77,7 +77,7 @@ After an interrupted request, reopen its chat and choose **Retry**. If a source 
 | `src/shared/` | IPC and portable record contracts |
 | `src/store/` | Forest files and saved conversations |
 
-Edit the model instructions in [src/research/prompts](src/research/prompts). Conversation jobs assemble questions, branch history, and evidence. The provider formats and sends the model request. The forest's `.meta/chat/` directory holds saved turns and their captured requests and responses.
+Edit the model instructions in [src/research/prompts](src/research/prompts). Conversation jobs assemble questions, branch history, and evidence. The provider formats and sends the model request. The forest's `.meta/conversation/` directory holds saved turns and their captured requests and responses.
 
 ## Build and verify from source
 

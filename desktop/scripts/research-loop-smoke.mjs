@@ -653,7 +653,7 @@ function seedPdfDeletion() {
   manifest.resources.push(source);
   writeFileSync(manifestPath, JSON.stringify(manifest));
   const legacyChatFolder = path.join(folder, ".chats");
-  const chatFolder = path.join(folder, ".meta", "chat");
+  const chatFolder = path.join(folder, ".meta", "conversation");
   const affected = readdirSync(legacyChatFolder).sort().slice(0, 4).map((name, index) => {
     const file = path.join(legacyChatFolder, name);
     const record = JSON.parse(readFileSync(file, "utf8"));

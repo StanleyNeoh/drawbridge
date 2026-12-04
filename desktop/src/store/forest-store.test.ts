@@ -501,7 +501,7 @@ test("opening a legacy forest moves conversations and adds references without ch
   await assert.rejects(readdir(legacy), { code: "ENOENT" });
   for (const [index, file] of records.entries()) {
     const { parent, ...original } = JSON.parse(originals[index].toString("utf8")) as ChatRecordV1 & { parent: ChatParentV1 | null };
-    const { reference, ...migrated } = JSON.parse(await readFile(join(root, ".meta", "chat", file), "utf8")) as ChatRecordV1;
+    const { reference, ...migrated } = JSON.parse(await readFile(join(root, ".meta", "conversation", file), "utf8")) as ChatRecordV1;
     assert.deepEqual(migrated, original);
     if (parent?.kind === "source") {
       const { anchor } = parent;
@@ -518,6 +518,49 @@ test("opening a legacy forest moves conversations and adds references without ch
   const reopened = await ForestStore.open(copied);
   assert.deepEqual(await reopened.chatSummaries(), await first.chatSummaries());
 });
+
+test("opening a Forest with older Conversation records preserves branches and Turns in canonical records", async () => {
+  const { root } = await temporary();
+  const original = await ForestStore.open(root);
+  const before = await original.snapshot();
+  assert.ok(before.chats.some(chat => chat.reference?.anchor?.kind === "markdown-text"));
+  assert.ok(before.chats.some(chat => chat.reference?.parent.kind === "chat"));
+  const older = join(root, ".meta", "chat");
+  const canonical = join(root, ".meta", "conversation");
+  await rename(canonical, older);
+
+  const migrated = await ForestStore.open(root);
+  assert.deepEqual((await migrated.snapshot()).chats, before.chats);
+  await assert.rejects(readdir(older), { code: "ENOENT" });
+  const reopened = await ForestStore.open(root);
+  for (const chat of before.chats) {
+    assert.equal(JSON.parse(await readFile(join(canonical, `${chat.id}.json`), "utf8")).id, chat.id);
+    assert.deepEqual(await reopened.readChat(chat.id), chat);
+  }
+});
+
+test("Forest Node metadata paths resolve to their nodes after reopening", async () => {
+  const { root } = await temporary();
+  await writeFile(join(root, "Chart.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64"));
+  await cp(fileURLToPath(new URL("../../assets/Returning to a source.pdf", import.meta.url)), join(root, "Guide.pdf"));
+  const original = await ForestStore.open(root);
+  const before = await original.explorerSnapshot();
+  const markdown = before.forest.resources.find(file => file.kind === "markdown")!;
+  const pdf = before.forest.resources.find(file => file.relativePath === "Guide.pdf")!;
+  const chat = before.chats.find(record => record.reference?.anchor?.kind === "markdown-text")!;
+  const image = before.images[0];
+  assert.ok(image);
+  const reopened = await ForestStore.open(root);
+
+  assert.deepEqual(await reopened.resolveNodePath(`.meta/conversation/${chat.id}.json`), { kind: "chat", id: chat.id });
+  assert.deepEqual(await reopened.resolveNodePath(`.meta/markdown/${markdown.resourceId}.json`), { kind: "markdown", id: markdown.resourceId });
+  assert.deepEqual(await reopened.resolveNodePath(`.meta/pdf/${pdf.resourceId}.json`), { kind: "pdf", id: pdf.resourceId });
+  assert.deepEqual(await reopened.resolveNodePath(`.meta/images/${image.id}.json`), { kind: "image", id: image.id });
+  assert.equal(await reopened.resolveNodePath(`.meta/pdf/${markdown.resourceId}.json`), undefined);
+  assert.equal(await reopened.resolveNodePath(".meta/conversation/index.json"), undefined);
+  await rm(join(root, "Guide.pdf"));
+  assert.equal(await reopened.resolveNodePath(`.meta/pdf/${pdf.resourceId}.json`), undefined);
+}, 30_000);
 
 test("resource metadata owns file locations and rebuilds the path and root indexes", async () => {
   const { root } = await temporary(false);
@@ -639,12 +682,12 @@ test("the chat index uses summaries on reopen and rebuilds after authoritative c
   const store = await ForestStore.open(root);
   const first = await store.explorerSnapshot();
   const entry = first.chats[0];
-  const indexPath = join(root, ".meta", "chat", "index.json");
+  const indexPath = join(root, ".meta", "conversation", "index.json");
   assert.equal(JSON.parse(await readFile(indexPath, "utf8")).version, 1);
   let reads = 0;
   const read = ForestFiles.prototype.read;
   ForestFiles.prototype.read = function (name) {
-    if (name.startsWith(".meta/chat/") && name !== ".meta/chat/index.json") reads++;
+    if (name.startsWith(".meta/conversation/") && name !== ".meta/conversation/index.json") reads++;
     return read.call(this, name);
   };
   let reopened: ForestStore;
@@ -660,7 +703,7 @@ test("the chat index uses summaries on reopen and rebuilds after authoritative c
   const repaired = await ForestStore.open(root);
   assert.deepEqual((await repaired.chatSummaries()).find(chat => chat.id === entry.id), expected);
   record.label = "Changed on disk";
-  await writeFile(join(root, ".meta", "chat", `${entry.id}.json`), JSON.stringify(record));
+  await writeFile(join(root, ".meta", "conversation", `${entry.id}.json`), JSON.stringify(record));
   assert.equal((await repaired.chatSummaries()).find(chat => chat.id === entry.id)?.title, "Changed on disk");
 });
 
@@ -738,7 +781,7 @@ test("standalone chat locations agree with the index after direct moves and inte
   await rename(join(root, "archive"), join(root, "moved", "archive"));
   const reopened = await ForestStore.open(root);
   await position(reopened, "moved/archive/nested");
-  const index = join(root, ".meta", "chat", "index.json");
+  const index = join(root, ".meta", "conversation", "index.json");
   await writeFile(index, "invalid");
   const rebuilt = await ForestStore.open(root);
   await position(rebuilt, "moved/archive/nested");
@@ -807,7 +850,7 @@ test("partial chat or note preserves healthy siblings and invalid bytes", async 
   const store = await ForestStore.open(root);
   const first = await store.snapshot();
   const chat = first.chats[0];
-  const path = join(root, ".meta", "chat", chat.id + ".json");
+  const path = join(root, ".meta", "conversation", chat.id + ".json");
   await writeFile(path, "{");
   await writeFile(join(root, ".meta/notes", randomUUID() + ".json"), JSON.stringify({}));
   const after = await store.snapshot();
@@ -862,7 +905,7 @@ test("new folders, deduplicated tree creation, serialized updates and pending tr
   const third = thread();
   const transaction = { tree: one.tree, chat: { ...third.chat, treeId: first.treeId, reference: undefined, parent: null } };
   await writeFile(join(root, ".meta/create-chat.pending.json"), JSON.stringify(transaction));
-  const legacyPath = join(root, ".meta", "chat", `${second.id}.json`);
+  const legacyPath = join(root, ".meta", "conversation", `${second.id}.json`);
   await writeFile(legacyPath, JSON.stringify({ ...second, reference: undefined, parent: null }));
   const recovered = await ForestStore.open(root);
   const after = await recovered.snapshot();
@@ -933,7 +976,7 @@ test("PDF deletion rejects a stale conversation preview and replays after partia
   const reference = referenceAt(anchor);
   const historicalReference = referenceAt({ ...anchor, revision: historical.revision, source: { ...historical, kind: "pdf" } });
   for (const [chat, savedReference] of [[before.chats[0], reference], [before.chats[3], historicalReference]] as const) {
-    await writeFile(join(root, ".meta", "chat", chat.id + ".json"), JSON.stringify({ ...chat, reference: savedReference }));
+    await writeFile(join(root, ".meta", "conversation", chat.id + ".json"), JSON.stringify({ ...chat, reference: savedReference }));
   }
   store = await ForestStore.open(root);
   const prior = await store.planEntryDeletion(path, "file");
@@ -946,7 +989,7 @@ test("PDF deletion rejects a stale conversation preview and replays after partia
 
   const remove = ForestFiles.prototype.remove;
   ForestFiles.prototype.remove = function (name) {
-    if (this.root === root && name === `.meta/chat/${before.chats[1].id}.json`) return Promise.reject(new Error("Interrupted chat removal"));
+    if (this.root === root && name === `.meta/conversation/${before.chats[1].id}.json`) return Promise.reject(new Error("Interrupted chat removal"));
     return remove.call(this, name);
   };
   try {

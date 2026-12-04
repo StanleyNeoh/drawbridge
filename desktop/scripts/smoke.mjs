@@ -262,8 +262,8 @@ try {
   await annotate(fallback,"Explain this",passageQuestion);
   const fromPreview = fallback.getByRole("tabpanel",{name:passageQuestion,exact:true});
   await fromPreview.locator("article[data-passage-message]").first().waitFor();
-  const recordFile = readdirSync(path.join(firstForest,".meta","chat")).find(name=>name.endsWith(".json") && name !== "index.json");
-  const record = JSON.parse(readFileSync(path.join(firstForest,".meta","chat",recordFile),"utf8"));
+  const recordFile = readdirSync(path.join(firstForest,".meta","conversation")).find(name=>name.endsWith(".json") && name !== "index.json");
+  const record = JSON.parse(readFileSync(path.join(firstForest,".meta","conversation",recordFile),"utf8"));
   assert.ok(!Object.hasOwn(record, "parent"));
   const stored = record.reference.anchor.text;
   assert.equal(stored.quote,rawPassage);
@@ -307,7 +307,7 @@ try {
   await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
   await moveExplorer(readings, archive);
   await fallback.getByRole("heading", { name: "archive/readings/field-notes.md", exact: true }).waitFor();
-  assert.equal(JSON.parse(readFileSync(path.join(firstForest,".meta","chat",recordFile),"utf8")).reference.anchor.source.relativePath,
+  assert.equal(JSON.parse(readFileSync(path.join(firstForest,".meta","conversation",recordFile),"utf8")).reference.anchor.source.relativePath,
     "archive/readings/field-notes.md");
   await moveExplorer(fallback.locator('[data-folder-path="archive/readings"] > summary'), explorer);
   await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
