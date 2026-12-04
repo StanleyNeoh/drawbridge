@@ -48,7 +48,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
       try {
         const store = await ForestStore.open(root);
         services = { store, jobs: new ForestJobs(store, model.provider, root), discovery: new DiscoveryService(store),
-          webResearch: new WebResearch(root, model.webResearch, () => model.filesAccount().revision), proposals: new Map(), lock };
+          webResearch: new WebResearch(root, model.webResearch(root), () => model.filesAccount().revision), proposals: new Map(), lock };
         await services.jobs.recoverInterrupted();
         await history.recover(root, async () => (await store.snapshot()).chats).catch(() => console.warn("Could not recover Provider traffic"));
         stores.set(root, services);
@@ -185,7 +185,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
       }
       if (active !== current) throw new Error("Forest is no longer active");
       controller.signal.throwIfAborted();
-      return await model.media(account.revision, request, controller.signal, source);
+      return await model.media(account.revision, request, controller.signal, source, current.root);
     } finally { mediaJobs.delete(key); }
   });
   bound("cancel-deepseek-media", (current, id) => mediaJobs.get(mediaKey(current, id))?.abort());

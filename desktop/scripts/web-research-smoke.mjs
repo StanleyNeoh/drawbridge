@@ -17,6 +17,7 @@ if (process.versions.bun) {
 
 const scratch = await mkdtemp(path.join(await realpath(tmpdir()), "drawbridge-web-research-ui-"));
 const forest = path.join(scratch, "forest");
+const otherForest = path.join(scratch, "other-forest");
 const documentFile = path.join(scratch, "source.pdf");
 const audioFile = path.join(scratch, "source.wav");
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
@@ -24,6 +25,7 @@ const button = (scope, name) => scope.getByRole("button", { name, exact: true })
 let app;
 try {
   await mkdir(forest);
+  await mkdir(otherForest);
   await writeFile(documentFile, "%PDF tool fixture");
   await writeFile(audioFile, "RIFF0000WAVEfmt 0000000000000000000000000000");
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
@@ -38,9 +40,27 @@ try {
       if (!Object.hasOwn(paths, options.title)) throw new Error("Unexpected dialog");
       return { canceled: false, filePaths: [paths[options.title]] };
     };
-    const state = globalThis.webFixture = { opened: [], calls: [], aborted: false };
+    const state = globalThis.webFixture = { opened: [], calls: [], aborted: false, sockets: 0 };
     const url = "https://example.com/paper";
     shell.openExternal = async address => { state.opened.push(address); };
+    globalThis.WebSocket = class extends EventTarget {
+      constructor(endpoint, protocols) {
+        super();
+        if (endpoint.href !== "wss://api.deepseek.com/v1/tools/tts?voice_id=tide&format=pcm" ||
+            protocols.join(",") !== "tts,bearer.research-fixture") throw new Error("Unexpected speech socket");
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      send(frame) {
+        if (JSON.parse(frame).event !== "finish_text") return;
+        const number = ++state.sockets;
+        queueMicrotask(() => {
+          this.dispatchEvent(new MessageEvent("message", { data: '{"event":"start","request_id":"speech-fixture-' + number + '"}' }));
+          this.dispatchEvent(new MessageEvent("message", { data: Uint8Array.of(1, 2, 3, 4).buffer }));
+          if (number === 1) this.dispatchEvent(new MessageEvent("message", { data: '{"event":"finish","code":"success"}' }));
+        });
+      }
+      close() {}
+    };
     globalThis.fetch = async (address, init) => {
       if (init.headers.Authorization !== "Bearer research-fixture" ||
           !address.startsWith("https://api.deepseek.com/v1/tools/")) throw new Error("Unexpected network request");
@@ -191,7 +211,60 @@ try {
   await reopened.getByLabel("Saved web research").selectOption(receipts.find(item => item.kind === "fetch").id);
   await reopened.getByText('Found with “attention research”', { exact: true }).waitFor();
   assert.equal(await reopened.locator("pre").textContent(), "# Evidence\n<img src=x onerror=alert(1)>");
-  console.log("Provider tools smoke passed with deterministic DeepSeek transport.");
+
+  await speak.click();
+  await speech.getByLabel("Text to read").fill("Read the source.");
+  await speech.getByLabel("Voice").selectOption("tide");
+  await speech.getByLabel("Speech transport").selectOption("stream");
+  await button(speech, "Generate speech").click();
+  await speech.getByText("Speech ready.", { exact: true }).waitFor();
+  await button(speech, "Generate speech").click();
+  await app.evaluate(async () => {
+    const deadline = Date.now() + 5000;
+    while (globalThis.webFixture.sockets < 2) {
+      if (Date.now() > deadline) throw new Error("No second speech socket");
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  });
+
+  async function openForest(directory) {
+    await app.evaluate(({ dialog }, directory) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
+    }, directory);
+    await button(page, "Open forest").click();
+    await page.getByRole("heading", { name: path.basename(directory), exact: true }).waitFor();
+  }
+  async function openTraffic() {
+    await button(page, "Views").click();
+    await page.getByRole("menuitem", { name: "Provider traffic", exact: true }).click();
+    return page.getByRole("tabpanel", { name: "Provider traffic", exact: true });
+  }
+  await openForest(otherForest);
+  const emptyTraffic = await openTraffic();
+  await emptyTraffic.getByText("No Provider traffic.", { exact: true }).waitFor();
+  await openForest(forest);
+  const traffic = await openTraffic();
+  const table = traffic.getByRole("table", { name: "Provider traffic" });
+  await table.locator("button[data-call-id]").nth(7).waitFor();
+  assert.equal(await table.locator("button[data-call-id]").count(), 8);
+  for (const feature of ["OCR", "Transcription", "Text to speech", "Web research"]) {
+    await table.getByRole("cell", { name: feature, exact: true }).first().waitFor();
+  }
+  const row = table.getByRole("row").filter({ hasText: "Text to speech" }).filter({ hasText: "canceled" });
+  await row.locator("button[data-call-id]").press("Enter");
+  const detail = page.getByRole("tabpanel", { name: "Provider traffic details", exact: true });
+  await detail.getByText("speech-fixture-2", { exact: true }).waitFor();
+  await button(detail, "Response").click();
+  await detail.getByText("WebSocket · Partial response", { exact: true }).waitFor();
+  await detail.getByText(/^speech\.pcm · 4 bytes/).waitFor();
+  await button(detail, "Download").waitFor();
+  await button(traffic, "Clear Forest history").click();
+  await button(traffic.getByRole("dialog", { name: "Clear Forest history" }), "Clear Forest history").click();
+  await traffic.getByText("No Provider traffic.", { exact: true }).waitFor();
+  await detail.waitFor({ state: "detached" });
+  assert.deepEqual((await readdir(receiptFolder)).sort(), receipts.map(({ id }) => id + ".json").sort());
+  assert.equal(await readFile(path.join(forest, "Saved OCR.md"), "utf8"), "OCR result edited by the user");
+  console.log("Provider tools and scoped Provider traffic passed with deterministic DeepSeek transports.");
 } finally {
   await app?.close();
   await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(error => {

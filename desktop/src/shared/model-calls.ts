@@ -20,6 +20,7 @@ export interface ModelCallSummary {
   model?: string;
   initiator?: string;
   finishedAt?: number;
+  transport?: "websocket";
 }
 
 export type TrafficBody =
@@ -28,13 +29,16 @@ export type TrafficBody =
   | { kind: "binary"; filename?: string; mediaType: string; bytes: number; base64: string }
   | { kind: "form"; parts: { name: string; value: string | Extract<TrafficBody, { kind: "binary" }> }[] };
 
+export type WebSocketFrame = Extract<TrafficBody, { kind: "json" | "text" }> | { kind: "binary"; offset: number; bytes: number };
+
 export interface ModelCall extends ModelCallSummary {
   snapshot?: ChatRequestSnapshot;
   savedText?: string;
   providerRequestId?: string;
   usage?: DeepSeekUsage;
   request?: { method: string; url: string; headers: Record<string, string>; body?: TrafficBody };
-  response?: { status: number; headers: Record<string, string>; body?: TrafficBody; partial?: boolean };
+  response?: { status?: number; headers: Record<string, string>; body?: TrafficBody; partial?: boolean;
+    frames?: WebSocketFrame[]; close?: { code: number; reason: string } };
   error?: string;
 }
 
