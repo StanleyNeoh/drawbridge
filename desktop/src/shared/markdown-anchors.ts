@@ -39,3 +39,13 @@ export function markdownAnchorLinks(text: string): MarkdownAnchorLink[] {
 export function formatMarkdownAnchorLink(path: string, label: string) {
   return `[[${path}|${label.replace(/[\\\]]/g, "\\$&")}]]`;
 }
+
+export function markdownWithAnchorLabels(text: string) {
+  let result = "";
+  let from = 0;
+  for (const link of markdownAnchorLinks(text)) {
+    result += text.slice(from, link.from) + link.label;
+    from = link.to;
+  }
+  return result + text.slice(from);
+}

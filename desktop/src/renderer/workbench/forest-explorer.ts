@@ -1,5 +1,6 @@
 import { visiblePassageText, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import type { ChatSummary } from "../../shared/chat-summary";
+import { markdownWithAnchorLabels } from "../../shared/markdown-anchors";
 import { chatTitle, type ForestSession } from "../chat/conversation";
 import { button, element, labelIconButton } from "./elements";
 import { contextKey } from "./context-menu";
@@ -102,7 +103,7 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     entries.push(annotation); annotations.set(owner, entries);
   }
   for (const note of session.notes ?? []) {
-    const label = note.title || note.body;
+    const label = note.title || markdownWithAnchorLabels(note.body);
     const item = note.relativePath
       ? row(note.id, label, "MD", () => actions.open(note.id), { kind: "file", id: note.id, path: note.relativePath, note })
       : row(note.id, label, "MD", () => actions.edit(note), { kind: "note", id: note.id });
