@@ -104,7 +104,7 @@ export function ResearchActivity({ history, openImage }: { history?: EvidenceHis
 
 function showEvidence(root: HTMLElement, sources: EvidenceSource[], openSource: (source: EvidenceSource) => Promise<void>,
   failure?: string) {
-  const panel = workbenchPanel(root, { title: failure ?? "Citation evidence", className: "wb-citation-window" });
+  const panel = workbenchPanel(root, { title: failure ?? "Citation evidence", className: "wb-citation-window", placement: "right" });
   const content = element("div", "wb-citation-content");
   const status = element("p", "wb-citation-status");
   status.setAttribute("role", "status");

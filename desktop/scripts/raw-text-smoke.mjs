@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
-import { checkDesktopPanelGeometry, closeDesktopPanel, detachDockedPanel, dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
+import { checkDesktopPanelGeometry, closeDesktopPanel, closeDockedPanel, detachDockedPanel, openDesktopPanel, openDockedPanel } from "./workbench-panels.mjs";
 
 // From desktop, run bun run build and then bun scripts/raw-text-smoke.mjs [built-app-directory].
 const executablePath = createRequire(import.meta.url)("electron");
@@ -62,7 +62,7 @@ async function launch() {
 const control = (scope, name) => scope.getByRole("button", { name, exact: true });
 async function checkText(raw, sample) {
   const trigger = raw.getByRole("button", { name: new RegExp("^Inspect text: \"" + sample.prefix) });
-  const { page, panel } = await openDesktopPanel(app, () => trigger.press("Enter"), "Text viewer");
+  const { page, panel } = await openDockedPanel(await app.firstWindow(), () => trigger.press("Enter"), "Text viewer");
   await control(panel, "Raw text").waitFor();
   assert.equal(await panel.getByRole("button", { name: /^JSON (object|array)/ }).count(), sample.fragments);
   await control(panel, "Raw text").click();
@@ -72,18 +72,19 @@ async function checkText(raw, sample) {
 
 async function checkRecursive(text) {
   await control(text, "Pretty text").click();
-  const { panel: json } = await openDesktopPanel(app, () => control(text, "JSON object (2)").click(), "JSON viewer");
+  const { panel: json } = await openDockedPanel(text.page(), () => control(text, "JSON object (2)").click(), "JSON viewer");
   await control(json, "Raw JSON").click();
   assert.match(await json.locator(".wb-verbatim").textContent(), /"kind":"forest"/);
   await control(json, "Structured JSON").click();
   await control(json, "Expand all").click();
-  const { panel: nested } = await openDesktopPanel(app,
-    () => json.getByRole("button", { name: /^Inspect text: "# Nested Markdown/ }).click(), "Text viewer");
+  await json.getByRole("button", { name: /^Inspect text: "# Nested Markdown/ }).click();
+  const nested = text.page().getByRole("tabpanel", { name: "Text viewer", exact: true }).filter({ hasText: "Nested Markdown" });
   await nested.getByRole("heading", { name: "Nested Markdown" }).waitFor();
-  const { panel: array } = await openDesktopPanel(app, () => control(nested, "JSON array (2)").click(), "JSON viewer");
+  await control(nested, "JSON array (2)").click();
+  const array = text.page().getByRole("tabpanel", { name: "JSON viewer", exact: true }).last();
   await control(array, "Raw JSON").click();
   assert.equal(await array.locator(".wb-verbatim").textContent(), "[1,2]");
-  for (const panel of [array, nested, json]) await closeDesktopPanel(panel);
+  for (const panel of [array, nested, json]) await closeDockedPanel(panel);
   await control(text, "Raw text").waitFor();
 }
 
@@ -139,7 +140,7 @@ try {
     await rawRequest.getByRole("button", { name: "Expand all", exact: true }).click();
     const { panel: text } = await checkText(rawRequest, sample);
     if (index === 0) await checkRecursive(text);
-    await closeDesktopPanel(text);
+    await closeDockedPanel(text);
     if (index === 0) {
       const selected = rawRequest.locator("button[data-call-id][aria-pressed='true']");
       const callId = await selected.getAttribute("data-call-id");
@@ -166,28 +167,27 @@ try {
   for (const sample of samples) {
     const text = await checkText(rawResponse, sample);
     if (sample.fragments === 2) {
-      await checkDesktopPanelGeometry(app, text.page, text.panel);
-      const docked = await dockDesktopPanel(app, page, text.page, text.panel, "Text viewer");
-      const detached = await detachDockedPanel(app, page, docked, "Text viewer");
+      const detached = await detachDockedPanel(app, page, text.panel, "Text viewer");
+      await checkDesktopPanelGeometry(app, detached.page, detached.panel);
       assert.equal(await detached.panel.locator(".wb-verbatim").textContent(), sample.text);
       await control(detached.panel, "Pretty text").click();
       assert.equal(await detached.panel.getByRole("button", { name: /^JSON (object|array)/ }).count(), 2);
       await closeDesktopPanel(detached.panel);
-    } else await closeDesktopPanel(text.panel);
+    } else await closeDockedPanel(text.panel);
   }
   await closeDesktopPanel(rawResponse);
-  const { panel: docs } = await openDesktopPanel(app, () => control(page, "Documentation").click(), "Documentation");
+  const { panel: docs } = await openDockedPanel(page, () => control(page, "Documentation").click(), "Documentation");
   await control(docs, "Create cheat sheet").click();
   await control(docs, "Raw JSON").click();
   assert.match(await docs.locator(".wb-verbatim").textContent(), /"properties"/);
   await control(docs, "Structured JSON").click();
   await control(docs, "Expand all").click();
   const schemaString = docs.getByRole("button", { name: /^Inspect text:/ }).first();
-  const { panel: schemaText } = await openDesktopPanel(app, () => schemaString.click(), "Text viewer");
+  const { panel: schemaText } = await openDockedPanel(page, () => schemaString.click(), "Text viewer");
   await control(schemaText, "Raw text").click();
   assert.ok(await schemaText.locator(".wb-verbatim").textContent());
-  await closeDesktopPanel(schemaText);
-  await closeDesktopPanel(docs);
+  await closeDockedPanel(schemaText);
+  await closeDockedPanel(docs);
   console.log("Both raw inspectors and the documentation schema passed the shared viewer checks.");
   await closeFixture();
 
@@ -210,7 +210,7 @@ try {
     const raw = await openRaw(page, answer.getByRole("button", { name: "More", exact: true }), "Raw response");
     if (index === 0) {
       const { panel } = await checkText(raw, sample);
-      await closeDesktopPanel(panel);
+      await closeDockedPanel(panel);
     } else {
       await control(raw, "Raw text").click();
       assert.equal(await raw.locator(".wb-verbatim").textContent(), sample.text);

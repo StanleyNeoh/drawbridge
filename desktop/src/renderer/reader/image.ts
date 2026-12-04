@@ -1,7 +1,7 @@
 import type { ImageRecord } from "../../shared/image-records";
 import { contextKey } from "../workbench/context-menu";
 import { evidencePulseDuration } from "../workbench/evidence-pulse";
-import { button, element, iconButton, labelIconButton } from "../workbench/elements";
+import { element, iconButton, labelIconButton } from "../workbench/elements";
 import { passageActions } from "../workbench/passage-actions";
 import "./image.css";
 
@@ -32,7 +32,7 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
   box.hidden = true;
   surface.append(preview, box);
   viewport.append(surface);
-  const retry = button("Retry", startLoad);
+  const retry = iconButton("Retry", "retry", startLoad);
   retry.hidden = true;
   let regionMode = false;
   let selection: ImageRegion | undefined;
