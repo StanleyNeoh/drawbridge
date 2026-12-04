@@ -7,11 +7,12 @@ import {
   type ChatAttemptV1, type ChatMessage, type DocumentRevision, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
   type TreeRecordV1, type MarkdownAnchorV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ForestRelativePath, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
-import { formatMarkdownAnchorLink, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath,
+import { formatMarkdownAnchorLink, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath, renderMarkdownAnchorLabels,
   type MarkdownAnchorReview } from "../shared/markdown-anchors";
 import { pdfPageCount, pdfPageText } from "../research/nodes/pdf";
 import { imageMetadataDirectory, managedImagePath, parseImageSource } from "../shared/image-records";
 import { conversation } from "../research/nodes/conversation";
+import type { ImageOcrOutput } from "../research/tools/ocr-to-markdown";
 import { validRange } from "../research/context/ranges";
 import { markdownDisplayRange } from "../research/context/quote-matches";
 import { fileIdentity, ForestFiles, missing } from "./files";
@@ -44,7 +45,7 @@ const entryDeletionJournal = ".meta/delete-file.pending.json";
 type MarkdownEditAcceptance = { chatId: UUID; attemptId: UUID; revision: DocumentRevision };
 type MarkdownOutput = { title: string; evidence: NonNullable<ChatAttemptV1["evidence"]>; conversationTitle?: string };
 type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage;
-  finishedAt: string; output?: MarkdownOutput };
+  finishedAt: string; output?: MarkdownOutput; capture?: string };
 export type MarkdownAnchorPublication = { anchor: MarkdownAnchorV1 & { redirectPath: string }; text: string; destination: string };
 type MarkdownParentPublication = {
   kind: "markdown";
@@ -1046,16 +1047,22 @@ export class ForestStore {
   private async saveMarkdownRevision(current: Awaited<ReturnType<ForestStore["markdownForWriting"]>>, text: string,
     prepare?: (revision: DocumentRevision) => Promise<void>) {
     const { forest, resource, bytes } = current;
+    const revision = await this.replaceMarkdown(resource.relativePath, bytes, text, prepare);
+    resource.revision = revision;
+    await this.writeManifest(forest);
+    return revision;
+  }
+
+  private async replaceMarkdown(path: ForestRelativePath, bytes: Buffer, text: string,
+    prepare?: (revision: DocumentRevision) => Promise<void>) {
     const normalized = text.replace(/\r\n?/g, "\n");
     const original = bytes.toString("utf8");
     const replacement = original.includes("\r\n") && !/(?<!\r)\n/.test(original) ? normalized.replace(/\n/g, "\r\n") : normalized;
     const { revision } = document(Buffer.from(replacement), "markdown");
     await prepare?.(revision);
-    await this.files.write(resource.relativePath, replacement, { beforeCommit: async () => {
-      if (!bytes.equals(await this.files.read(resource.relativePath))) throw new Error("Markdown changed while saving");
+    await this.files.write(path, replacement, { beforeCommit: async () => {
+      if (!bytes.equals(await this.files.read(path))) throw new Error("Markdown changed while saving");
     } });
-    resource.revision = revision;
-    await this.writeManifest(forest);
     return revision;
   }
 
@@ -1166,12 +1173,12 @@ export class ForestStore {
     return this.publishMarkdown(chatId, attemptId, path, content, answer);
   }
 
-  publishMarkdownFile(chatId: UUID, attemptId: UUID, content: string, answer: ChatMessage, output: MarkdownOutput) {
-    return this.publishMarkdown(chatId, attemptId, undefined, content, answer, output);
+  publishMarkdownFile(chatId: UUID, attemptId: UUID, content: string, answer: ChatMessage, output: MarkdownOutput, sourceImage?: ImageOcrOutput) {
+    return this.publishMarkdown(chatId, attemptId, undefined, content, answer, output, sourceImage);
   }
 
   private publishMarkdown(chatId: UUID, attemptId: UUID, requestedPath: string | undefined, content: string, answer: ChatMessage,
-    output?: MarkdownOutput) {
+    output?: MarkdownOutput, sourceImage?: ImageOcrOutput) {
     return this.serial(async () => {
       const chat = await this.readChat(chatId);
       if (!chat.turns.some(turn => turn.attempt.id === attemptId && turn.attempt.status === "running")) {
@@ -1179,13 +1186,31 @@ export class ForestStore {
       }
       const forest = await this.manifest();
       const path = requestedPath ?? await this.availableMarkdownPath(forest, output!.title);
-      const file = { ...this.newMarkdown(forest, path, content), parent: { kind: "chat" as const, id: chatId },
-        ...(output && { title: output.title }) };
+      const file = this.newMarkdown(forest, path, content);
+      if (output) {
+        file.title = output.title;
+        file.parent = { kind: "chat", id: chatId };
+      }
+      let capture: string | undefined;
+      if (sourceImage) {
+        const parent = chat.reference?.parent;
+        if (parent?.kind !== "image") throw new Error("The Parent Image is unavailable.");
+        const { resource } = await this.readResource(parent.id);
+        if (resource.kind !== "image" || resource.revision !== sourceImage.revision) throw new Error("The source Image changed.");
+        file.parent = parent;
+        if (sourceImage.capture) {
+          const { region, png } = sourceImage.capture;
+          if (!validRegionPng(png)) throw new Error("The Image Anchor requires a PNG capture.");
+          file.anchor = records.anchor({ version: 1, kind: "image-region", source: parseImageSource(resource),
+            revision: resource.revision, region, screenshotId: uuid() });
+          capture = Buffer.from(png).toString("base64");
+        }
+      }
       if (await this.entryExists(path)) throw new Error("A file already uses this filename");
       const parent = path.split("/").slice(0, -1).join("/");
       if (parent && !(await this.files.stat(parent)).isDirectory()) throw new Error("The destination folder is unavailable");
       const plan: CheatsheetPublication = { version: 1, chatId, attemptId, file, content, answer,
-        finishedAt: new Date().toISOString(), output };
+        finishedAt: new Date().toISOString(), output, capture };
       await this.files.write(cheatsheetJournal, json(plan));
       await this.recoverCheatsheet();
     });
@@ -1210,6 +1235,15 @@ export class ForestStore {
     if (plan.version !== 1 || reference.kind !== "markdown" || typeof plan.content !== "string" ||
       plan.file.revision !== document(Buffer.from(plan.content), "markdown").revision) throw new Error("Invalid pending cheatsheet");
     const chat = await this.readChat(parseUuid(plan.chatId));
+    const parent = plan.output && parseForestNodeRef(plan.file.parent);
+    const anchor = plan.file.anchor && records.anchor(plan.file.anchor);
+    const capture = typeof plan.capture === "string" ? Buffer.from(plan.capture, "base64") : undefined;
+    if (parent && (parent.kind === "chat" ? parent.id !== chat.id :
+        parent.kind !== "image" || !isDeepStrictEqual(chat.reference?.parent, parent)) ||
+        (anchor ? anchor.kind !== "image-region" || !isDeepStrictEqual(parent, referenceAt(anchor).parent) ||
+          !capture || !validRegionPng(capture) : plan.capture !== undefined)) {
+      throw new Error("Invalid pending Markdown file Parent or Anchor");
+    }
     const attemptId = parseUuid(plan.attemptId);
     const index = chat.turns.findIndex(turn => turn.attempt.id === attemptId);
     const turn = chat.turns[index];
@@ -1242,8 +1276,8 @@ export class ForestStore {
         throw writeError;
       }
     }
-    if (!existing) forest.resources.push({ ...reference, revision: plan.file.revision,
-      ...(plan.file.parent && { parent: { kind: "chat", id: chat.id } }),
+    if (anchor?.kind === "image-region" && capture) await this.writeRegionCapture(anchor, capture);
+    if (!existing) forest.resources.push({ ...reference, revision: plan.file.revision, parent, anchor,
       ...(plan.output && { title: plan.output.title }) });
     await this.writeManifest(forest);
     await this.files.write(`${chatDirectory}/${chat.id}.json`, json(chat));
@@ -1354,6 +1388,12 @@ export class ForestStore {
       }
       if (current && result.parentHistoryThrough !== current.parentHistoryThrough) {
         throw new Error("A Conversation's inherited Parent history is fixed at creation.");
+      }
+      const reference = result.reference;
+      if (!current && reference?.parent.kind === "chat" && !reference.anchor) {
+        const parent = await this.readChat(reference.parent.id);
+        const latest = parent.turns.findLast(turn => turn.attempt.status === "completed")?.attempt;
+        result.parentHistoryThrough = latest?.status === "completed" ? latest.answer.id : null;
       }
       await this.files.write(`${chatDirectory}/${parseUuid(id)}.json`, json(result));
       await this.chatIndex.updated(forest, result);
@@ -1485,7 +1525,7 @@ export class ForestStore {
     if (from >= link.labelTo || to <= link.labelFrom) throw new Error("Select the Markdown Anchor label to share its link.");
     const start = Math.min(from, link.from);
     const end = Math.max(to, link.to);
-    const label = content.slice(start, link.from) + link.label + content.slice(link.to, end);
+    const { text: label } = renderMarkdownAnchorLabels(content.slice(start, end));
     const identical = from >= link.from && from <= link.labelFrom && to >= link.labelTo && to <= link.to;
     const review = identical ? undefined : { currentLabel: link.label, label,
       version: createHash("sha256").update(json([source.resourceId, anchor.revision, from, to, link.path])).digest("hex") };
@@ -1503,22 +1543,19 @@ export class ForestStore {
   private async publishMarkdownAnchor(forest: ForestManifestV1, publication: MarkdownAnchorPublication) {
     const { anchor, text, destination } = publication;
     const redirectPath = parseMarkdownRedirectPath(anchor.redirectPath);
-    const resource = forest.resources.find(item => item.resourceId === anchor.source.resourceId && item.kind === "markdown" && !item.deleted);
-    if (!resource) throw new Error("Markdown document is unavailable");
-    const current = await this.files.read(resource.relativePath);
-    const { content, revision } = document(current, "markdown");
     const redirect = await this.readMarkdownRedirect(redirectPath);
-    const alreadyPublished = redirect?.destinations.includes(destination);
-    // The existing link can also be present before a shared span is enlarged.
+    const alreadyPublished = redirect?.destinations.includes(destination) ?? false;
+    const resource = forest.resources.find(item => item.resourceId === anchor.source.resourceId && item.kind === "markdown" && !item.deleted);
+    // Once the redirect reaches disk, finish publishing its destination even if
+    // the Parent was removed or edited externally. Leave its current content intact.
+    if (!resource) return alreadyPublished;
+    let current;
+    try { current = await this.files.read(resource.relativePath); }
+    catch (error) { if (missing(error)) return alreadyPublished; throw error; }
+    const { content, revision } = document(current, "markdown");
     if (content !== text && revision !== anchor.revision && !alreadyPublished) return false;
-    if (content !== text && revision === anchor.revision) {
-      const original = current.toString("utf8");
-      const replacement = original.includes("\r\n") && !/(?<!\r)\n/.test(original) ? text.replace(/\n/g, "\r\n") : text;
-      await this.files.write(resource.relativePath, replacement, { beforeCommit: async () => {
-        if (!current.equals(await this.files.read(resource.relativePath))) throw new Error("Markdown changed while saving");
-      } });
-      resource.revision = document(Buffer.from(replacement), "markdown").revision;
-    } else resource.revision = revision;
+    resource.revision = content !== text && !alreadyPublished
+      ? await this.replaceMarkdown(resource.relativePath, current, text) : revision;
     if (!alreadyPublished) {
       const destinations = [...(redirect?.destinations ?? []), destination];
       await this.files.write(redirectPath, json(destinations), redirect ? { beforeCommit: async () => {

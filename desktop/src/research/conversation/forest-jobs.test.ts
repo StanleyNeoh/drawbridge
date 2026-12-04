@@ -1,10 +1,11 @@
 import { test, expect } from "bun:test";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { ForestStore } from "../../store/forest-store";
+import { ForestFiles } from "../../store/files";
 import { parseForestRelativePath, parseUuid } from "../../shared/forest-contracts";
 import type { ChatProviderRequest, ModelProvider, ProviderReply, ChatProviderAnswer } from "../../shared/provider-contracts";
 import { branchAnswerFixture, markdownEditsFixture } from "../../shared/provider-fixtures";
@@ -66,6 +67,54 @@ test("Conversations with or without a Parent save named Markdown Branch Nodes un
     expect(copy.resource.parent).toEqual({ kind: "chat", id: second.chatId });
     expect(copy.resource.anchor).toBeUndefined();
     expect((await reopened.readResource(source.resourceId)).content).toBe("Original work");
+  });
+});
+
+test("an interrupted OCR publication keeps the completed Turn, Markdown branch, and region capture together", async () => {
+  await withForest(async (store, dir) => {
+    const image = createCanvas(40, 20);
+    await writeFile(join(dir, "Label.png"), image.toBuffer("image/png"));
+    const source = (await store.explorerSnapshot()).images.find(item => item.relativePath === "Label.png")!;
+    const region = { x: 0.25, y: 0, width: 0.5, height: 0.5 };
+    const mock = new MockProvider(0);
+    const jobs = new ForestJobs(store, { propose: mock.propose.bind(mock), answer: mock.answer.bind(mock),
+      async answerHosted() {
+        return { status: "completed", answer: { text: "Recognized the label.", citations: [], research: {
+          answerMarkdown: "Recognized the label.", localCitations: [], toolCalls: [{ name: "ocr_to_markdown", region }],
+        } } };
+      },
+    }, async () => "# OCR result");
+    const write = ForestFiles.prototype.write;
+    let interrupted = false;
+    ForestFiles.prototype.write = function (path, bytes, ...options) {
+      if (!interrupted && /^\.meta\/conversation\/.+\.json$/.test(path) &&
+          JSON.parse(bytes.toString()).turns?.some((turn: { attempt: { markdownFile?: unknown } }) => turn.attempt.markdownFile)) {
+        interrupted = true;
+        return Promise.reject(new Error("Simulated interruption saving the completed Turn"));
+      }
+      return write.call(this, path, bytes, ...options);
+    };
+    let chatId;
+    try {
+      ({ chatId } = await jobs.ask(source.id, "Save the recognized region."));
+      await idle(jobs, 15_000);
+    } finally { ForestFiles.prototype.write = write; }
+    expect(interrupted).toBe(true);
+    const reopened = await ForestStore.open(dir);
+    const attempt = (await reopened.readChat(chatId)).turns[0].attempt;
+    if (attempt.status !== "completed" || !attempt.markdownFile) throw new Error("Expected a completed OCR Turn");
+    const { resource, content } = await reopened.readResource(attempt.markdownFile.resourceId);
+    if (resource.kind !== "markdown") throw new Error("Expected a Markdown Document");
+    expect(content).toBe("# OCR result");
+    expect(resource.parent).toEqual({ kind: "image", id: source.id });
+    const anchor = resource.anchor;
+    if (anchor?.kind !== "image-region") throw new Error("Expected an Image Anchor");
+    expect(anchor.region).toEqual(region);
+    expect(anchor.source.relativePath).toBe(parseForestRelativePath("Label.png"));
+    const crop = await loadImage(await reopened.readScreenshot(anchor.screenshotId));
+    expect([crop.width, crop.height]).toEqual([20, 10]);
+    expect((await reopened.readManifest()).resources.filter(item => item.parent?.id === source.id))
+      .toHaveLength(1);
   });
 });
 

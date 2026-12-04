@@ -56,11 +56,5 @@ export function formatMarkdownAnchorLink(path: string, label: string) {
 }
 
 export function markdownWithAnchorLabels(text: string) {
-  let result = "";
-  let from = 0;
-  for (const link of markdownAnchorLinks(text)) {
-    result += text.slice(from, link.from) + link.label;
-    from = link.to;
-  }
-  return result + text.slice(from);
+  return renderMarkdownAnchorLabels(text).text;
 }

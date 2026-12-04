@@ -1,25 +1,23 @@
-import { randomUUID } from "node:crypto";
-import {
-  parseResourceRef, parseUuid, type DocumentRevision, type ForestReference, type ImageRegionAnchorV1, type NoteRecordV1, type ResourceRecord,
-} from "../../shared/forest-contracts";
+import type { DocumentRevision, ForestReference, ImageRegionAnchorV1, ResourceRecord } from "../../shared/forest-contracts";
 import { ocrToMarkdown } from "../../shared/tools/ocr-to-markdown";
 import type { ResearchToolCall } from "../prompts/research-reply";
 import { cropImagePng, imagePng } from "../nodes/image";
 
 export type RecognizeImage = (png: Uint8Array, name: string, signal: AbortSignal) => Promise<string>;
 
-export interface ImageOcrStore {
-  readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
-  saveScreenshot(id: string, png: Uint8Array, anchor: ImageRegionAnchorV1): Promise<void>;
-  saveNote(record: NoteRecordV1): Promise<void>;
-}
+export type ImageOcrOutput = {
+  revision: DocumentRevision;
+  capture?: { region: ImageRegionAnchorV1["region"]; png: Uint8Array };
+};
 
 export class ImageOcrFailure extends Error {}
 
-export async function saveImageOcr(store: ImageOcrStore, recognize: RecognizeImage | undefined,
+export async function recognizeImageMarkdown(store: {
+  readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
+}, recognize: RecognizeImage | undefined,
   call: Extract<ResearchToolCall, { name: typeof ocrToMarkdown.name }>,
   source: { reference?: ForestReference; revision: DocumentRevision },
-  signal: AbortSignal, beginCommit: () => void) {
+  signal: AbortSignal) {
   try {
     const { reference, revision } = source;
     if (!recognize || reference?.parent.kind !== "image") throw new Error("Image OCR is unavailable.");
@@ -37,18 +35,8 @@ export async function saveImageOcr(store: ImageOcrStore, recognize: RecognizeIma
     const body = await recognize(bytes, region ? "selected-region.png" : "source-image.png", signal);
     signal.throwIfAborted();
     if (!body.trim()) throw new Error("No text was recognized in the Image.");
-    if ((await store.readResource(parent.id)).resource.revision !== resource.revision) throw new Error("The source Image changed.");
-    signal.throwIfAborted();
-    beginCommit();
-    const id = parseUuid(randomUUID());
-    const resultAnchor: ImageRegionAnchorV1 | undefined = region ? {
-      version: 1, kind: "image-region",
-      source: { kind: "image", resourceId: parent.id, relativePath: resource.relativePath },
-      revision: resource.revision, region, screenshotId: parseUuid(randomUUID()),
-    } : undefined;
-    if (resultAnchor) await store.saveScreenshot(resultAnchor.screenshotId, bytes, resultAnchor);
-    await store.saveNote({ version: 1, id, title, body, parent, anchor: resultAnchor });
-    return parseResourceRef((await store.readResource(id)).resource);
+    const sourceImage: ImageOcrOutput = { revision, ...(region && { capture: { region, png: bytes } }) };
+    return { title, body, sourceImage };
   } catch (error) {
     throw new ImageOcrFailure(error instanceof Error ? error.message : "Image OCR failed.");
   }

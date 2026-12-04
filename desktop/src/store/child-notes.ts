@@ -173,7 +173,7 @@ export class ChildNotes {
         if (previous) throw new Error("The note destination is occupied");
         if (plan.markdown && !await this.publishMarkdownAnchor(forest, plan.markdown)) {
           await this.files.remove(pendingPath);
-          throw new Error("The Markdown selection has changed. Select it again.");
+          return false;
         }
         if (plan.childFolder) await this.files.directory(plan.childFolder);
         await this.files.write(plan.path, bytes, { createOnly: true });
@@ -197,6 +197,7 @@ export class ChildNotes {
     else forest.resources.push(resource);
     await this.saveManifest(forest);
     await this.files.remove(pendingPath);
+    return true;
   }
 
   async recover() {
@@ -238,7 +239,7 @@ export class ChildNotes {
       if (await occupied(this.files, path) || forest.resources.some(item => !item.deleted && equalPath(item.relativePath, path))) continue;
       const plan: PublishPlan = { version: 1, note, path, childFolder: folder.path, parentPath: folder.parentPath, markdown };
       await this.files.write(pendingPath, json(plan), { createOnly: true });
-      await this.publish(plan);
+      if (!await this.publish(plan)) throw new Error("The Markdown selection has changed. Select it again.");
       return;
     }
     throw new Error("The note filename is occupied");

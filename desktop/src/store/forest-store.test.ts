@@ -64,6 +64,23 @@ test("saved Conversations reject Parent and Anchor edits and preserve their Turn
   assert.deepEqual(await Promise.all(chats.map(chat => reopened.readChat(chat.id))), records);
 });
 
+test("an unanchored Conversation captures Parent Turns written before its creation", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const fixtureChat = (await store.snapshot()).chats.find(chat => chat.turns[0]?.attempt.status === "completed")!;
+  const turn = fixtureChat.turns[0];
+  if (turn.attempt.status !== "completed") throw new Error("Expected a completed fixture Turn");
+  const parent = await store.saveChat({ ...fixtureChat, id: parseUuid(randomUUID()), turns: [], reference: undefined });
+  const write = store.updateChat(parent.id, current => ({ ...current!, turns: [turn] }));
+  const child = await store.saveChat({
+    version: 1, id: parseUuid(randomUUID()), treeId: parent.treeId, turns: [],
+    reference: { parent: { kind: "chat", id: parent.id } },
+  });
+  await write;
+  const reopened = await ForestStore.open(root);
+  assert.equal((await reopened.readChat(child.id)).parentHistoryThrough, turn.attempt.answer.id);
+});
+
 test("a region Anchor publishes its capture only when the Parent change is confirmed", async () => {
   const { root, parent } = await temporary();
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64");
@@ -1122,6 +1139,45 @@ test("Markdown writes reject stale revisions; creation preserves occupied and mi
   await assert.rejects(store.createMarkdown(source.relativePath, "Clobber"));
   await assert.rejects(store.createMarkdown("../outside.md", "Escape"));
 });
+test("a missing Markdown Parent leaves a published Anchor destination recoverable and discards an unpublished one", async () => {
+  for (const published of [false, true]) {
+    const { root } = await temporary();
+    const store = await ForestStore.open(root);
+    const content = "Selected passage";
+    const source = await store.createMarkdown("Selected.md", content);
+    const treeId = parseUuid(randomUUID());
+    const chatId = parseUuid(randomUUID());
+    const anchor = {
+      version: 1, kind: "markdown-text", source: { kind: "markdown", resourceId: source.resourceId, relativePath: source.relativePath },
+      revision: source.revision, text: { from: 0, to: content.length, quote: content, prefix: "", suffix: "" },
+    } as const;
+    const write = ForestFiles.prototype.write;
+    ForestFiles.prototype.write = function (path, ...args) {
+      if (path === (published ? `.meta/conversation/${chatId}.json` : source.relativePath)) {
+        return Promise.reject(new Error("Simulated interruption publishing an Anchor"));
+      }
+      return write.call(this, path, ...args);
+    };
+    try {
+      await assert.rejects(store.createChat({
+        version: 1, id: chatId, treeId, reference: referenceAt(anchor), turns: [],
+      }, { version: 1, id: treeId, root: { kind: "markdown", resourceId: source.resourceId, relativePath: source.relativePath },
+        title: "Selected", overrides: {} }), /Simulated interruption/);
+    } finally { ForestFiles.prototype.write = write; }
+    await rm(join(root, source.relativePath));
+    const reopened = await ForestStore.open(root);
+    if (!published) {
+      await assert.rejects(reopened.readChat(chatId), { code: "ENOENT" });
+      continue;
+    }
+    const saved = await reopened.readChat(chatId);
+    assert.deepEqual(saved.reference?.parent, { kind: "markdown", id: source.resourceId });
+    const savedAnchor = saved.reference?.anchor;
+    assert.ok(savedAnchor?.kind === "markdown-text" && savedAnchor.redirectPath);
+    assert.equal(await reopened.resolveNodePath(`.meta/conversation/${chatId}.json`).then(node => node?.id), chatId);
+  }
+});
+
 test("moving and removing a file-backed Markdown Anchor updates its portable redirects", async () => {
   const { root } = await temporary(false);
   let store = await ForestStore.open(root);

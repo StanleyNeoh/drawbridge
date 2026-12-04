@@ -34,6 +34,7 @@ try {
   await mkdir(path.join(forest, "_hidden"), { recursive: true });
   await writeFile(path.join(forest, "Reading.md"), "# Research\n\n" + selectText + "\n");
   await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch. Further details.\n\nAfter\n");
+  await writeFile(path.join(forest, "Code.md"), "Inline `let value = 1;` code.\n\n```js\nconst limit = 2;\nconst total = value + limit;\n```\n");
   await cp(path.join(desktop, "fixtures", "windows", "forest", "papers", "two-columns.pdf"), path.join(forest, "Overlap.pdf"));
   await writeFile(path.join(forest, "figures", "Chart.png"), png);
   await writeFile(path.join(forest, "_hidden", "Hidden chart.png"), png);
@@ -76,6 +77,28 @@ try {
 
   await choose(forest, "Open forest");
   const navigation = page.getByRole("navigation", { name: "Research forest" });
+  await button(navigation, "Code.md").click();
+  const codePane = page.getByRole("tabpanel", { name: "Code.md", exact: true });
+  await button(codePane, "Preview").click();
+  for (const [selector, label] of [
+    ["p code", "let value = 1;"],
+    ["pre code", "const limit = 2;\nconst total = value + limit;"],
+  ]) {
+    await codePane.locator(selector).evaluate(code => {
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    const question = "Explain the selected code: " + label.split("\n")[0];
+    await annotate(page, "Explain this", question);
+    await button(navigation, "Code.md").click();
+    const link = codePane.locator(selector).getByRole("link");
+    assert.equal(await link.textContent(), label);
+    await link.click();
+    await page.locator(".wb-sent-question").filter({ hasText: question }).waitFor();
+    await button(navigation, "Code.md").click();
+  }
   await button(navigation, "Redirect.md").click();
   const redirectPane = page.getByRole("tabpanel", { name: "Redirect.md", exact: true });
   await button(redirectPane, "Preview").click();

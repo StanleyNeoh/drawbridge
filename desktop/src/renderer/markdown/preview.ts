@@ -3,7 +3,7 @@ import katex from "katex";
 import { normalizeMathDelimiters } from "@assistant-ui/react-markdown/preprocess";
 import { diffChars } from "diff";
 import type { QuotedRange } from "../../shared/forest-contracts";
-import { markdownAnchorLinks } from "../../shared/markdown-anchors";
+import { markdownAnchorLinks, type MarkdownAnchorLink } from "../../shared/markdown-anchors";
 
 // Parse math before Markdown escapes, but let a code span or fenced block consume its contents.
 const formulas = /(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)|\$(?!\s)((?:\\.|[^$\n\\])+?)(?<!\s)\$(?!\d))/y;
@@ -91,7 +91,8 @@ export function researchPreview(text: string, followAnchor?: (path: string) => v
 export function renderResearchPreview(article: HTMLElement, text: string, followAnchor?: (path: string) => void) {
   article.replaceChildren();
   const runs: Run[] = [];
-  const links = new Map((followAnchor ? markdownAnchorLinks(text) : []).map(link => [link.from, link]));
+  const anchorLinks = followAnchor ? markdownAnchorLinks(text) : [];
+  const links = new Map(anchorLinks.map(link => [link.from, link]));
   // Mask link syntax for the Markdown parser while retaining the original offsets.
   let input = "";
   let last = 0;
@@ -116,20 +117,36 @@ export function renderResearchPreview(article: HTMLElement, text: string, follow
     parent.append(node);
     runs.push({ node, from, to });
   }
+  function renderAnchor(parent: HTMLElement, link: MarkdownAnchorLink) {
+    const element = document.createElement("a");
+    element.className = "md-anchor-link";
+    element.href = "#";
+    element.textContent = link.label;
+    element.addEventListener("click", event => { event.preventDefault(); followAnchor?.(link.path); });
+    parent.append(element);
+    if (element.firstChild && link.label.length === link.labelTo - link.labelFrom) {
+      runs.push({ node: element.firstChild, from: link.labelFrom, to: link.labelTo });
+    } else runs.push({ node: element, from: link.labelFrom, to: link.labelTo });
+  }
+  let nextCodeLink = 0;
+  function codeLiteral(parent: HTMLElement, from: number, to: number) {
+    // The Markdown parser emits code content as literal text, without inline tokens.
+    while (nextCodeLink < anchorLinks.length) {
+      const link = anchorLinks[nextCodeLink];
+      if (link.to > to) break;
+      nextCodeLink++;
+      if (link.from < from) continue;
+      literal(parent, from, link.from);
+      renderAnchor(parent, link);
+      from = link.to;
+    }
+    literal(parent, from, to);
+  }
   function render(token: Token, parent: HTMLElement) {
     const { name, from, to } = token;
     if (name.endsWith("Mark") || name === "TableDelimiter" || name === "CodeInfo") return;
     if (name === "AnchorLink") {
-      const link = links.get(from)!;
-      const element = document.createElement("a");
-      element.className = "md-anchor-link";
-      element.href = "#";
-      element.textContent = link.label;
-      element.addEventListener("click", event => { event.preventDefault(); followAnchor?.(link.path); });
-      parent.append(element);
-      if (element.firstChild && link.label.length === link.labelTo - link.labelFrom) {
-        runs.push({ node: element.firstChild, from: link.labelFrom, to: link.labelTo });
-      } else runs.push({ node: element, from: link.labelFrom, to: link.labelTo });
+      renderAnchor(parent, links.get(from)!);
       return;
     }
     if (name === "Formula") {
@@ -152,7 +169,7 @@ export function renderResearchPreview(article: HTMLElement, text: string, follow
       const lines = token.getChildren("CodeText");
       for (const [i, line] of lines.entries()) {
         if (i) code.append("\n");
-        literal(code, line.from, line.to);
+        codeLiteral(code, line.from, line.to);
       }
       return;
     }
@@ -168,13 +185,14 @@ export function renderResearchPreview(article: HTMLElement, text: string, follow
     if (tag) parent.append(block);
     if (name === "OrderedList") (block as HTMLOListElement).start = parseInt(text.slice(from, to), 10) || 1;
     const structural = ["Document", "OrderedList", "BulletList", "ListItem", "Blockquote", "Table", "TableHeader", "TableRow"].includes(name);
+    const renderLiteral = name === "InlineCode" ? codeLiteral : literal;
     let end = from;
     for (let child = token.firstChild; child; child = child.nextSibling) {
-      if (!structural) literal(block, end, child.from);
+      if (!structural) renderLiteral(block, end, child.from);
       render(child, block);
       end = child.to;
     }
-    if (!structural) literal(block, end, to);
+    if (!structural) renderLiteral(block, end, to);
   }
   render(previewParser.parse(input).topNode, article);
   mappings.set(article, { text, runs });

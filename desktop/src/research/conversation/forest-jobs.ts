@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   parseDocumentRevision, parseUuid, referenceAt, type ChatAttemptV1, type ChatMessage, type ChatRequestSnapshot,
-  type ChatRecordV1, type ResourceRecord, type ResourceRef,
+  type ChatRecordV1, type ResourceRecord,
   type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope,
 } from "../../shared/forest-contracts";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
@@ -19,11 +19,11 @@ import { proposeMarkdownEdits } from "../../shared/tools/propose-markdown-edits"
 import { requestAnchorContext, type RequestedPdfPages } from "../../shared/tools/request-anchor-context";
 import { prepareConversationMarkdownEdit } from "../writing/edits";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
-import { ImageOcrFailure, saveImageOcr, type ImageOcrStore, type RecognizeImage } from "../tools/ocr-to-markdown";
+import { ImageOcrFailure, recognizeImageMarkdown, type ImageOcrOutput, type RecognizeImage } from "../tools/ocr-to-markdown";
 import { conversation, conversationContext } from "../nodes/conversation";
 import { validRange } from "../context/ranges";
 
-interface JobStore extends ResearchStore, CheatsheetStore, ImageOcrStore {
+interface JobStore extends ResearchStore, CheatsheetStore {
   chatSummaries(): Promise<ChatSummary[]>;
   readTree(id: string): Promise<TreeRecordV1>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
@@ -31,7 +31,7 @@ interface JobStore extends ResearchStore, CheatsheetStore, ImageOcrStore {
   updateChat(id: string, update: (current: ChatRecordV1 | null) => ChatRecordV1): Promise<ChatRecordV1>;
   createChat(record: ChatRecordV1, tree: TreeRecordV1, markdownApproval?: string): Promise<ChatRecordV1>;
   publishMarkdownFile(chatId: UUID, attemptId: UUID, content: string, answer: ChatMessage,
-    output: { title: string; evidence: ResearchResult["history"]; conversationTitle?: string }): Promise<void>;
+    output: { title: string; evidence: ResearchResult["history"]; conversationTitle?: string }, sourceImage?: ImageOcrOutput): Promise<void>;
 }
 
 type Target = HostOperations["chat.ask"]["input"]["target"];
@@ -92,11 +92,9 @@ export class ForestJobs {
         const anchor = target.kind === "branch" ? target.anchor : undefined;
         const ancestor = await this.store.readChat(parseUuid(target.kind === "branch" ? target.anchor.chatId : target.chatId));
         if (anchor) conversation(ancestor, parseUuid(anchor.messageId), anchor);
-        const latest = ancestor.turns.findLast(turn => turn.attempt.status === "completed")?.attempt;
         chat = await this.store.updateChat(id, () => ({
           ...record, treeId: ancestor.treeId,
           reference: anchor ? referenceAt(anchor) : { parent: { kind: "chat", id: ancestor.id } },
-          ...(!anchor && { parentHistoryThrough: latest?.status === "completed" ? latest.answer.id : null }),
         }));
       } else {
         const treeId = uuid();
@@ -282,24 +280,24 @@ export class ForestJobs {
       if (reply.answer.web) research.history.sources.push(...reply.answer.web.sources);
       if (local) research.history.sources = [...research.history.sources.filter(source => source.kind !== "local"), ...local.sources];
       research.history.citations = validatedCitations(response.text, [...reply.answer.citations, ...(local?.citations ?? [])], research.history);
-      if (output) {
+      if (output || ocr) {
+        if (ocr && (!file || !request.evidence.some(item => item.kind === "image"))) throw new ImageOcrFailure("The source Image is unavailable.");
+        const recognized = ocr && file ? await recognizeImageMarkdown(this.store, this.recognizeImage, ocr,
+          { reference: chat.reference, revision: file.revision }, job.controller.signal) : undefined;
         job.controller.signal.throwIfAborted();
         job.committing = true;
-        await this.store.publishMarkdownFile(job.chatId, job.attemptId, output.markdown, response, {
-          title: output.title.trim(), evidence: research.history,
-          conversationTitle: job.nativeTitle ? cleanTitle(reply.answer.title) : undefined,
-        });
+        try {
+          await this.store.publishMarkdownFile(job.chatId, job.attemptId, recognized?.body ?? output!.markdown, response, {
+            title: recognized?.title ?? output!.title.trim(), evidence: research.history,
+            conversationTitle: job.nativeTitle ? cleanTitle(reply.answer.title) : undefined,
+          }, recognized?.sourceImage);
+        } catch (error) {
+          if (ocr) throw new ImageOcrFailure(error instanceof Error ? error.message : "Image OCR could not be saved.");
+          throw error;
+        }
         return;
       }
-      let markdownFile: ResourceRef | undefined;
-      if (ocr) {
-        if (!file || !request.evidence.some(item => item.kind === "image")) throw new ImageOcrFailure("The source Image is unavailable.");
-        markdownFile = await saveImageOcr(this.store, this.recognizeImage, ocr,
-          { reference: chat.reference, revision: file.revision }, job.controller.signal, () => {
-            job.committing = true;
-          });
-      }
-      await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(), ...(markdownFile && { markdownFile }),
+      await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(),
         evidence: research.history, answer: response, ...(markdownEdit && { markdownEdit }) }), reply.answer.title);
     } catch (error) {
       const question = chat.turns.find(turn => turn.question.id === job.questionId)?.question.text ?? "";
