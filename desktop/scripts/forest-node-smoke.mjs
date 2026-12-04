@@ -430,8 +430,11 @@ try {
   const copiedSession = await getForest();
   await button(explorer, "Redirect.md").click();
   const copiedRedirectPane = page.getByRole("tabpanel", { name: "Redirect.md", exact: true });
-  if (!await copiedRedirectPane.getByRole("link", { name: "A passage with a branch.", exact: true }).count()) await button(copiedRedirectPane, "Preview").click();
-  await copiedRedirectPane.getByRole("link", { name: "A passage with a branch.", exact: true }).click();
+  const copiedLink = copiedRedirectPane.getByRole("link", { name: "A passage with a branch. Further", exact: true });
+  if (!await copiedLink.count()) await button(copiedRedirectPane, "Preview").click();
+  await copiedLink.press("Enter");
+  await chooser.getByText(missingPath + " · Unavailable", { exact: true }).waitFor();
+  await button(chooser, redirectBranch.title + " · Conversation").click();
   await page.getByRole("tabpanel", { name: redirectBranch.title, exact: true }).locator(".wb-sent-question").filter({ hasText: redirectQuestion }).waitFor();
   const copiedNote = copiedSession.notes.find(entry => entry.id === data.id);
   assert.deepEqual(copiedSession.forest.resources.find(resource => resource.resourceId === data.id)?.parent,
