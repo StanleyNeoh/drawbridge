@@ -1,5 +1,5 @@
 import { chatTitle, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
-import type { ForestNodeRef, ParentChange } from "../../shared/forest-contracts";
+import { referenceAt, visiblePassageText, type ForestNodeRef, type ParentChange, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import { makeDialog } from "./annotations";
 import { button, element } from "./elements";
 
@@ -18,10 +18,11 @@ function destinations(session: ForestSession) {
 }
 
 export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, session: () => ForestSession,
-  host: ForestWorkbenchApi, refresh: () => Promise<void>) {
+  host: ForestWorkbenchApi, refresh: () => Promise<void>, chooseAnchor: (parent: ForestNodeRef) => void, initialAnchor?: PassageAnchorV1) {
   const dialog = makeDialog(root, "Change parent");
   const field = element("label", "wb-detail-field", "Destination");
   const select = element("select");
+  select.setAttribute("aria-label", "Destination");
   const candidates = new Map<string, ForestNodeRef>();
   select.add(new Option("Make a Root Node", ""));
   for (const { node: candidate, label } of destinations(session())) {
@@ -29,28 +30,31 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
     candidates.set(candidate.id, candidate);
     select.add(new Option(label, candidate.id));
   }
+  let anchor = initialAnchor;
+  if (anchor) select.value = referenceAt(anchor).parent.id;
   field.append(select);
+  const selection = element("p");
   const status = element("p");
   status.setAttribute("role", "status");
   const error = element("p");
   error.setAttribute("role", "alert");
   let pending: { change: ParentChange; version: string } | undefined;
   const preview = button("Preview destination", async () => {
-    const change = { node, parent: candidates.get(select.value) ?? null };
+    const change = { node, parent: candidates.get(select.value) ?? null, ...(anchor && { anchor }) };
     reset();
-    select.disabled = preview.disabled = true;
+    select.disabled = preview.disabled = choose.disabled = true;
     try {
       const { version } = await host.previewParentChange(change);
       pending = { change, version };
       status.textContent = change.parent ? "Parent: " + select.selectedOptions[0].text : "This node will become a Root Node.";
       confirm.disabled = false;
     } catch (reason) { showError(reason); }
-    finally { select.disabled = preview.disabled = false; }
+    finally { select.disabled = preview.disabled = false; updateSelection(); }
   });
   const confirm = button("Confirm change", async () => {
     if (!pending) return;
     const { change, version } = pending;
-    select.disabled = preview.disabled = confirm.disabled = cancel.disabled = true;
+    select.disabled = preview.disabled = choose.disabled = confirm.disabled = cancel.disabled = true;
     try {
       await host.confirmParentChange(change, version);
       dialog.close();
@@ -58,11 +62,24 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
       reset();
       showError(reason);
       select.disabled = preview.disabled = cancel.disabled = false;
+      updateSelection();
       return;
     }
     await refresh();
   });
   const cancel = button("Cancel", () => dialog.close());
+  const choose = button("Choose an Anchor", () => {
+    const parent = candidates.get(select.value);
+    if (!parent) return;
+    dialog.close();
+    chooseAnchor(parent);
+  });
+  function updateSelection() {
+    const parent = candidates.get(select.value);
+    choose.disabled = !parent || parent.kind === "image";
+    selection.hidden = !anchor;
+    selection.textContent = anchor ? "Anchor: " + ("text" in anchor ? visiblePassageText(anchor.text) : "Selected answer") : "";
+  }
   function reset() {
     pending = undefined;
     status.textContent = error.textContent = "";
@@ -71,12 +88,13 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   function showError(reason: unknown) {
     error.textContent = (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
   }
-  select.addEventListener("change", reset);
+  select.addEventListener("change", () => { anchor = undefined; reset(); updateSelection(); });
   dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
   const actions = element("footer", "wb-dialog-actions");
-  actions.append(cancel, preview, confirm);
-  dialog.append(field, status, error, actions);
+  actions.append(cancel, choose, preview, confirm);
+  dialog.append(field, selection, status, error, actions);
   reset();
+  updateSelection();
   dialog.showModal();
   select.focus();
 }

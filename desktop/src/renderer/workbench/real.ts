@@ -9,11 +9,11 @@ import type { PanelContent } from "./panels";
 import { createReader, type ReaderState, type ReaderMark } from "../reader/reader";
 import { createImagePanel, type ImageRegion } from "../reader/image";
 import { mediaTools } from "../reader/media-tools";
-import { anchorKey, renameConversation, confirmRemoval, makeDialog, removalList, showAnnotations } from "./annotations";
+import { anchorKey, anchoredFileEntries, renameConversation, confirmRemoval, makeDialog, removalList, showAnnotations } from "./annotations";
 import { drawForestTree, explorerMoves, type ExplorerTarget } from "./forest-explorer";
 import { contextKey, contextMenu, contextPoint, type ContextAction } from "./context-menu";
 import { changeParentDialog } from "./change-parent";
-import { parseUuid, visiblePassageText, type DeletionTarget, type ForestNodeRef } from "../../shared/forest-contracts";
+import { parseUuid, referenceAt, visiblePassageText, type DeletionTarget, type ForestNodeRef } from "../../shared/forest-contracts";
 import { mountMarkdown } from "../markdown";
 import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
 import type { NodeKind } from "../../shared/nodes";
@@ -55,6 +55,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     for (const note of session.notes ?? []) {
       if (note.anchor) entry(note.anchor).notes.push([note.title, note.body].filter(Boolean).join(" · "));
     }
+    for (const file of anchoredFileEntries(session)) entry(file.anchor).notes.push(file.label);
     for (const conversation of session.chats) {
       const anchor = conversation.reference?.anchor;
       if (!anchor) continue;
@@ -108,6 +109,12 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   collapsedWindows.hidden = true;
   const status = element("div", "wb-layout-status");
   status.setAttribute("role", "status");
+  let anchorDestination: { node: ForestNodeRef; parent: ForestNodeRef } | undefined;
+  const anchorPicker = element("section", "wb-layout-status");
+  const anchorInstructions = element("span");
+  anchorInstructions.setAttribute("role", "status");
+  anchorPicker.hidden = true;
+  anchorPicker.append(anchorInstructions, button("Cancel Anchor selection", stopChoosingAnchor));
   const notification = element("section", "wb-completion-notice");
   notification.setAttribute("aria-label", "Chat completion notification");
   notification.hidden = true;
@@ -204,13 +211,35 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     if (explorer.ownerDocument !== document) window.focus();
     action();
   }
+  function stopChoosingAnchor() {
+    anchorDestination = undefined;
+    anchorPicker.hidden = true;
+  }
+  function choosingAnchorIn(id: string) {
+    return anchorDestination?.parent.id === id;
+  }
+  function useParentAnchor(anchor: PassageAnchorV1) {
+    const destination = anchorDestination;
+    const parent = referenceAt(anchor).parent;
+    if (destination?.parent.kind === parent.kind && destination.parent.id === parent.id) {
+      openParentChange(destination.node, anchor);
+    }
+  }
+  function openParentChange(node: ForestNodeRef, anchor?: PassageAnchorV1) {
+    stopChoosingAnchor();
+    changeParentDialog(anchor ? workspace : explorer, node, () => session, host,
+      () => update().catch(reason => report(fileActionError(reason))), parent => {
+        anchorDestination = { node, parent };
+        anchorInstructions.textContent = "Right-click the destination text or message in " + title(parent.id) + " and choose Use as destination Anchor. ";
+        anchorPicker.hidden = false;
+        activateFromExplorer(() => open(parent.id));
+      }, anchor);
+  }
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
     const items: ContextAction[] = [];
     if (target?.kind === "conversation") {
-      items.push({ label: "Change parent", run: () =>
-        changeParentDialog(explorer, { kind: "chat", id: parseUuid(target.id) }, () => session, host,
-          () => update().catch(reason => report(fileActionError(reason)))) });
+      items.push({ label: "Change parent", run: () => openParentChange({ kind: "chat", id: parseUuid(target.id) }) });
     }
     if (host.saveNodeNote && target?.kind === "conversation") {
       items.push({ label: "Add Markdown document", run: () => noteDialog({ kind: "chat", id: parseUuid(target.id) }, undefined, explorer) });
@@ -348,7 +377,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   toolbar.append(toggle, actions);
   const discovery = mountDiscovery({ toolbar: actions, host, session: () => session, current: () => selectedEntry, open, jump, refresh: update });
   body.append(collapsedWindows, viewport);
-  workspace.append(toolbar, status, notification, body);
+  workspace.append(toolbar, status, anchorPicker, notification, body);
   root.replaceChildren(workspace);
   report("");
 
@@ -639,6 +668,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     }
     const view = createReader({
       removePassage: remove,
+      canUseParentAnchor: anchor => anchor.kind === "pdf-text" && choosingAnchorIn(file.resourceId),
+      useParentAnchor: selected => useParentAnchor(selected.anchor),
       previewText,
       file, load: () => host.readResource(file.resourceId), saved: readerState.get(file.resourceId),
       sourceContext: () => resource(file.resourceId)?.sourceContext,
@@ -669,6 +700,12 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           const anchor = n.anchor;
           if ((anchor?.kind === "pdf-text" || anchor?.kind === "pdf-region") && anchor.source.resourceId === file.resourceId)
             entries.push({ id:n.id, label:n.title || n.body, anchor, open:() => openNote(n) });
+        }
+        for (const child of anchoredFileEntries(session)) {
+          const anchor = child.anchor;
+          if ((anchor.kind === "pdf-text" || anchor.kind === "pdf-region") && anchor.source.resourceId === file.resourceId) {
+            entries.push({ id: child.id, label: child.label, anchor, open: () => open(child.id) });
+          }
         }
         for (const h of session.anchors ?? []) {
           const anchor=h.anchor;
@@ -706,6 +743,11 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         return {version:1,kind:"markdown-text",source:{kind:"markdown",resourceId:writing.resourceId,relativePath:writing.relativePath},revision,text};
       }
       const editor = mountMarkdown(panel, {
+        canUseParentAnchor: () => choosingAnchorIn(writing.resourceId),
+        async useParentAnchor(text) {
+          try { useParentAnchor(await markdownAnchor(text)); }
+          catch (reason) { report(fileActionError(reason)); }
+        },
         async note(text, body) { await savePassage(await markdownAnchor(text),body); },
         async explain(text, question) { await explain({kind:"source",anchor:await markdownAnchor(text)},question); },
         removePassage: remove,
@@ -842,6 +884,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     }
     const view = createConversation({
       removePassage: remove,
+      canUseParentAnchor: () => choosingAnchorIn(id),
+      useParentAnchor,
       onPassageContext: deletionContext,
       previewText,
       summary: conversation, chat: transcripts.get(id), open, related,
@@ -856,6 +900,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       marks: () => [
         ...session.chats.map(c => c.reference?.anchor),
         ...(session.notes ?? []).map(n=>n.anchor),
+        ...anchoredFileEntries(session).map(file => file.anchor),
         ...(session.anchors ?? []).map(h=>h.anchor),
       ].filter((a): a is ChatTextAnchorV1|WholeAnswerAnchorV1 => (a?.kind==="chat-text" || a?.kind==="whole-answer") && a.chatId===id),
       draftTitle: title(id),

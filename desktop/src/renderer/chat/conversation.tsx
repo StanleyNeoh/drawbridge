@@ -15,6 +15,7 @@ import { exactRange, selectedQuote } from "../workbench/selection";
 import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../markdown/preview";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
+import { contextMenu, contextPoint } from "../workbench/context-menu";
 import { button, element, iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
 import type { ForestSettings, ResearchScope } from "../../shared/forest-contracts";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
@@ -99,6 +100,8 @@ interface ConversationOptions {
   previewText?(anchor: PassageAnchorV1): string;
   onPassageContext?(event: MouseEvent, anchor: PassageAnchorV1): void;
   removePassage?(anchor:PassageAnchorV1):void;
+  canUseParentAnchor?(): boolean;
+  useParentAnchor?(anchor: PassageAnchorV1): void;
   chat?: ChatRecordV1;
   summary?: ChatSummary;
   open(id: string): void;
@@ -558,15 +561,26 @@ export function createConversation(options: ConversationOptions) {
     lastSelection = anchor;
     for (const group of history.querySelectorAll(messageRoot)) group.toggleAttribute("data-passage",group.contains(owner));
   }
-  function selectedAnchor(owner: HTMLElement): ChatTextAnchorV1 | undefined {
-    const chat = snapshot.chat;
-    const text = quoteOf(owner);
-    if (!chat || !text) return;
-    for (const { question, attempt } of chat.turns) {
-      const answer = attempt.status === "completed" ? attempt.answer : undefined;
-      const message = question.id === owner.dataset.messageId ? question : answer?.id === owner.dataset.messageId ? answer : undefined;
-      if (message) return { version: 1, kind: "chat-text", chatId: chat.id, messageId: message.id, revision: message.revision, text };
+  function messageAt(owner: HTMLElement) {
+    for (const { question, attempt } of snapshot.chat?.turns ?? []) {
+      if (question.id === owner.dataset.messageId) return { message: question, answer: false };
+      if (attempt.status === "completed" && attempt.answer.id === owner.dataset.messageId) return { message: attempt.answer, answer: true };
     }
+  }
+  function selectedAnchor(owner: HTMLElement): ChatTextAnchorV1 | undefined {
+    const chatId = snapshot.chat?.id;
+    const text = quoteOf(owner);
+    const entry = messageAt(owner);
+    if (chatId && text && entry) return { version: 1, kind: "chat-text", chatId, messageId: entry.message.id, revision: entry.message.revision, text };
+  }
+  function messageAnchor(owner: HTMLElement): ChatTextAnchorV1 | WholeAnswerAnchorV1 | undefined {
+    const chatId = snapshot.chat?.id;
+    const entry = messageAt(owner);
+    if (!chatId || !entry) return;
+    const { message, answer } = entry;
+    const common = { version: 1 as const, chatId, messageId: message.id, revision: message.revision };
+    if (answer) return { ...common, kind: "whole-answer" };
+    if (message.text.length) return { ...common, kind: "chat-text", text: { from: 0, to: message.text.length, quote: message.text, prefix: "", suffix: "" } };
   }
   function clickAway(event: PointerEvent) {
     if (event.button !== 0 || !(event.target instanceof Element)) return;
@@ -607,14 +621,25 @@ export function createConversation(options: ConversationOptions) {
     const saved = markedAt(event.target, event.clientX, event.clientY);
     const owner = event.target instanceof Element && event.target.closest<HTMLElement>(passageMessage);
     const anchor = owner && selectedAnchor(owner);
+    const picked = owner && options.canUseParentAnchor?.() && (anchor || messageAnchor(owner));
+    const useAnchor = picked && options.useParentAnchor
+      ? { label: "Use as destination Anchor", run: () => options.useParentAnchor!(picked) } : undefined;
     if (owner && anchor && options.note && options.explain) {
       const rect = rangeOf(owner, anchor.text)?.getBoundingClientRect();
       event.preventDefault(); hover.hide();
       passageActions(panel, event.clientX || rect?.left || 0, event.clientY || rect?.bottom || 0, {
         note: body => options.note!(anchor, body),
         explain: question => options.explain!(anchor, question),
-        more: saved && options.removePassage ? [{label:"Delete passage",run:()=>options.removePassage!(saved)}] : [],
+        more: [
+          ...(useAnchor ? [useAnchor] : []),
+          ...(saved && options.removePassage ? [{label:"Delete passage",run:()=>options.removePassage!(saved)}] : []),
+        ],
       });
+      return;
+    }
+    if (useAnchor) {
+      event.preventDefault(); hover.hide();
+      contextMenu(panel, contextPoint(event), "Conversation message", [useAnchor]);
       return;
     }
     if (saved) options.onPassageContext?.(event, saved);

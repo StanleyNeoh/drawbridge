@@ -106,6 +106,41 @@ test("reparenting waits for cancellation, then retry uses the new Parent and det
   });
 });
 
+test("reparenting at a Conversation passage uses the selected message and preserves earlier Turns", async () => {
+  await withForest(async store => {
+    const requests: ChatProviderRequest[] = [];
+    const mock = new MockProvider(0);
+    const jobs = new ForestJobs(store, {
+      propose: mock.propose.bind(mock),
+      async answer(request) {
+        requests.push(request);
+        return { status: "completed", answer: { text: "A focused answer.", citations: [] } };
+      },
+    });
+    const child = await jobs.ask(null, "Child opening question");
+    await idle(jobs);
+    const parent = await jobs.ask(null, "Parent opening question");
+    await idle(jobs);
+    await store.updateConversationSourceContext(parent.chatId, "selected-message");
+    const prior = (await store.readChat(child.chatId)).turns;
+    const attempt = (await store.readChat(parent.chatId)).turns[0].attempt;
+    if (attempt.status !== "completed") throw new Error("Expected Parent answer");
+    const change = {
+      node: { kind: "chat", id: child.chatId },
+      parent: { kind: "chat", id: parent.chatId },
+      anchor: { version: 1, kind: "chat-text", chatId: parent.chatId, messageId: attempt.answer.id,
+        revision: attempt.answer.revision, text: { from: 2, to: 9, quote: "focused", prefix: "A ", suffix: " answer." } },
+    } as const;
+    await store.confirmParentChange(change, (await store.previewParentChange(change)).version);
+    await jobs.ask(null, "Continue the child history", child.chatId);
+    await idle(jobs);
+    expect(requests.at(-1)?.messages.map(message => message.text)).toEqual([
+      "A <focus>focused</focus> answer.", "Child opening question", "A focused answer.", "Continue the child history",
+    ]);
+    expect((await store.readChat(child.chatId)).turns.slice(0, 1)).toEqual(prior);
+  });
+});
+
 test("branches inherit forest defaults and use migrated parent conversation settings", async () => {
   await withForest(async (store, dir) => {
     const requests: ChatProviderRequest[] = [];

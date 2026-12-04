@@ -17,6 +17,13 @@ export function pdfPageCount(content: Uint8Array) {
   return withPdf(content, pdf => pdf.numPages);
 }
 
+export function pdfPageText(content: Uint8Array, pageIndex: number) {
+  return withPdf(content, async pdf => {
+    const page = await pdf.getPage(pageIndex + 1);
+    return (await page.getTextContent()).items.map(item => "str" in item ? item.str : "").join("");
+  });
+}
+
 export async function retrievePdf({ store, result, file, content, revision, original, limit, question,
   signal, pages, sourcePage, expansion, root, add }: SourceInput) {
   if (typeof content === "string") throw new Error("Expected PDF source content");

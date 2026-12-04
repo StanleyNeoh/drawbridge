@@ -44,22 +44,31 @@ export function renameConversation(root: HTMLElement, chat: ChatRecordV1 | ChatS
   dialog.append(form); dialog.showModal(); label.select();
 }
 
+export function anchoredFileEntries(session: ForestSession) {
+  const notes = new Set(session.notes?.map(note => note.id));
+  const files = session.forest.resources.filter(file => file.anchor && !notes.has(file.resourceId)).map(file =>
+    ({ id: file.resourceId, label: file.title || file.relativePath, anchor: file.anchor! }));
+  return files.concat((session.images ?? []).filter(image => image.anchor).map(image =>
+    ({ id: image.id, label: image.title || image.relativePath, anchor: image.anchor! })));
+}
+
 export function showAnnotations(root:HTMLElement, session:ForestSession,
   jump:(anchor:PassageAnchorV1)=>void, edit:(note:NoteRecordV1)=>void, open:(id:string)=>void, selection:PassageAnchorV1) {
   const dialog = makeDialog(root,"Saved passage");
   dialog.firstElementChild?.replaceWith(windowHeading("Saved passage", () => dialog.close()));
-  const groups = new Map<string,{anchor:PassageAnchorV1; notes:NoteRecordV1[]; chats:ChatSummary[]; highlights:number}>();
+  const groups = new Map<string,{anchor:PassageAnchorV1; notes:NoteRecordV1[]; chats:ChatSummary[]; files: Array<{ id: string; label: string }>; highlights:number}>();
   function group(anchor:PassageAnchorV1) {
     const key = anchorKey(anchor);
-    const value = groups.get(key) ?? {anchor,notes:[],chats:[],highlights:0};
+    const value = groups.get(key) ?? {anchor,notes:[],chats:[],files:[],highlights:0};
     groups.set(key,value); return value;
   }
   for (const note of session.notes ?? []) if (note.anchor) group(note.anchor).notes.push(note);
   for (const chat of session.chats) if (chat.reference?.anchor) group(chat.reference.anchor).chats.push(chat);
+  for (const file of anchoredFileEntries(session)) group(file.anchor).files.push(file);
   for (const entry of session.anchors ?? []) group(entry.anchor).highlights++;
   const list = element("div","wb-annotations");
   if (!groups.size) list.append(element("p",undefined,"No saved passages."));
-  for (const {anchor,notes,chats,highlights} of groups.values()) {
+  for (const {anchor,notes,chats,files,highlights} of groups.values()) {
     if (anchorKey(anchor) !== anchorKey(selection)) continue;
     const entry = element("section");
     const parent = "chatId" in anchor && session.chats.find(chat => chat.id === anchor.chatId);
@@ -69,6 +78,7 @@ export function showAnnotations(root:HTMLElement, session:ForestSession,
     entry.append(button(source + detail, () => { dialog.close(); jump(anchor); }, "wb-source-link"), element("blockquote","wb-chat-excerpt",text));
     for (const note of notes) entry.append(button(note.title || note.body, () => {dialog.close(); edit(note);}));
     for (const chat of chats) entry.append(button(chatTitle(chat), () => {dialog.close(); open(chat.id);}, "wb-source-link"));
+    for (const file of files) entry.append(button(file.label, () => {dialog.close(); open(file.id);}, "wb-source-link"));
     if (highlights) entry.append(element("span", "wb-annotation-chat","Highlight"));
     list.append(entry);
   }

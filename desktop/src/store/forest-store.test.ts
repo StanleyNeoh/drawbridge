@@ -29,6 +29,32 @@ afterEach(async () => {
   }
 });
 
+test("changing an Anchor within the same Parent validates the location and preserves the last saved Reference", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const snapshot = await store.snapshot();
+  const chat = snapshot.chats.find(chat => chat.reference?.anchor?.kind === "markdown-text")!;
+  const original = chat.reference!.anchor!;
+  assert.equal(original.kind, "markdown-text");
+  const node = { kind: "chat" as const, id: chat.id };
+  const { content } = await store.readResource(original.source.resourceId);
+  assert.equal(typeof content, "string");
+  const anchor = { ...original, text: { from: 0, to: 1, quote: (content as string).slice(0, 1), prefix: "", suffix: "" } };
+  const change = { node, parent: chat.reference!.parent, anchor };
+  const preview = await store.previewParentChange(change);
+  await assert.rejects(store.confirmParentChange({ ...change, anchor: { ...anchor, text: { ...anchor.text, quote: "invalid" } } }, preview.version), /anchor|selection/i);
+  await assert.rejects(store.previewParentChange({ ...change, parent: null }), /anchor|selection/i);
+  assert.deepEqual(await store.readChat(chat.id), chat);
+  await store.confirmParentChange(change, preview.version);
+  assert.deepEqual((await (await ForestStore.open(root)).readChat(chat.id)).reference, { parent: change.parent, anchor });
+
+  const next = { ...change, anchor: original };
+  const stale = await store.previewParentChange(next);
+  await writeFile(join(root, original.source.relativePath), "# The selected document changed\n");
+  await assert.rejects(store.confirmParentChange(next, stale.version), /anchor|selection/i);
+  assert.deepEqual((await store.readChat(chat.id)).reference, { parent: change.parent, anchor });
+});
+
 test("changing a Conversation's Parent preserves its research and updates linked deletion after reopen", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);

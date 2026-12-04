@@ -3,10 +3,13 @@ import { realpath } from "node:fs/promises";
 import { extname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid,
+  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
   type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
   type TreeRecordV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
+import { pdfPageText } from "../research/nodes/pdf";
+import { conversation } from "../research/nodes/conversation";
+import { validRange } from "../research/context/ranges";
 import { ForestFiles, missing } from "./files";
 import * as records from "./records";
 import { reconcile, type ObservedResource } from "./resources";
@@ -436,7 +439,7 @@ export class ForestStore {
   private async parentChangePlan(change: ParentChange) {
     const node = parseForestNodeRef(change.node);
     const parent = change.parent === null ? null : parseForestNodeRef(change.parent);
-    if (node.kind !== "chat" || change.anchor !== undefined) throw new Error("This parent change is unavailable");
+    if (node.kind !== "chat") throw new Error("This parent change is unavailable");
     const workspace = await this.collectWorkspace();
     const { forest } = workspace;
     const chats = await this.chatIndex.list(forest, workspace.warnings);
@@ -472,9 +475,32 @@ export class ForestStore {
       ancestry.push([current, entry.reference, entry.path]);
       current = entry.reference?.parent ?? null;
     }
-    const reference = parent ? { parent } : undefined;
+    const anchor = change.anchor === undefined ? undefined : await this.parentChangeAnchor(parent, change.anchor);
+    const reference = parent ? { parent, ...(anchor && { anchor }) } : undefined;
     const version = createHash("sha256").update(json([forest.id, node, chat.reference, reference, ancestry])).digest("hex");
     return { forest, chat, reference, version };
+  }
+
+  private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1) {
+    const anchor = records.anchor(value);
+    const target = referenceAt(anchor).parent;
+    if (parent?.kind !== target.kind || parent.id !== target.id) throw new Error("The Anchor must belong to the chosen Parent.");
+    if (anchor.kind === "image-region" || anchor.kind === "pdf-region") throw new Error("This Anchor is unavailable for changing Parent.");
+    const stale = () => new Error("The Anchor changed or is unavailable. Select the destination again.");
+    if (anchor.kind === "chat-text" || anchor.kind === "whole-answer") {
+      try { conversation(await this.readChat(anchor.chatId), anchor.messageId, anchor); }
+      catch { throw stale(); }
+      return anchor;
+    }
+    const { resource, content } = await this.readResource(parent.id).catch(() => { throw stale(); });
+    if (resource.revision !== anchor.revision || resource.relativePath !== anchor.source.relativePath) throw stale();
+    let text: string;
+    if (anchor.kind === "markdown-text" && typeof content === "string") text = content;
+    else if (anchor.kind === "pdf-text" && typeof content !== "string" && anchor.extractionVersion === "pdfjs-textlayer-v1") {
+      text = await pdfPageText(content, anchor.pageIndex).catch(() => { throw stale(); });
+    } else throw stale();
+    if (!validRange(text, anchor.text)) throw stale();
+    return anchor;
   }
 
   createExplorerItem(destination: unknown, name: unknown, kind: unknown) {
