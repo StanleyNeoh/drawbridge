@@ -15,10 +15,12 @@ declare global {
 
 export const toolPanelComponent = "workbench-tool";
 const workbenches = new WeakMap<Element, ReturnType<typeof mountWorkbenchDock>>();
-type DockOptions = Pick<DockviewComponentOptions, "createComponent" | "createWatermarkComponent" | "getAnnouncement">;
+type DockOptions = Pick<DockviewComponentOptions, "createComponent" | "createWatermarkComponent" | "getAnnouncement"> & {
+  onManualExpand?: Parameters<typeof mountEntryWindows>[4];
+};
 
 export function mountWorkbenchDock(workspace: HTMLElement, viewport: HTMLElement, rail: HTMLElement,
-  { createComponent, ...options }: Partial<DockOptions> = {}, save = () => {}, report = console.warn) {
+  { createComponent, onManualExpand, ...options }: Partial<DockOptions> = {}, save = () => {}, report = console.warn) {
   const tools = new Map<string, { element: HTMLElement; onShow?(): void; dispose(): void }>();
   const surface = element("div", "wb-dock-surface");
   viewport.append(surface);
@@ -45,7 +47,7 @@ export function mountWorkbenchDock(workspace: HTMLElement, viewport: HTMLElement
   const windows = mountEntryWindows(dock, rail, save, host => {
     workbenches.set(host, controller);
     return () => workbenches.delete(host);
-  });
+  }, onManualExpand);
   function resize() {
     if (document.fullscreenElement || workspace.querySelector("[data-fullscreen-pending]")) return;
     if (!viewport.clientWidth || !viewport.clientHeight) return;
