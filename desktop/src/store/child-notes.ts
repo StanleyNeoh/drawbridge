@@ -161,7 +161,6 @@ export class ChildNotes {
         forest.resources.some(item => !item.deleted && item.resourceId !== plan.note.id && equalPath(item.relativePath, plan.path))) {
       throw new Error("The note destination is already assigned");
     }
-    if (plan.childFolder) await this.files.directory(plan.childFolder);
     const bytes = Buffer.from(plan.note.body, "utf8");
     const previous = await optionalRead(this.files, plan.path);
     if (!previous?.equals(bytes)) {
@@ -176,6 +175,7 @@ export class ChildNotes {
           await this.files.remove(pendingPath);
           throw new Error("The Markdown selection has changed. Select it again.");
         }
+        if (plan.childFolder) await this.files.directory(plan.childFolder);
         await this.files.write(plan.path, bytes, { createOnly: true });
       }
     }

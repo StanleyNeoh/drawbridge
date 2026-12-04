@@ -38,6 +38,14 @@ function markdownProjection(raw: string): Projection {
   return { text, offsets };
 }
 
+export function markdownDisplayRange(raw: string, range: TextRange) {
+  const { text, offsets } = markdownProjection(raw);
+  const from = offsets.findIndex(offset => offset >= range.from);
+  if (from < 0) return "";
+  const to = offsets.findIndex(offset => offset >= range.to);
+  return text.slice(from, to < 0 ? undefined : to);
+}
+
 function normalize(view: Projection) {
   let text = "";
   const offsets: number[] = [];

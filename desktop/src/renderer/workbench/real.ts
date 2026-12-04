@@ -434,11 +434,29 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     const id = newChat + "/" + crypto.randomUUID();
     drafts.set(id, parent); open(id);
   }
+  async function reviewMarkdownAnchor(anchor?: PassageAnchorV1): Promise<string | null | undefined> {
+    if (anchor?.kind !== "markdown-text") return;
+    const review = await host.previewMarkdownAnchor(anchor);
+    if (!review) return;
+    const dialog = makeDialog(root, "Share Markdown Anchor");
+    const details = element("dl");
+    details.append(element("dt", "", "Current focus"), element("dd", "", review.currentLabel),
+      element("dt", "", "Proposed shared focus"), element("dd", "", review.label));
+    dialog.append(element("p", "", "Use the proposed span as the focus for all branches from this link?"), details,
+      button("Cancel", () => dialog.close()), button("Use shared span", () => dialog.close("approved")));
+    return new Promise(resolve => {
+      dialog.addEventListener("close", () => resolve(dialog.returnValue === "approved" ? review.version : null), { once: true });
+      dialog.showModal();
+    });
+  }
   async function explain(parent:ChatParentV1, question:string) {
     if (!host.askTarget) throw new Error("Passage questions are unavailable.");
     const active = dock.activePanel?.id;
+    const approval = await reviewMarkdownAnchor(parent.kind === "source" ? parent.anchor : undefined);
+    if (approval === null) return;
     const openedAt = Date.now();
-    const result = await host.askTarget(parent,question || "Explain this",{maximumSourceContext:"passage",requestWebSearch:false,resourceIds:[]});
+    const result = await host.askTarget(parent,question || "Explain this",
+      {maximumSourceContext:"passage",requestWebSearch:false,resourceIds:[]}, undefined, approval);
     await update();
     if (dock.activePanel?.id===active) openNewConversation(result.chatId, openedAt);
   }
@@ -450,7 +468,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   }
   async function savePassage(anchor: PassageAnchorV1, body: string) {
     if (!host.saveNote) throw new Error("Saving Markdown documents is unavailable.");
-    await host.saveNote(anchor, "", body);
+    const approval = await reviewMarkdownAnchor(anchor);
+    if (approval === null) return;
+    await host.saveNote(anchor, "", body, approval);
     await update();
   }
   async function jump(anchor: PassageAnchorV1, pulse = false) {
@@ -527,7 +547,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         } else if ("id" in target && host.saveNodeNote) {
           created = await host.saveNodeNote(target, title.value.trim(), body.value);
         } else if (!("id" in target) && host.saveNote) {
-          created = await host.saveNote(target, title.value.trim(), body.value);
+          const approval = await reviewMarkdownAnchor(target);
+          if (approval === null) { save.disabled = false; return; }
+          created = await host.saveNote(target, title.value.trim(), body.value, approval);
         } else throw new Error("Saving Markdown documents is unavailable.");
         await update(); dialog.close();
         if (created) {
@@ -757,10 +779,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     panel.textContent = "Loading…";
     let closed = false;
     let mounted: ReturnType<typeof mountMarkdown> | undefined;
-    const loading = host.readResource(file.resourceId).then(({ content, resource }) => {
+    const loading = host.readResource(file.resourceId).then(({ content, resource: loadedResource }) => {
       if (closed || typeof content !== "string") throw new Error("Markdown unavailable");
-      let revision = resource.revision;
-      let writing = resource;
+      let revision = loadedResource.revision;
+      let writing = loadedResource;
       let saving = Promise.resolve();
       let failed = false;
       async function markdownAnchor(text: MarkdownAnchorV1["text"]): Promise<MarkdownAnchorV1> {
@@ -799,7 +821,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           if (destinations.some(({ node }) => node && !valid(node.id))) await update();
           if (closed) return;
           chooseAnchorDestination(panel, (destinations.length ? destinations : [{ path }]).map(({ path, node }) =>
-            node && valid(node.id) ? { title: title(node.id), kind: node.kind, open: () => open(node.id) }
+            node && valid(node.id) ? { title: resource(node.id)?.title || title(node.id), kind: node.kind, open: () => open(node.id) }
               : { title: path }));
         },
         async openLink(href) {
@@ -998,7 +1020,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         const location = page && !conversation && !draft
           ? { maximumSourceContext: "resource" as const, requestWebSearch: false, resourceIds: [], sourcePage: page - 1 }
           : undefined;
-        const result = draft ? await host.askTarget!(draft, question, undefined, modelFileId)
+        const approval = await reviewMarkdownAnchor(draft?.kind === "source" ? draft.anchor : undefined);
+        if (approval === null) return false;
+        const result = draft ? await host.askTarget!(draft, question, undefined, modelFileId, approval)
           : await host.ask(parent ?? null, question, conversation?.id, location, modelFileId);
         await update();
         if (!disposed && !conversation) {
