@@ -8,9 +8,9 @@ contextBridge.exposeInMainWorld("drawbridgePanels", {
 
 contextBridge.exposeInMainWorld("drawbridge", {
   openDevTools: () => ipcRenderer.invoke("workbench:open-devtools"),
-  listModelCalls: () => ipcRenderer.invoke("forest:model-calls"),
-  readModelCall: id => ipcRenderer.invoke("forest:model-call", id),
-  clearModelCalls: () => ipcRenderer.invoke("forest:clear-model-calls"),
+  listModelCalls: sessionId => ipcRenderer.invoke("forest:model-calls", sessionId),
+  readModelCall: (id, sessionId, scope) => ipcRenderer.invoke("forest:model-call", id, sessionId, scope),
+  clearModelCalls: (scope, sessionId) => ipcRenderer.invoke("forest:clear-model-calls", scope, sessionId),
   getModelFilesAccount: () => ipcRenderer.invoke("forest:model-files-account"),
   getDeepSeekAccountDetails: () => ipcRenderer.invoke("forest:deepseek-account-details"),
   runDeepSeekMedia: (session, id, request) => ipcRenderer.invoke("forest:deepseek-media", session, id, request),

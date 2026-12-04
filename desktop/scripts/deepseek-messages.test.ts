@@ -167,9 +167,9 @@ test("offers Messages hosted tools for Flash only and drops refused streamed con
     host.configure("deepseek-flash", "", false, "messages");
     const refused = await host.provider.answerHosted!({ messages: [{ role: "user", text: "Review." }], evidence: [] }, signal());
     expect(refused).toEqual({ status: "failed", code: "content-filter" });
-    const last = host.history.list()[0];
+    const last = (await host.history.list())[0];
     expect(last.endpoint).toBe("anthropic/v1/messages");
-    const response = host.history.read(last.id)?.snapshot?.response;
+    const response = (await host.history.read(last.id))?.snapshot?.response;
     expect(JSON.parse(response!)).toMatchObject({ text: "", content: [], stop_reason: "refusal", usage: { output_tokens: 4 } });
     expect(response).not.toContain("Provisional content");
   } finally { await rm(scratch, { recursive: true, force: true }); }

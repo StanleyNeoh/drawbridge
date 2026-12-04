@@ -27,7 +27,7 @@ interface CredentialStorage {
 export function modelSettings(
   profile: string, mock: ModelProvider, safeStorage: CredentialStorage,
   transport: DeepSeekTransport = (url, init) => fetch(url, init),
-  history = new ModelCallHistory(),
+  history = new ModelCallHistory(undefined, profile),
 ) {
   const file = path.join(profile, "provider.json");
   let settings: StoredModelSettings = { model: "mock", encrypted: "" };
@@ -115,8 +115,8 @@ export function modelSettings(
     }
   }
   async function answer(request: ChatProviderRequest, signal: AbortSignal, mode: "structured" | "plain" | "hosted" | "clarification",
-    feature: string, conversation?: ModelCallConversation, save?: Parameters<ModelProvider["answer"]>[2]) {
-    const inspect = history.capture(feature, conversation, save);
+    feature: string, conversation?: ModelCallConversation, save?: Parameters<ModelProvider["answer"]>[2], root?: string) {
+    const origin = { root, feature, conversation };
     const attachmentIds = new Set(request.messages.flatMap(message => message.modelFile ? [message.modelFile.id] : []));
     const currentFiles = new Map<string, Awaited<ReturnType<typeof attachment>>>();
     const revision = credentialRevision;
@@ -129,68 +129,76 @@ export function modelSettings(
       error.name = "UnavailableModelFile";
       throw error;
     }
-    if (settings.model === "mock") return mock.answer(request, signal, inspect);
+    if (settings.model === "mock") return history.local(origin, save, inspect => mock.answer(request, signal, inspect));
     if (currentFiles.size) {
       request = { ...request, messages: request.messages.map(message => message.modelFile
         ? { ...message, modelFile: currentFiles.get(message.modelFile.id) } : message) };
     }
     if (settings.protocol === "messages") {
       const current = credential(credentialRevision);
-      return answerDeepSeekMessages(mode === "clarification" ? { ...request, instructions: clarificationPrompt } : request,
-        AbortSignal.any([signal, current.signal]), { key: current.key, model: settings.model,
+      const model = settings.model;
+      return history.request(transport, origin, save, ({ transport, inspect }) => answerDeepSeekMessages(
+        mode === "clarification" ? { ...request, instructions: clarificationPrompt } : request,
+        AbortSignal.any([signal, current.signal]), { key: current.key, model,
           structured: mode === "structured", hosted: mode === "hosted",
-          safetyCheck: settings.safetyCheck, clientContext: settings.clientContext, transport, inspect });
+          safetyCheck: settings.safetyCheck, clientContext: settings.clientContext, transport, inspect }));
     }
     const responses = settings.protocol === "responses";
     const current = responses ? credential(credentialRevision) : undefined;
-    return answerDeepSeek(request, current ? AbortSignal.any([signal, current.signal]) : signal, {
-      model: settings.model,
+    const model = settings.model;
+    return history.request(transport, origin, save, ({ inspect, transport }) => answerDeepSeek(request, current ? AbortSignal.any([signal, current.signal]) : signal, {
+      model,
       readKey: () => current?.key ?? safeStorage.decryptString(Buffer.from(settings.encrypted, "base64")),
       structured: mode === "structured", hosted: mode === "hosted", clarify: mode === "clarification",
       responses, safetyCheck: settings.safetyCheck, clientContext: settings.clientContext, inspect, transport,
+    }));
+  }
+  async function localCall<T>(feature: string, body: Record<string, unknown>, prompt: string, run: () => T | Promise<T>,
+    conversation?: ModelCallConversation, root?: string) {
+    return history.local({ feature, conversation, root }, undefined, async inspect => {
+      const snapshot = { provider: "mock", prompt, body } as const;
+      await inspect(snapshot);
+      const result = await run();
+      const response = typeof result === "string" ? result : JSON.stringify(result);
+      if (response !== undefined) await inspect({ ...snapshot, response }, true);
+      return result;
     });
   }
-  async function localCall<T>(feature: string, body: Record<string, unknown>, prompt: string, run: () => T | Promise<T>, conversation?: ModelCallConversation) {
-    const inspect = history.capture(feature, conversation);
-    const snapshot = { provider: "mock", prompt, body } as const;
-    await inspect(snapshot);
-    const result = await run();
-    const response = typeof result === "string" ? result : JSON.stringify(result);
-    if (response !== undefined) await inspect({ ...snapshot, response }, true);
-    return result;
-  }
-  const propose: ModelProvider["propose"] = async (request: MarkdownProviderRequest, signal: AbortSignal) => {
+  const propose = async (request: MarkdownProviderRequest, signal: AbortSignal, root?: string) => {
     const feature = "Markdown edit proposal";
-    if (settings.model === "mock") return localCall(feature, { ...request }, request.messages.at(-1)?.text ?? "", () => mock.propose(request, signal));
-    const reply = await answer(markdownEditRequest(request), signal, "plain", feature);
+    if (settings.model === "mock") return localCall(feature, { ...request }, request.messages.at(-1)?.text ?? "",
+      () => mock.propose(request, signal), undefined, root);
+    const reply = await answer(markdownEditRequest(request), signal, "plain", feature, undefined, undefined, root);
     if (reply.status !== "completed") return reply;
     return parseMarkdownEdits(reply.answer.text, request);
   };
-  async function complete(prefix: unknown, suffix: unknown = "") {
+  async function complete(prefix: unknown, suffix: unknown = "", root?: string) {
     if (typeof prefix !== "string" || prefix.length > 800 || typeof suffix !== "string" || suffix.length > 800) {
       throw new Error("Invalid writing context");
     }
     const feature = "Writing suggestion";
     if (settings.model === "mock") return localCall(feature, { prefix }, prefix,
-      () => prefix.trimEnd().endsWith(":") ? " a source-backed example." : " This follows from the source evidence.");
+      () => prefix.trimEnd().endsWith(":") ? " a source-backed example." : " This follows from the source evidence.", undefined, root);
     const { key, signal } = credential(credentialRevision);
-    return completeDeepSeek(transport, settings.model, key, signal, prefix, suffix, history.capture(feature));
+    const model = settings.model;
+    return history.request(transport, { root, feature }, undefined, ({ transport, inspect }) =>
+      completeDeepSeek(transport, model, key, signal, prefix, suffix, inspect));
   }
-  const hosted: ModelProvider["answer"] = (request, signal, inspect, conversation) =>
-    answer(request, signal, "hosted", "Web research", conversation, inspect);
-  const clarify: NonNullable<ModelProvider["clarifyCitations"]> = async (citations, signal, inspect, conversation) => {
+  const hosted: ModelProvider["answer"] = (request, signal, inspect, conversation, root) =>
+    answer(request, signal, "hosted", "Web research", conversation, inspect, root);
+  const clarify: NonNullable<ModelProvider["clarifyCitations"]> = async (citations, signal, inspect, conversation, root) => {
     const reply = await answer({ messages: [{ role: "user", text: JSON.stringify({ citations }) }], evidence: [] },
-      signal, "clarification", "Citation resolution", conversation, inspect);
+      signal, "clarification", "Citation resolution", conversation, inspect, root);
     return reply.status === "completed" ? reply.answer.text : undefined;
   };
-  const provider: ModelProvider = { get titleInAnswer() { return settings.model !== "mock"; }, answer: (request, signal, inspect, conversation) =>
-    answer(request, signal, "structured", "Conversation reply", conversation, inspect),
+  const provider: ModelProvider = { get titleInAnswer() { return settings.model !== "mock"; }, answer: (request, signal, inspect, conversation, root) =>
+    answer(request, signal, "structured", "Conversation reply", conversation, inspect, root),
     get generateLabel(): ModelProvider["generateLabel"] {
       if (settings.model !== "mock" || !mock.generateLabel) return undefined;
-      return (question, signal, conversation) =>
-        localCall("Conversation label", { question }, question, () => mock.generateLabel!(question, signal), conversation);
+      return (question, signal, conversation, root) =>
+        localCall("Conversation label", { question }, question, () => mock.generateLabel!(question, signal), conversation, root);
     },
     get answerHosted() { return settings.model === "mock" || settings.protocol === "messages" && settings.model !== "deepseek-flash" ? undefined : hosted; },
     get clarifyCitations() { return settings.model === "mock" ? undefined : clarify; }, propose };
-  return { status, configure, clearKey, complete, provider, history, files, filesAccount, accountDetails, attachment, media, webResearch };
+  return { status, configure, clearKey, complete, propose, provider, history, files, filesAccount, accountDetails, attachment, media, webResearch };
 }

@@ -11,7 +11,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   const history = new ModelCallHistory(() => {
     const window = getWindow();
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("model-calls:changed");
-  });
+  }, profile);
   const model = modelSettings(profile, new MockProvider(), safeStorage, undefined, history);
   let active;
   let opening = false;
@@ -47,9 +47,10 @@ function registerForestHandlers(profile, getWindow, trusted) {
       });
       try {
         const store = await ForestStore.open(root);
-        services = { store, jobs: new ForestJobs(store, model.provider), discovery: new DiscoveryService(store),
+        services = { store, jobs: new ForestJobs(store, model.provider, root), discovery: new DiscoveryService(store),
           webResearch: new WebResearch(root, model.webResearch, () => model.filesAccount().revision), proposals: new Map(), lock };
         await services.jobs.recoverInterrupted();
+        await history.recover(root, async () => (await store.snapshot()).chats).catch(() => console.warn("Could not recover Provider traffic"));
         stores.set(root, services);
       } catch (error) { lock.close(); throw error; }
     }
@@ -117,9 +118,28 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   bound("refresh", describe);
   handle("get-model", model.status);
-  handle("model-calls", () => history.list());
-  handle("model-call", id => typeof id === "string" ? history.read(id) : undefined);
-  handle("clear-model-calls", () => history.clear());
+  function trafficRoot(sessionId) {
+    if (sessionId === undefined) return;
+    if (!active || active.sessionId !== sessionId) throw new Error("Forest is no longer active");
+    return active.root;
+  }
+  handle("model-calls", async sessionId => {
+    const root = trafficRoot(sessionId);
+    const [app, forest] = await Promise.all([history.list(), root ? history.list(root) : []]);
+    return [...forest, ...app].sort((a, b) => b.startedAt - a.startedAt);
+  });
+  handle("model-call", (id, sessionId, scope) => {
+    if (typeof id !== "string") return;
+    if (scope === "app") return history.read(id);
+    const root = trafficRoot(sessionId);
+    if (scope === "forest" && root) return history.read(id, root);
+  });
+  handle("clear-model-calls", (scope, sessionId) => {
+    if (scope === "app") return history.clear();
+    const root = trafficRoot(sessionId);
+    if (scope !== "forest" || !root) throw new Error("Choose the Forest history to clear");
+    return history.clear(root);
+  });
   function updateModel(change) {
     return (...args) => {
       const { revision } = model.filesAccount();
@@ -179,7 +199,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
     });
     return choice.canceled ? undefined : choice.filePaths[0];
   }));
-  bound("complete", (_current, ...args) => model.complete(...args));
+  bound("complete", (current, prefix, suffix) => model.complete(prefix, suffix, current.root));
   bound("resource", (current, id) => current.store.readResource(id));
   bound("image", (current, id) => current.store.readImage(id));
   bound("chat", (current, id) => current.store.readChat(id));
@@ -224,10 +244,10 @@ function registerForestHandlers(profile, getWindow, trusted) {
       const { resource, content } = await current.store.readResource(id);
       controller.signal.throwIfAborted();
       if (typeof content !== "string" || resource.revision !== revision) throw new Error("File changed. Reopen the current version before requesting edits.");
-      const reply = await model.provider.propose({
+      const reply = await model.propose({
         document: { revision, text: content, relativePath: resource.relativePath },
         selection: markdownSelection(content, selection), messages: [{ role: "user", text: instruction }],
-      }, controller.signal);
+      }, controller.signal, current.root);
       controller.signal.throwIfAborted();
       if (reply.status !== "completed") throw new Error("Edit request failed.");
       return await prepareMarkdownTask(current.store, resource, reply.answer, controller.signal);

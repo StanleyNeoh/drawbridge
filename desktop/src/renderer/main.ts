@@ -24,9 +24,9 @@ declare global {
   interface Window {
     drawbridge: {
       openDevTools(): Promise<void>;
-      listModelCalls(): Promise<ModelCallSummary[]>;
-      readModelCall(id: string): Promise<ModelCall | undefined>;
-      clearModelCalls(): Promise<void>;
+      listModelCalls(sessionId?: string): Promise<ModelCallSummary[]>;
+      readModelCall(id: string, sessionId: string | undefined, scope: ModelCallSummary["scope"]): Promise<ModelCall | undefined>;
+      clearModelCalls(scope: NonNullable<ModelCallSummary["scope"]>, sessionId?: string): Promise<void>;
       onModelCallsChanged(listener: () => void): () => void;
       getModel(): Promise<ModelStatus>;
       getDeepSeekAccountDetails(): Promise<DeepSeekAccountDetails>;
@@ -116,7 +116,8 @@ const debug = mountHeaderMenu(document.querySelector<HTMLButtonElement>("#debug"
 debug.register({ label: "Inspect element", show: () => {
   void host.openDevTools().catch(() => { forestStatus.textContent = "Could not open Developer Tools."; });
 } });
-debug.register({ label: "Model calls", show: () => showWorkbenchTool(owner => showModelCalls(owner)) });
+debug.register({ label: "Provider traffic", show: () => showWorkbenchTool((owner, inForest) =>
+  showModelCalls(owner, undefined, "right", inForest ? forestSession : undefined)) });
 const documentationButton = document.querySelector<HTMLButtonElement>("#documentation")!;
 function activeDockOwner() {
   const owner = workbenchPanel.hidden ? homeWorkbench : workbenchPanel.querySelector<HTMLElement>(".db-workbench") ?? homeWorkbench;
@@ -167,7 +168,8 @@ const settingsButton = document.querySelector<HTMLButtonElement>("#settings")!;
 setButtonIcon(settingsButton, "settings");
 settingsButton.addEventListener("click", showSettings);
 views.register({ label: "Settings", show: showSettings });
-views.register({ label: "Model calls", show: () => showWorkbenchTool(owner => showModelCalls(owner, undefined, "right")) });
+views.register({ label: "Provider traffic", show: () => showWorkbenchTool((owner, inForest) =>
+  showModelCalls(owner, undefined, "right", inForest ? forestSession : undefined)) });
 setButtonIcon(home, "home");
 setButtonIcon(openForest, "folder-open");
 host.onFlush(async () => { await workbench?.flush?.(); });

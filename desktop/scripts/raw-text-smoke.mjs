@@ -89,7 +89,7 @@ async function checkRecursive(text) {
 
 async function openRaw(page, trigger, title) {
   await trigger.click();
-  return (await openDesktopPanel(app, () => page.getByRole("menuitem", { name: "View " + title.toLowerCase(), exact: true }).click(), "Model calls")).panel;
+  return (await openDesktopPanel(app, () => page.getByRole("menuitem", { name: "View " + title.toLowerCase(), exact: true }).click(), "Provider traffic")).panel;
 }
 
 try {
@@ -145,9 +145,9 @@ try {
       const selected = rawRequest.locator("button[data-call-id][aria-pressed='true']");
       const callId = await selected.getAttribute("data-call-id");
       await page.locator("#debug").click();
-      await page.getByRole("menuitem", { name: "Model calls", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Provider traffic", exact: true }).click();
       await rawRequest.getByText("Selected call", { exact: true }).waitFor({ state: "hidden" });
-      await rawRequest.getByRole("table", { name: "Model calls" }).getByRole("row").nth(1).waitFor();
+      await rawRequest.getByRole("table", { name: "Provider traffic" }).getByRole("row").nth(1).waitFor();
       await questions.nth(index).click();
       await page.getByRole("menuitem", { name: "View raw request", exact: true }).click();
       await rawRequest.getByText("Selected call", { exact: true }).waitFor();
