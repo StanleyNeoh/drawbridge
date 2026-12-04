@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate } from "./selected-passage.mjs";
-import { dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
+import { openDockedPanel } from "./workbench-panels.mjs";
 
 const executablePath = createRequire(import.meta.url)("electron");
 const desktop = path.resolve(import.meta.dirname, "..");
@@ -19,6 +19,7 @@ const temp = await realpath(tmpdir());
 const scratch = await mkdtemp(path.join(temp, "drawbridge-window-tabs-"));
 const forest = path.join(scratch, "Forest");
 const overflow = process.argv.includes("--tab-overflow");
+const explorerLayout = process.argv.includes("--explorer-layout");
 const overflowPdf = "Long document title with evidence, cited passages, and research workspace navigation.pdf";
 const extraPdfs = Array.from({ length: 7 }, (_, index) => `Additional evidence and context fixture ${index + 1}.pdf`);
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
@@ -230,7 +231,8 @@ try {
   await button(page, "Open forest").click();
   const tree = page.getByRole("navigation", { name: "Research forest" });
   const pdf = "two-columns.pdf", scan = "mixed-scan.pdf";
-  if (overflow) await checkOverflow(page, tree, overflowPdf);
+  if (explorerLayout) await checkExplorerLayout(page);
+  else if (overflow) await checkOverflow(page, tree, overflowPdf);
   else await checkRoundTrips(page, tree, pdf, scan);
 } catch (error) {
   console.error(await app?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), title: win.getTitle() }))));
@@ -244,6 +246,92 @@ try {
   if (path.dirname(target) === temp && path.basename(target).startsWith("drawbridge-window-tabs-")) {
     await rm(target, { recursive: true, force: true, maxRetries: 5 }).catch(error => console.warn(error.message));
   }
+}
+
+async function checkExplorerLayout(page) {
+  await resizeWindow(page, 1240, 800);
+  const explorer = group(tab(page, "File Explorer"));
+  const width = (await explorer.boundingBox()).width;
+  await button(page, "New chat").click();
+  await tab(page, "New chat").waitFor();
+  await expectWidth(explorer, width);
+  await tab(page, "New chat").press("Delete");
+  await tab(page, "New chat").waitFor({ state: "detached" });
+  await expectWidth(explorer, width);
+
+  const bounds = await explorer.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width + 140, bounds.y + bounds.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expectWidth(explorer, width + 140);
+  await button(page, "New chat").click();
+  await tab(page, "New chat").waitFor();
+  await expectWidth(explorer, width + 140);
+
+  const restore = button(page.getByRole("navigation", { name: "Collapsed windows" }), "Expand File Explorer");
+  await resizeWindow(page, 500, 660);
+  await restore.waitFor();
+  await tab(page, "File Explorer").waitFor({ state: "hidden" });
+  await resizeWindow(page, 1240, 800);
+  await expectWidth(explorer, width + 140);
+  await restore.waitFor({ state: "hidden" });
+
+  await resizeWindow(page, 500, 660);
+  await restore.click();
+  await tab(page, "File Explorer").waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.ok(await tab(page, "File Explorer").isVisible());
+  await resizeWindow(page, 510, 660);
+  await restore.waitFor();
+  await resizeWindow(page, 1240, 800);
+  await expectWidth(explorer, width + 140);
+  await button(explorer, "Collapse panel").click();
+  await resizeWindow(page, 500, 660);
+  await resizeWindow(page, 1240, 800);
+  await restore.click();
+  await expectWidth(explorer, width + 140);
+
+  const chatTab = tab(page, "New chat");
+  const start = await tab(page, "File Explorer").boundingBox();
+  const end = await group(chatTab).locator(".dv-void-container").boundingBox();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 15 });
+  await page.mouse.move(end.x + end.width / 2 + 2, end.y + end.height / 2);
+  await page.mouse.up();
+  await tab(group(chatTab), "File Explorer").waitFor();
+  await selectTab(page, "File Explorer");
+  const sharedWidth = (await group(chatTab).boundingBox()).width;
+  await resizeWindow(page, 900, 800);
+  await selectTab(page, "File Explorer");
+  assert.ok((await group(chatTab).boundingBox()).width < sharedWidth - 30);
+  await tab(page, "File Explorer").press("Control+Alt+ArrowRight");
+  await expectWidth(explorer, width + 140);
+  assert.ok((await explorer.boundingBox()).x > (await group(chatTab).boundingBox()).x);
+
+  await app.close();
+  app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden", "--user-data-dir=" + path.join(scratch, "profile")],
+    env, timeout: 15000 });
+  const reopened = await app.firstWindow();
+  await reopened.locator("#resume-forest").click();
+  const reopenedExplorer = group(tab(reopened, "File Explorer"));
+  await expectWidth(reopenedExplorer, width + 140);
+  assert.ok((await reopenedExplorer.boundingBox()).x > (await group(tab(reopened, "New chat")).boundingBox()).x);
+  console.log("Forest Explorer preserved its preferred width and dock position through neighboring groups, rail collapse, shared tabs, and reopening.");
+}
+
+async function expectWidth(windowGroup, width) {
+  await windowGroup.evaluate((node, expected) => new Promise((resolve, reject) => {
+    const deadline = performance.now() + 2500;
+    function check() {
+      const actual = node.getBoundingClientRect().width;
+      if (Math.abs(actual - expected) <= 1) resolve();
+      else if (performance.now() >= deadline) reject(new Error(`Expected a width of ${expected}px, got ${actual}px`));
+      else requestAnimationFrame(check);
+    }
+    check();
+  }), width);
 }
 
 async function checkRoundTrips(page, tree, pdf, scan) {
@@ -307,8 +395,7 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await tab(page, "This selected line").waitFor();
   await button(page, "Jump to anchor").click();
   await tab(page, pdf).and(page.locator('[aria-selected="true"]')).waitFor();
-  const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
-  await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
+  await openDockedPanel(page, () => button(page, "Documentation").click(), "Documentation");
   const source = await tab(page, "Documentation").boundingBox();
   const target = await group(tab(page, pdf)).locator(".dv-void-container").boundingBox();
   const start = { x: source.x + source.width / 2, y: source.y + source.height / 2 };

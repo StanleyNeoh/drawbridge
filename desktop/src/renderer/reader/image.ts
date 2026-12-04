@@ -38,7 +38,7 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
   box.hidden = true;
   surface.append(preview, marks, box);
   viewport.append(surface);
-  const retry = button("Retry", startLoad);
+  const retry = iconButton("Retry", "retry", startLoad);
   retry.hidden = true;
   let regionMode = false;
   let selection: ImageRegion | undefined;

@@ -20,3 +20,29 @@
 .wb-model-file-detail { overflow: auto; }
 .wb-model-file-detail dd { overflow-wrap: anywhere; }
 .wb-model-file-detail > button { align-self: flex-start; }
+
+.wb-provider-file-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.wb-provider-account {
+  overflow: auto;
+  max-height: 40%;
+}
+
+.wb-provider-account output { margin-inline-start: 0.45rem; }
+.wb-provider-account ul { margin-block: 0.4rem; }
+
+.wb-provider-upload label {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.65rem;
+}
+
+.wb-provider-upload button + button { margin-inline-start: 0.45rem; }

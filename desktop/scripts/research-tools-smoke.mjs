@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate } from "./selected-passage.mjs";
-import { checkDesktopPanelGeometry, closeDesktopPanel, detachDockedPanel, dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
+import { checkDesktopPanelGeometry, closeDockedPanel, detachDockedPanel, openDockedPanel } from "./workbench-panels.mjs";
 
 const desktop = path.resolve(import.meta.dirname, "..");
 if (process.versions.bun) {
@@ -124,14 +124,12 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await parent.locator(".wb-research-activity").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1100, 760));
-  const { page: evidencePage, panel: evidence } = await openDesktopPanel(app,
+  const { panel: evidence } = await openDockedPanel(page,
     () => article.getByRole("button", { name: "Citation 2", exact: true }).click(), "Citation evidence");
   await evidence.getByRole("table").waitFor();
   assert.equal(await evidence.getByRole("row").count(), 3);
-  await checkDesktopPanelGeometry(app, evidencePage, evidence);
-  const dockedEvidence = await dockDesktopPanel(app, page, evidencePage, evidence, "Citation evidence");
-  assert.equal(await dockedEvidence.getByRole("row").count(), 3);
-  const { page: reopenedEvidencePage, panel: reopenedEvidence } = await detachDockedPanel(app, page, dockedEvidence, "Citation evidence");
+  const { page: reopenedEvidencePage, panel: reopenedEvidence } = await detachDockedPanel(app, page, evidence, "Citation evidence");
+  await checkDesktopPanelGeometry(app, reopenedEvidencePage, reopenedEvidence);
   const evidenceClosed = reopenedEvidencePage.waitForEvent("close");
   await reopenedEvidence.getByRole("row").filter({ hasText: "of rainfall" }).getByRole("button", { name: "results.md", exact: true }).click();
   await page.waitForFunction(() => [...(CSS.highlights.get("wb-evidence-pulse") ?? [])].some(range => range.toString() === "of rainfall"));
@@ -162,10 +160,10 @@ try {
   await page.waitForFunction(expected => [...(CSS.highlights.get("wb-evidence-pulse") ?? [])].some(range => range.toString() === expected), opener);
   await page.getByRole("tab", { name: opener, exact: true }).click();
   await writeFile(path.join(forest, "results.md"), "# Results\n\nChanged since the citation.\n", "utf8");
-  const { panel: unavailable } = await openDesktopPanel(app,
+  const { panel: unavailable } = await openDockedPanel(page,
     () => article.getByRole("button", { name: "Citation 1", exact: true }).click(), "Exact location unavailable");
   await unavailable.getByText("control recorded 24 mm", { exact: true }).waitFor();
-  await closeDesktopPanel(unavailable);
+  await closeDockedPanel(unavailable);
   await page.waitForFunction(() => !CSS.highlights.has("wb-evidence-pulse"));
   const parentTab = page.getByRole("tab", { name: opener, exact: true });
   await parentTab.hover();

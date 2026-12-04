@@ -80,11 +80,11 @@ export type ProviderReply<Answer> =
 
 export interface ModelProvider {
   readonly titleInAnswer?: boolean;
-  generateLabel?(question: string, signal: AbortSignal, conversation?: ModelCallConversation): Promise<string | undefined>;
+  generateLabel?(question: string, signal: AbortSignal, conversation?: ModelCallConversation, root?: string): Promise<string | undefined>;
   answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>,
-    conversation?: ModelCallConversation): Promise<ProviderReply<ChatProviderAnswer>>;
+    conversation?: ModelCallConversation, root?: string): Promise<ProviderReply<ChatProviderAnswer>>;
   answerHosted?: ModelProvider["answer"];
   clarifyCitations?(citations: CitationClarification[], signal: AbortSignal, inspect?: Parameters<ModelProvider["answer"]>[2],
-    conversation?: ModelCallConversation): Promise<string | undefined>;
+    conversation?: ModelCallConversation, root?: string): Promise<string | undefined>;
   propose(request: MarkdownProviderRequest, signal: AbortSignal): Promise<ProviderReply<MarkdownProviderAnswer>>;
 }

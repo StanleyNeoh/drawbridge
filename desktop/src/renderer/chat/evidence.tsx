@@ -104,7 +104,7 @@ export function ResearchActivity({ history, openImage }: { history?: EvidenceHis
 
 function showEvidence(root: HTMLElement, sources: EvidenceSource[], openSource: (source: EvidenceSource) => Promise<void>,
   failure?: string) {
-  const panel = workbenchPanel(root, { title: failure ?? "Citation evidence", className: "wb-citation-window" });
+  const panel = workbenchPanel(root, { title: failure ?? "Citation evidence", className: "wb-citation-window", placement: "right" });
   const content = element("div", "wb-citation-content");
   const status = element("p", "wb-citation-status");
   status.setAttribute("role", "status");
@@ -163,7 +163,7 @@ export function AnswerEvidence({ history, text, renderAnswer, openSource, openIm
     destinations: markers.map(({ sources }) => {
       if (sources.size > 1) {
         const web = [...sources].filter(source => source.kind === "web").length;
-        return { kind: web === sources.size ? "web" : web ? "mixed" : "local", dialog: true };
+        return { kind: web === sources.size ? "web" : web ? "mixed" : "local" };
       }
       const [source] = sources;
       return source.kind === "web" ? { kind: "web", tooltip: source.url } : { kind: "local" };

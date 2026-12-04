@@ -72,10 +72,7 @@ export function deepSeekWebResearch(transport: DeepSeekTransport,
       throw new Error("Could not connect to DeepSeek web research.");
     }
     check();
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => undefined);
-      throw new Error(statusErrors[response.status] ?? "DeepSeek web research is unavailable.");
-    }
+    if (!response.ok) throw new Error(statusErrors[response.status] ?? "DeepSeek web research is unavailable.");
     const data = await readBody(response, signal).catch(error => { check(); throw error; });
     check();
     const parsed = schema.safeParse(data);

@@ -59,7 +59,7 @@ export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
   private readonly labels = new Map<UUID, { controller: AbortController; done: Promise<void> }>();
   constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider(),
-    private readonly recognizeImage?: RecognizeImage) {}
+    private readonly recognizeImage?: RecognizeImage, private readonly root?: string) {}
 
   async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope,
     modelFile?: import("../../shared/model-files").ModelFileReference, markdownApproval?: string) {
@@ -154,7 +154,8 @@ export class ForestJobs {
     const done = (async () => {
       let generated: string | undefined;
       try {
-        const reply = await generate.call(this.provider, chat.turns[0].question.text, controller.signal, { id: chat.id, label: chatTitle(chat) });
+        const reply = await generate.call(this.provider, chat.turns[0].question.text, controller.signal,
+          { id: chat.id, label: chatTitle(chat) }, this.root);
         generated = cleanTitle(reply);
       } catch { /* The saved first question already supplies a label. */ }
       await this.store.updateChat(chat.id, old => {
@@ -266,7 +267,7 @@ export class ForestJobs {
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
       const local = reply.answer.research
         ? await resolveLocalCitations(text, reply.answer.research.localCitations, research.history.sources, messages,
-          clarify && (input => clarify(input, job.controller.signal, inspect, { id: chat.id, label: chatTitle(running) })), async anchor => {
+          clarify && (input => clarify(input, job.controller.signal, inspect, { id: chat.id, label: chatTitle(running) }, this.root)), async anchor => {
             job.controller.signal.throwIfAborted();
             const id = anchor.source.resourceId;
             let revision = checkedRevisions.get(id);
@@ -319,7 +320,7 @@ export class ForestJobs {
         ...request,
         ...(round > 0 && { includeTitle: false }),
         ...(research.history.skipped.length ? { contextStatus: research.history.skipped } : {}),
-      }, signal, inspect, origin);
+      }, signal, inspect, origin, this.root);
       if (reply.status !== "completed") return reply;
       if (!round) title = reply.answer.title;
       if (reply.answer.web) {

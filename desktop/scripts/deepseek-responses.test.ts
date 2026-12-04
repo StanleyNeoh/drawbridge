@@ -39,69 +39,48 @@ function response(text: string, fields: Record<string, unknown> = {}) {
   return new Response("data: " + JSON.stringify(terminal) + "\n\n", { headers: { "Content-Type": "text/event-stream" } });
 }
 
-test("explicit Flash Responses persists and sends correct text, image and uploaded file blocks", async () => {
-  const profile = await mkdtemp(path.join(tmpdir(), "drawbridge-explicit-responses-"));
-  try {
-    const snapshots: ChatRequestSnapshot[] = [];
-    let pathCalls: string[] = [];
-    const transport = async (url: string, init: RequestInit) => {
-      const endpoint = new URL(url);
-      expect(endpoint.origin).toBe("https://api.deepseek.com");
-      expect(init.redirect).toBe("error");
-      expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-responses-key");
-      pathCalls.push(endpoint.pathname);
-      if (endpoint.pathname.startsWith("/files/")) {
-        const id = endpoint.pathname.split("/").at(-1);
-        const image = id === "file-api-image";
-        return Response.json({
-          id, object: "file", filename: image ? "diagram.png" : "notes.pdf", bytes: 30,
-          created_at: 1_796_313_600, purpose: image ? "user_data" : "text_recognition",
-        });
-      }
-      if (endpoint.pathname === "/chat/completions")
-        return Response.json({ choices: [{ finish_reason: "stop", message: {
-          content: '{"answerMarkdown":"Default answer.","toolCalls":[],"localCitations":[]}',
-        } }] });
-      expect(endpoint.pathname).toBe("/responses");
-      const body = JSON.parse(String(init.body));
-      expect(body).toMatchObject({ stream: true, title: { enabled: true }, text: { format: { type: "json_object" } }, input: [
-        { role: "user", content: [{ type: "input_text", text: "<focus>Selected image (region)</focus>" }, { type: "input_image", image_url: dataUrl }] },
-        { role: "user", content: [{ type: "input_text", text: "PDF page 2 (scan)" }, { type: "input_image", image_url: dataUrl }] },
-        { role: "user", content: [{ type: "input_image", file_id: "file-api-image" }, { type: "input_text", text: "Use the uploaded figure." }] },
-        { role: "assistant", content: "I can compare those sources." },
-        { role: "user", content: [{ type: "input_file", file_id: "file-api-document" }, { type: "input_text", text: "Use the source document." }] },
-      ] });
-      expect(body.messages).toBeUndefined();
-      expect(body.stream_options).toBeUndefined();
-      expect(body.tools).toBeUndefined();
-      return response('{"answerMarkdown":"Combined answer.","toolCalls":[],"localCitations":[]}', {
-        title: "Responses title",
-        usage: { input_tokens: 15, input_tokens_details: { cached_tokens: 5 }, output_tokens: 4 },
-        fixtureEcho: dataUrl,
-      });
-    };
-    const model = modelSettings(profile, new MockProvider(), storage, transport);
-    expect(() => model.configure("deepseek-flash", "fixture-responses-key", false, "invalid")).toThrow("Invalid model");
-    model.configure("deepseek-flash", "fixture-responses-key", false, "responses", true);
-    const reopened = modelSettings(profile, new MockProvider(), storage, transport);
-    expect(reopened.status()).toMatchObject({ protocol: "responses", clientContext: true });
-    const signal = new AbortController().signal;
-    expect(await reopened.provider.answer(request, signal, async snapshot => { snapshots.push(snapshot); })).toMatchObject({
-      status: "completed", answer: { text: "Combined answer.", title: "Responses title" },
+test("the Flash Responses adapter sends correct text, image and uploaded file blocks", async () => {
+  const snapshots: ChatRequestSnapshot[] = [];
+  const pathCalls: string[] = [];
+  const transport = async (url: string, init: RequestInit) => {
+    const endpoint = new URL(url);
+    expect(endpoint.origin).toBe("https://api.deepseek.com");
+    expect(init.redirect).toBe("error");
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-responses-key");
+    pathCalls.push(endpoint.pathname);
+    expect(endpoint.pathname).toBe("/responses");
+    const body = JSON.parse(String(init.body));
+    expect(body).toMatchObject({ stream: true, title: { enabled: true }, text: { format: { type: "json_object" } }, input: [
+      { role: "user", content: [{ type: "input_text", text: "<focus>Selected image (region)</focus>" }, { type: "input_image", image_url: dataUrl }] },
+      { role: "user", content: [{ type: "input_text", text: "PDF page 2 (scan)" }, { type: "input_image", image_url: dataUrl }] },
+      { role: "user", content: [{ type: "input_image", file_id: "file-api-image" }, { type: "input_text", text: "Use the uploaded figure." }] },
+      { role: "assistant", content: "I can compare those sources." },
+      { role: "user", content: [{ type: "input_file", file_id: "file-api-document" }, { type: "input_text", text: "Use the source document." }] },
+    ] });
+    expect(body.messages).toBeUndefined();
+    expect(body.stream_options).toBeUndefined();
+    expect(body.tools).toBeUndefined();
+    return response('{"answerMarkdown":"Combined answer.","toolCalls":[],"localCitations":[]}', {
+      title: "Responses title",
+      usage: { input_tokens: 15, input_tokens_details: { cached_tokens: 5 }, output_tokens: 4 },
+      fixtureEcho: dataUrl,
     });
-    expect(pathCalls).toEqual(["/files/file-api-image", "/files/file-api-document", "/responses"]);
-    expect(snapshots.map(snapshot => snapshot.endpoint)).toEqual(["responses", "responses"]);
-    expect(JSON.stringify(snapshots)).not.toMatch(/data:image|fixture-responses-key|latest_reminder/);
-    expect(JSON.parse(snapshots.at(-1)?.response ?? "")).toMatchObject({
-      fixtureEcho: "[image omitted]", usage: { input_tokens_details: { cached_tokens: 5 } },
-    });
-    reopened.configure("deepseek-flash", "", false, "openai");
-    expect(reopened.status().protocol).toBeUndefined();
-    pathCalls = [];
-    expect(await reopened.provider.answer({ messages: [{ role: "user", text: "Default." }], evidence: [] }, signal))
-      .toMatchObject({ status: "completed", answer: { text: "Default answer." } });
-    expect(pathCalls).toEqual(["/chat/completions"]);
-  } finally { await rm(profile, { recursive: true, force: true }); }
+  };
+  const messages = request.messages.map(message => message.modelFile ? {
+    ...message, modelFile: { ...message.modelFile, content: message.modelFile.id === "file-api-image" ? "image" as const : "document" as const },
+  } : message);
+  expect(await answerDeepSeek({ ...request, messages }, new AbortController().signal, {
+    model: "deepseek-flash", readKey: storage.decryptString, structured: true, responses: true, transport,
+    inspect: async snapshot => { snapshots.push(snapshot); },
+  })).toMatchObject({
+    status: "completed", answer: { text: "Combined answer.", title: "Responses title" },
+  });
+  expect(pathCalls).toEqual(["/responses"]);
+  expect(snapshots.map(snapshot => snapshot.endpoint)).toEqual(["responses", "responses"]);
+  expect(JSON.stringify(snapshots)).not.toMatch(/data:image|fixture-responses-key|latest_reminder/);
+  expect(JSON.parse(snapshots.at(-1)?.response ?? "")).toMatchObject({
+    fixtureEcho: "[image omitted]", usage: { input_tokens_details: { cached_tokens: 5 } },
+  });
 });
 
 test("hosted Flash Responses preserves terminal citations and only replays compatible signed results", async () => {
@@ -146,7 +125,7 @@ test("hosted Flash Responses preserves terminal citations and only replays compa
     } });
 });
 
-test("switching protocols aborts in-flight explicit Responses", async () => {
+test("clearing the API key cancels an in-flight Conversation request", async () => {
   const profile = await mkdtemp(path.join(tmpdir(), "drawbridge-responses-protocol-switch-"));
   try {
     let send: (value: Response) => void = () => {};
@@ -155,9 +134,9 @@ test("switching protocols aborts in-flight explicit Responses", async () => {
       active = options.signal;
       return new Promise(resolve => { send = resolve; });
     });
-    model.configure("deepseek-flash", "fixture-responses-key", false, "responses");
+    model.configure("deepseek-flash", "fixture-responses-key");
     const answer = model.provider.answer({ messages: [{ role: "user", text: "Start" }], evidence: [] }, new AbortController().signal);
-    model.configure("deepseek-flash", "", false, "messages");
+    model.clearKey("deepseek");
     expect(active?.aborted).toBe(true);
     send(response('{"answerMarkdown":"Stale answer.","toolCalls":[],"localCitations":[]}'));
     expect(await answer).toEqual({ status: "canceled" });

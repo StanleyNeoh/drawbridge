@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate, selectScannedChart } from "./selected-passage.mjs";
-import { checkDesktopPanelGeometry, closeDesktopPanel, detachDockedPanel, dockDesktopPanel, explorerPanel, openDesktopPanel, panelGroup } from "./workbench-panels.mjs";
+import { checkDesktopPanelGeometry, closeDesktopPanel, closeDockedPanel, detachDockedPanel, dockDesktopPanel, explorerPanel, openDesktopPanel, openDockedPanel, panelGroup } from "./workbench-panels.mjs";
 
 const temp = realpathSync(tmpdir());
 const profile = mkdtempSync(path.join(temp, "drawbridge-reader-"));
@@ -279,7 +279,7 @@ async function verifyToolSettings(page) {
 }
 
 async function verifyDocumentation(page) {
-  const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
+  const docs = await openDockedPanel(page, () => button(page, "Documentation").click(), "Documentation");
   const navigation = docs.panel.getByRole("navigation", { name: "Documentation pages" });
   const search = navigation.getByRole("searchbox", { name: "Search documentation" });
   const tools = navigation.getByRole("region", { name: "Tools", exact: true });
@@ -312,10 +312,9 @@ async function verifyDocumentation(page) {
 
   await button(page, "Views").click();
   await page.getByRole("menuitem", { name: "Documentation", exact: true }).click();
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 2);
-  const docked = await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
-  assert.equal(await docked.getByRole("article").getByRole("heading").first().textContent(), labels.at(-1));
-  await button(panelGroup(docked), "Close").click();
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+  assert.equal(await docs.panel.getByRole("article").getByRole("heading").first().textContent(), labels.at(-1));
+  await closeDockedPanel(docs.panel);
 
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   for (const [label, schema] of schemas) {
@@ -327,10 +326,10 @@ async function verifyDocumentation(page) {
       if (await candidate.isVisible()) { info = candidate; break; }
     }
     assert.ok(info, `Missing Settings information button for ${label}`);
-    const opened = await openDesktopPanel(app, () => info.click(), "Documentation");
+    const opened = await openDockedPanel(page, () => info.click(), "Documentation");
     await opened.panel.getByRole("article").getByRole("heading", { name: label, exact: true }).waitFor();
     assert.deepEqual(await rawSchema(opened.panel), schema);
-    await closeDesktopPanel(opened.panel);
+    await closeDockedPanel(opened.panel);
   }
 }
 async function verifyIconTooltips(page) {
@@ -634,14 +633,14 @@ async function verifyPanelCollapse(page) {
   await input.press("Enter");
   await button(page, "Question options").click();
   const raw = await openDesktopPanel(app,
-    () => page.getByRole("menuitem", { name: "View raw request", exact: true }).click(), "Model calls");
+    () => page.getByRole("menuitem", { name: "View raw request", exact: true }).click(), "Provider traffic");
   await button(panelGroup(raw.panel), "Collapse panel").click();
   await button(raw.page, "Expand panel").click();
-  const docked = await dockDesktopPanel(app, page, raw.page, raw.panel, "Model calls");
+  const docked = await dockDesktopPanel(app, page, raw.page, raw.panel, "Provider traffic");
   await button(docked, "Raw JSON").click();
   const source = await docked.locator(".wb-verbatim").textContent();
   await button(panelGroup(docked), "Collapse panel").click();
-  await button(rail, "Expand Model calls").click();
+  await button(rail, "Expand Provider traffic").click();
   await button(docked, "Structured JSON").waitFor();
   assert.equal(await docked.locator(".wb-verbatim").textContent(), source);
 }
@@ -681,10 +680,9 @@ try {
   const pdfDeletion = process.argv.includes("--pdf-deletion") ? seedPdfDeletion() : undefined;
   let page = await launch();
   if (process.argv.includes("--documentation")) {
-    const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
+    const docs = await openDockedPanel(page, () => button(page, "Documentation").click(), "Documentation");
     await docs.panel.getByRole("heading", { name: "Install and open Drawbridge", exact: true }).waitFor();
-    const docked = await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
-    await button(panelGroup(docked), "Close").click();
+    await closeDockedPanel(docs.panel);
   }
   await app.evaluate(({dialog}, root) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[root]}); }, folder);
   await button(page,"Open forest").click();
@@ -728,6 +726,19 @@ try {
     const settingsButton = button(page, "Settings");
     assert.equal((await settingsButton.textContent()).trim(), "");
     await button(page, "mixed-scan.pdf").click();
+    const reader = page.getByRole("tabpanel", { name: "mixed-scan.pdf", exact: true });
+    const readerBounds = await panelGroup(reader).boundingBox();
+    const views = button(page, "Views");
+    await views.press("Enter");
+    const firstView = page.getByRole("menuitem").first();
+    await firstView.waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches("#views-menu [role=menuitem]"));
+    await page.keyboard.press("End");
+    assert.equal(await page.getByRole("menuitem").last().evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await firstView.waitFor({ state: "hidden" });
+    assert.equal(await views.evaluate(node => node === document.activeElement), true);
+    assert.deepEqual(await panelGroup(reader).boundingBox(), readerBounds);
     await settingsButton.press("Enter");
     const settingsPanel = page.getByRole("tabpanel", { name: "Settings", exact: true });
     await panelGroup(settingsPanel).getByRole("tab", { name: "mixed-scan.pdf", exact: true }).waitFor();

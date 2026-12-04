@@ -118,6 +118,7 @@ interface ConversationOptions {
     ancestors: ChatSummary[];
   };
   openedAt: number;
+  sessionId: string;
   openModelCalls(selection: ModelCallSelection): void;
   branch?(anchor: ChatTextAnchorV1): void;
   explain?(anchor:ChatTextAnchorV1, question:string): Promise<void>;
@@ -470,7 +471,7 @@ export function createConversation(options: ConversationOptions) {
       const seen = new Set<string>();
       let after: string | undefined;
       do {
-        const page = await host.listModelFiles(account.revision, { after, order: "desc", limit: 100 });
+        const page = await host.listConversationModelFiles(options.sessionId, account.revision, { after, order: "desc", limit: 100 });
         if (disposed || picker !== dialog) return;
         for (const file of page.files) {
           if (files.has(file.id)) continue;

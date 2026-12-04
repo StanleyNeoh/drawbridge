@@ -83,7 +83,7 @@ async function checkConversationFilter(page) {
   const second = await startConversation(page, "beta");
   assert.equal(await first.tab.count(), 1);
   assert.equal(await second.tab.count(), 1);
-  const history = await page.evaluate(() => window.drawbridge.listModelCalls());
+  const history = await page.evaluate(async () => window.drawbridge.listModelCalls((await window.drawbridge.restoreForest()).sessionId));
 
   async function checkRows(inspector, conversation) {
     await inspector.locator(".wb-model-scope").getByText(conversation.label, { exact: true }).waitFor();
@@ -96,7 +96,7 @@ async function checkConversationFilter(page) {
     assert.deepEqual(await rows.evaluateAll(buttons => buttons.map(button => button.dataset.callId)), expected.map(call => call.id));
   }
 
-  const model = await openDesktopPanel(app, () => control(second.pane, "Debug").press("Enter"), "Model calls");
+  const model = await openDesktopPanel(app, () => control(second.pane, "Debug").press("Enter"), "Provider traffic");
   const detached = await app.browserWindow(model.page);
   await verifyDevTools(detached, () => pressF11(detached));
   await checkRows(model.panel, second);
@@ -109,8 +109,8 @@ async function checkConversationFilter(page) {
   await first.tab.locator(".dv-default-tab-action").click();
   await first.tab.waitFor({ state: "detached" });
   await page.getByRole("navigation", { name: "Research forest" }).getByRole("button", { name: first.label, exact: true }).click();
-  const reopened = await openDesktopPanel(app, () => control(first.pane, "Debug").click(), "Model calls");
-  await reopened.panel.getByText("No model calls.", { exact: true }).waitFor();
+  const reopened = await openDesktopPanel(app, () => control(first.pane, "Debug").click(), "Provider traffic");
+  await reopened.panel.getByText("No Provider traffic.", { exact: true }).waitFor();
   const firstId = history.find(call => call.conversation?.label === first.question)?.conversation.id;
   assert.ok(firstId);
   const entry = await page.evaluate(async id => {
@@ -145,49 +145,51 @@ try {
   await page.getByRole("region", { name: "Workbench", exact: true }).waitFor();
   const result = await page.evaluate(async () => {
     const session = await window.drawbridge.restoreForest();
-    await window.drawbridge.clearModelCalls();
+    await window.drawbridge.clearModelCalls("forest", session.sessionId);
     const seen = [];
-    for (let n = 0; n <= 100; n++) {
+    for (let n = 0; n < 30; n++) {
       await window.drawbridge.complete(session.sessionId, `Suggestion ${n}`);
-      seen.push((await window.drawbridge.listModelCalls())[0].id);
+      seen.push((await window.drawbridge.listModelCalls(session.sessionId))[0].id);
     }
-    const history = await window.drawbridge.listModelCalls();
-    return { actual: history.map(call => call.id), expected: seen.slice(1).reverse(),
+    const history = await window.drawbridge.listModelCalls(session.sessionId);
+    return { actual: history.map(call => call.id), expected: seen.reverse(),
       oldest: history.filter(call => call.startedAt === history.at(-1).startedAt).map(call => call.id),
-      evicted: await window.drawbridge.readModelCall(seen[0]) };
+      oldestRecord: await window.drawbridge.readModelCall(history.at(-1).id, session.sessionId, "forest") };
   });
-  assert.equal(result.actual.length, 100);
+  assert.equal(result.actual.length, 30);
   assert.deepEqual(result.actual, result.expected);
-  assert.equal(result.evicted, undefined);
+  assert.ok(result.oldestRecord);
   await control(page, "Views").click();
-  await page.getByRole("menuitem", { name: "Model calls", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Provider traffic", exact: true }).click();
   await main.evaluate(window => window.setContentSize(800, 600));
   await page.waitForFunction(() => innerWidth <= 810);
-  const modelCalls = page.getByRole("tabpanel", { name: "Model calls", exact: true });
-  const table = modelCalls.getByRole("table", { name: "Model calls", exact: true });
+  const modelCalls = page.getByRole("tabpanel", { name: "Provider traffic", exact: true });
+  const table = modelCalls.getByRole("table", { name: "Provider traffic", exact: true });
   const rowButtons = table.locator("button[data-call-id]");
   await rowButtons.nth(24).waitFor();
   assert.equal(await rowButtons.count(), 25);
   assert.equal(await rowButtons.first().getAttribute("data-call-id"), result.expected[0]);
   await control(modelCalls, "Next").press("Enter");
-  await modelCalls.getByText("Page 2 of 4", { exact: true }).waitFor();
+  await modelCalls.getByText("Page 2 of 2", { exact: true }).waitFor();
   assert.equal(await rowButtons.first().getAttribute("data-call-id"), result.expected[25]);
-  const filter = modelCalls.getByRole("searchbox", { name: "Filter calls" });
+  const filter = modelCalls.getByRole("searchbox", { name: "Search Provider traffic" });
   await filter.fill("DeepSeek");
-  await modelCalls.getByText("No matching calls.", { exact: true }).waitFor();
+  await modelCalls.getByText("No matching requests.", { exact: true }).waitFor();
   await filter.fill("Local mock");
   await control(modelCalls, "Filters").press("Space");
-  const destination = table.getByRole("searchbox", { name: "Filter Destination" });
+  const destination = table.getByRole("searchbox", { name: "Filter Provider", exact: true });
   await destination.fill("Other provider");
-  await modelCalls.getByText("No matching calls.", { exact: true }).waitFor();
+  await modelCalls.getByText("No matching requests.", { exact: true }).waitFor();
   await destination.fill("mock");
   const time = table.getByRole("columnheader", { name: "Time" });
   await time.getByRole("button").press("Enter");
   if (await time.getAttribute("aria-sort") === "descending") await time.getByRole("button").press("Enter");
   assert.equal(await time.getAttribute("aria-sort"), "ascending");
   assert.ok(result.oldest.includes(await rowButtons.first().getAttribute("data-call-id")));
-  await rowButtons.nth(1).press("Enter");
-  const detail = page.getByRole("tabpanel", { name: "Model call details", exact: true });
+  const inspectedId = await rowButtons.nth(1).getAttribute("data-call-id");
+  const inspectedRow = rowButtons.nth(1).locator("xpath=ancestor::tr");
+  await inspectedRow.getByText(inspectedId, { exact: true }).click();
+  const detail = page.getByRole("tabpanel", { name: "Provider traffic details", exact: true });
   await detail.waitFor();
   const listBox = await panelGroup(modelCalls).boundingBox();
   const detailBox = await panelGroup(detail).boundingBox();
@@ -200,14 +202,27 @@ try {
   await detail.getByRole("group", { name: "Payload JSON" }).waitFor();
   await control(detail, "Response").press("Space");
   await detail.getByText("This follows from the source evidence.", { exact: true }).waitFor();
-  await control(modelCalls, "Clear").click();
-  await modelCalls.getByText("No model calls.", { exact: true }).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.drawbridge.listModelCalls()), []);
-  await detail.waitFor({ state: "detached" });
-  await control(modelCalls, "Clear").press("Escape");
+  await modelCalls.getByRole("searchbox", { name: "Search Provider traffic" }).fill("");
+  await destination.fill("");
+  await rowButtons.nth(2).press("Enter");
+  const detailTabs = page.getByRole("tab", { name: "Provider traffic details", exact: true });
+  assert.equal(await detailTabs.count(), 2);
+  await rowButtons.nth(2).press("Enter");
+  assert.equal(await detailTabs.count(), 2);
+  await panelGroup(modelCalls).getByRole("button", { name: "Close", exact: true }).click();
+  assert.equal(await detailTabs.count(), 2);
+  await control(page, "Views").click();
+  await page.getByRole("menuitem", { name: "Provider traffic", exact: true }).click();
+  await control(modelCalls, "Clear Forest history").click();
+  const confirmation = modelCalls.getByRole("dialog", { name: "Clear Forest history" });
+  await control(confirmation, "Clear Forest history").click();
+  await modelCalls.getByText("No Provider traffic.", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(async () => window.drawbridge.listModelCalls((await window.drawbridge.restoreForest()).sessionId)), []);
+  await detailTabs.first().waitFor({ state: "detached" });
+  await control(modelCalls, "Clear Forest history").press("Escape");
   await modelCalls.waitFor({ state: "detached" });
   await checkConversationFilter(page);
-  console.log("Debug menu and F11 reached Elements, Network, and Console. Views opened the shared Model calls table with search, filters, sorting, pagination, and docked details.");
+  console.log("Debug menu and F11 reached Elements, Network, and Console. Views opened the shared Provider traffic table with search, filters, sorting, pagination, and docked details.");
   console.log("Conversation Debug isolated two open conversations, included their label calls, and excluded earlier calls after reopening a tab.");
 } finally {
   if (app) {

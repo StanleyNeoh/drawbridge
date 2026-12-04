@@ -39,8 +39,9 @@ export interface ModelFileUpload {
 export interface ModelFilesApi {
   getModelFilesAccount(): Promise<ModelFilesAccount>;
   onModelFilesAccountChanged(listener: () => void): () => void;
-  listModelFiles(revision: number, query?: ModelFilesQuery): Promise<ModelFilesPage>;
-  readModelFile(revision: number, id: string): Promise<ModelFile>;
-  uploadModelFile(revision: number, options: ModelFileUpload): Promise<ModelFile | null>;
-  deleteModelFile(revision: number, id: string): Promise<void>;
+  listModelFiles(revision: number, query?: ModelFilesQuery, sessionId?: string): Promise<ModelFilesPage>;
+  listConversationModelFiles(sessionId: string, revision: number, query?: ModelFilesQuery): Promise<ModelFilesPage>;
+  readModelFile(revision: number, id: string, sessionId?: string): Promise<ModelFile>;
+  uploadModelFile(revision: number, options: ModelFileUpload, sessionId?: string): Promise<ModelFile | null>;
+  deleteModelFile(revision: number, id: string, sessionId?: string): Promise<void>;
 }

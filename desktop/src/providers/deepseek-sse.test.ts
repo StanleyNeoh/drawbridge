@@ -41,13 +41,14 @@ test("a text-only model receives the readable PDF pages and reports omitted page
 
 test("assembles a fragmented Chat Completions stream with UTF-8, a native title and final usage", async () => {
   const stream = frames([
-    { choices: [{ delta: { content: "Résumé " } }] },
+    { id: "chatcmpl-fixture", choices: [{ delta: { content: "Résumé " } }] },
     { choices: [{ delta: { content: "🌿" } }] },
     { choices: [{ delta: { title: "Title" }, finish_reason: "stop" }] },
     { choices: [], usage: { prompt_tokens: 2, completion_tokens: 5 } },
     "[DONE]",
   ]);
   expect(JSON.parse(await openAIStream(stream, "chat/completions", signal()))).toEqual({
+    id: "chatcmpl-fixture",
     choices: [{ message: { content: "Résumé 🌿", title: "Title" }, finish_reason: "stop" }],
     usage: { prompt_tokens: 2, completion_tokens: 5 },
   });

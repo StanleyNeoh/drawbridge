@@ -2,7 +2,7 @@ import { visiblePassageText, type DeletionTarget, type NoteRecordV1, type Passag
 import type { ChatSummary } from "../../shared/chat-summary";
 import { markdownWithAnchorLabels } from "../../shared/markdown-anchors";
 import { chatTitle, type ForestSession } from "../chat/conversation";
-import { button, element, labelIconButton } from "./elements";
+import { button, element, iconButton, labelIconButton, setButtonIcon } from "./elements";
 import { contextKey } from "./context-menu";
 
 export type ExplorerTarget = DeletionTarget | { kind: "file"; path: string; id?: string; note?: NoteRecordV1; anchor?: PassageAnchorV1 }
@@ -71,11 +71,11 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     head.append(item);
     if (!children.childElementCount) { parent.append(head); return; }
     const group = element("div", "wb-tree-node");
-    const toggle = button("", () => { children.hidden = !children.hidden; updateToggle(); }, "wb-node-toggle");
+    const toggle = iconButton("Expand", "next", () => { children.hidden = !children.hidden; updateToggle(); }, "wb-node-toggle");
     function updateToggle() {
       toggle.setAttribute("aria-expanded", String(!children.hidden));
       labelIconButton(toggle, (children.hidden ? "Expand " : "Collapse ") + item.getAttribute("aria-label"));
-      toggle.textContent = children.hidden ? "▸" : "▾";
+      setButtonIcon(toggle, children.hidden ? "next" : "chevron-down");
     }
     children.classList.add("wb-node-children");
     children.dataset.path = id;

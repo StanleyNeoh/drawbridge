@@ -11,7 +11,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   const history = new ModelCallHistory(() => {
     const window = getWindow();
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("model-calls:changed");
-  });
+  }, profile);
   const model = modelSettings(profile, new MockProvider(), safeStorage, undefined, history);
   let active;
   let opening = false;
@@ -50,12 +50,13 @@ function registerForestHandlers(profile, getWindow, trusted) {
         const recognizeImage = async (bytes, name, signal) => {
           const account = model.filesAccount();
           if (!account.hasKey) throw new Error("Add a DeepSeek API key in Settings.");
-          const result = await model.media(account.revision, { kind: "ocr" }, signal, { bytes, name });
+          const result = await model.media(account.revision, { kind: "ocr" }, signal, { bytes, name }, root);
           return result.text;
         };
-        services = { store, jobs: new ForestJobs(store, model.provider, recognizeImage), discovery: new DiscoveryService(store),
-          webResearch: new WebResearch(root, model.webResearch, () => model.filesAccount().revision), proposals: new Map(), lock };
+        services = { store, jobs: new ForestJobs(store, model.provider, recognizeImage, root), discovery: new DiscoveryService(store),
+          webResearch: new WebResearch(root, model.webResearch(root), () => model.filesAccount().revision), proposals: new Map(), lock };
         await services.jobs.recoverInterrupted();
+        await history.recover(root, async () => (await store.snapshot()).chats).catch(() => console.warn("Could not recover Provider traffic"));
         stores.set(root, services);
       } catch (error) { lock.close(); throw error; }
     }
@@ -123,9 +124,28 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   bound("refresh", describe);
   handle("get-model", model.status);
-  handle("model-calls", () => history.list());
-  handle("model-call", id => typeof id === "string" ? history.read(id) : undefined);
-  handle("clear-model-calls", () => history.clear());
+  function trafficRoot(sessionId) {
+    if (sessionId === undefined) return;
+    if (!active || active.sessionId !== sessionId) throw new Error("Forest is no longer active");
+    return active.root;
+  }
+  handle("model-calls", async sessionId => {
+    const root = trafficRoot(sessionId);
+    const [app, forest] = await Promise.all([history.list(), root ? history.list(root) : []]);
+    return [...forest, ...app].sort((a, b) => b.startedAt - a.startedAt);
+  });
+  handle("model-call", (id, sessionId, scope) => {
+    if (typeof id !== "string") return;
+    if (scope === "app") return history.read(id);
+    const root = trafficRoot(sessionId);
+    if (scope === "forest" && root) return history.read(id, root);
+  });
+  handle("clear-model-calls", (scope, sessionId) => {
+    if (scope === "app") return history.clear();
+    const root = trafficRoot(sessionId);
+    if (scope !== "forest" || !root) throw new Error("Choose the Forest history to clear");
+    return history.clear(root);
+  });
   function updateModel(change) {
     return (...args) => {
       const { revision } = model.filesAccount();
@@ -140,7 +160,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   handle("set-model", updateModel(model.configure));
   handle("clear-model-key", updateModel(model.clearKey));
   handle("model-files-account", model.filesAccount);
-  handle("deepseek-account-details", model.accountDetails);
+  handle("deepseek-account-details", sessionId => model.accountDetails(trafficRoot(sessionId)));
   const mediaKey = (forest, id) => {
     if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid media request");
     return forest.sessionId + ":" + id;
@@ -171,21 +191,25 @@ function registerForestHandlers(profile, getWindow, trusted) {
       }
       if (active !== current) throw new Error("Forest is no longer active");
       controller.signal.throwIfAborted();
-      return await model.media(account.revision, request, controller.signal, source);
+      return await model.media(account.revision, request, controller.signal, source, current.root);
     } finally { mediaJobs.delete(key); }
   });
   bound("cancel-deepseek-media", (current, id) => mediaJobs.get(mediaKey(current, id))?.abort());
   bound("save-media-markdown", (current, path, text) => current.store.createMarkdown(path, text));
-  handle("model-files", model.files.list);
-  handle("model-file", model.files.read);
-  handle("delete-model-file", model.files.remove);
-  handle("upload-model-file", (revision, options) => model.files.upload(revision, options, async () => {
-    const choice = await dialog.showOpenDialog(getWindow(), {
-      title: "Upload a file to DeepSeek", buttonLabel: "Upload", properties: ["openFile"],
-    });
-    return choice.canceled ? undefined : choice.filePaths[0];
-  }));
-  bound("complete", (_current, ...args) => model.complete(...args));
+  handle("model-files", (revision, query, sessionId) => model.files.list(revision, query, trafficRoot(sessionId)));
+  bound("conversation-model-files", (current, revision, query) => model.files.listForAttachment(revision, query, current.root));
+  handle("model-file", (revision, id, sessionId) => model.files.read(revision, id, trafficRoot(sessionId)));
+  handle("delete-model-file", (revision, id, sessionId) => model.files.remove(revision, id, trafficRoot(sessionId)));
+  handle("upload-model-file", (revision, options, sessionId) => {
+    const root = trafficRoot(sessionId);
+    return model.files.upload(revision, options, async () => {
+      const choice = await dialog.showOpenDialog(getWindow(), {
+        title: "Upload a file to DeepSeek", buttonLabel: "Upload", properties: ["openFile"],
+      });
+      return choice.canceled ? undefined : choice.filePaths[0];
+    }, root);
+  });
+  bound("complete", (current, prefix, suffix) => model.complete(prefix, suffix, current.root));
   bound("resource", (current, id) => current.store.readResource(id));
   bound("resolve-node-path", (current, path) => current.store.resolveNodePath(path));
   bound("resolve-markdown-redirect", (current, path) => current.store.resolveMarkdownRedirect(path));
@@ -233,10 +257,10 @@ function registerForestHandlers(profile, getWindow, trusted) {
       const { resource, content } = await current.store.readResource(id);
       controller.signal.throwIfAborted();
       if (typeof content !== "string" || resource.revision !== revision) throw new Error("File changed. Reopen the current version before requesting edits.");
-      const reply = await model.provider.propose({
+      const reply = await model.propose({
         document: { revision, text: content, relativePath: resource.relativePath },
         selection: markdownSelection(content, selection), messages: [{ role: "user", text: instruction }],
-      }, controller.signal);
+      }, controller.signal, current.root);
       controller.signal.throwIfAborted();
       if (reply.status !== "completed") throw new Error("Edit request failed.");
       return await prepareMarkdownTask(current.store, resource, reply.answer, controller.signal);
@@ -245,7 +269,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   bound("review-markdown-edit", (current, ...args) => current.store.reviewMarkdownEdit(...args));
   bound("cancel-proposal", (current, requestId) => current.proposals.get(requestId)?.abort());
   bound("ask", async (current, id, question, chatId, scope, modelFileId, markdownApproval) => {
-    const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId);
+    const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId, current.root);
     return current.jobs.ask(id, question, chatId, scope, file, markdownApproval);
   });
   bound("research-settings", async (current, tree, patch, revoke) => {
@@ -317,14 +341,15 @@ function registerForestHandlers(profile, getWindow, trusted) {
     writeProfile(current.layout, layout);
   });
   return {
-    hasActiveJobs: () => mediaJobs.size > 0 || Array.from(stores.values()).some(entry => entry.jobs.activeAnswers || entry.proposals.size || entry.webResearch.activeCount),
+    hasActiveJobs: () => history.activeCount > 0 || mediaJobs.size > 0 || Array.from(stores.values()).some(entry => entry.jobs.activeAnswers || entry.proposals.size || entry.webResearch.activeCount),
     cancelAll: () => {
       for (const request of mediaJobs.values()) request.abort();
-      return Promise.all(Array.from(stores.values(), entry => {
-      for (const controller of entry.proposals.values()) controller.abort();
-      entry.webResearch.cancelAll();
-      return entry.jobs.cancelAll();
-      }));
+      const jobs = Array.from(stores.values(), entry => {
+        for (const controller of entry.proposals.values()) controller.abort();
+        entry.webResearch.cancelAll();
+        return entry.jobs.cancelAll();
+      });
+      return Promise.all([history.cancelAll(), ...jobs]);
     },
   };
 }

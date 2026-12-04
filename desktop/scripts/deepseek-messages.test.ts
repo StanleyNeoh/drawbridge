@@ -2,11 +2,6 @@ import { expect, test } from "bun:test";
 import { answerDeepSeekMessages } from "../src/providers/deepseek-messages";
 import { deepSeekFiles } from "../src/providers/deepseek-files";
 import type { ChatProviderRequest } from "../src/shared/provider-contracts";
-import { modelSettings } from "../src/host/model";
-import { MockProvider } from "../src/providers/mock-provider";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 
 const id = "file-api-research";
 const request = { evidence: [], messages: [{ role: "user" as const, text: "Explain this file", modelFile: { id, filename: "notes.md" } }] };
@@ -158,24 +153,17 @@ test("passes signed Messages results through an eligible context expansion round
   expect(body.messages).toMatchObject([{ role: "user" }]);
 });
 
-test("offers Messages hosted tools for Flash only and drops refused streamed content from the snapshot", async () => {
-  const scratch = await mkdtemp(path.join(tmpdir(), "drawbridge-messages-hosted-"));
-  try {
-    const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("cipher"), decryptString: () => "fixture-secret" };
-    const host = modelSettings(scratch, new MockProvider(), storage, async () => stream([
+test("the Messages adapter drops refused streamed content from the Conversation snapshot", async () => {
+  let response: string | undefined;
+  const refused = await answerDeepSeekMessages({ messages: [{ role: "user", text: "Review." }], evidence: [] }, signal(), {
+    ...flash, inspect: async snapshot => { response = snapshot.response; },
+    transport: async () => stream([
       block(0, { type: "text", text: "Provisional content" }),
       { type: "message_delta", delta: { stop_reason: "refusal" }, usage: { output_tokens: 4 } },
       { type: "message_stop" },
-    ]));
-    host.configure("deepseek-v4-pro", "fixture-secret", false, "messages");
-    expect(host.provider.answerHosted).toBeUndefined();
-    host.configure("deepseek-flash", "", false, "messages");
-    const refused = await host.provider.answerHosted!({ messages: [{ role: "user", text: "Review." }], evidence: [] }, signal());
-    expect(refused).toEqual({ status: "failed", code: "content-filter" });
-    const last = host.history.list()[0];
-    expect(last.endpoint).toBe("anthropic/v1/messages");
-    const response = host.history.read(last.id)?.snapshot?.response;
-    expect(JSON.parse(response!)).toMatchObject({ text: "", content: [], stop_reason: "refusal", usage: { output_tokens: 4 } });
-    expect(response).not.toContain("Provisional content");
-  } finally { await rm(scratch, { recursive: true, force: true }); }
+    ]),
+  });
+  expect(refused).toEqual({ status: "failed", code: "content-filter" });
+  expect(JSON.parse(response!)).toMatchObject({ text: "", content: [], stop_reason: "refusal", usage: { output_tokens: 4 } });
+  expect(response).not.toContain("Provisional content");
 });

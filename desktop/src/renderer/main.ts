@@ -6,13 +6,12 @@ import { mountWorkbenchDock } from "./workbench/workbench-panel";
 import { element, setButtonIcon } from "./workbench/elements";
 import { mountHeaderMenu } from "./views";
 import { closeModelCalls, showModelCalls } from "./chat/model-calls";
-import { showModelFiles } from "./model-files";
-import { closeWebResearch, showWebResearch } from "./web-research";
+import { closeProviderStore, showProviderStore } from "./model-files";
 import type { ModelFilesApi } from "../shared/model-files";
 import type { WebResearchApi } from "../shared/web-research";
 import type { DeepSeekAccountDetails } from "../shared/model-account";
 import type { ModelCall, ModelCallSummary } from "../shared/model-calls";
-import type { ModelProtocol, ModelProviderId, ModelStatus } from "../shared/model-catalog";
+import type { ModelProviderId, ModelStatus } from "../shared/model-catalog";
 import type { ToolName } from "../shared/tools";
 import "./shell.css";
 
@@ -24,14 +23,14 @@ declare global {
   interface Window {
     drawbridge: {
       openDevTools(): Promise<void>;
-      listModelCalls(): Promise<ModelCallSummary[]>;
-      readModelCall(id: string): Promise<ModelCall | undefined>;
-      clearModelCalls(): Promise<void>;
+      listModelCalls(sessionId?: string): Promise<ModelCallSummary[]>;
+      readModelCall(id: string, sessionId: string | undefined, scope: ModelCallSummary["scope"]): Promise<ModelCall | undefined>;
+      clearModelCalls(scope: NonNullable<ModelCallSummary["scope"]>, sessionId?: string): Promise<void>;
       onModelCallsChanged(listener: () => void): () => void;
       getModel(): Promise<ModelStatus>;
-      getDeepSeekAccountDetails(): Promise<DeepSeekAccountDetails>;
+      getDeepSeekAccountDetails(sessionId?: string): Promise<DeepSeekAccountDetails>;
       complete: Scoped<ForestApi["complete"]>;
-      setModel(model: string, key: string, safetyCheck?: boolean, protocol?: ModelProtocol, clientContext?: boolean): Promise<ModelStatus>;
+      setModel(model: string, key: string): Promise<ModelStatus>;
       clearModelKey(provider: ModelProviderId): Promise<ModelStatus>;
       openExample(): Promise<Session | null>;
       chooseForest(): Promise<Session | null>;
@@ -120,7 +119,8 @@ const debug = mountHeaderMenu(document.querySelector<HTMLButtonElement>("#debug"
 debug.register({ label: "Inspect element", show: () => {
   void host.openDevTools().catch(() => { forestStatus.textContent = "Could not open Developer Tools."; });
 } });
-debug.register({ label: "Model calls", show: () => showWorkbenchTool(owner => showModelCalls(owner)) });
+debug.register({ label: "Provider traffic", show: () => showWorkbenchTool((owner, inForest) =>
+  showModelCalls(owner, undefined, "right", inForest ? forestSession : undefined)) });
 const documentationButton = document.querySelector<HTMLButtonElement>("#documentation")!;
 function activeDockOwner() {
   const owner = workbenchPanel.hidden ? homeWorkbench : workbenchPanel.querySelector<HTMLElement>(".db-workbench") ?? homeWorkbench;
@@ -146,16 +146,15 @@ function closeHomeWindows() {
 setButtonIcon(documentationButton, "info");
 documentationButton.addEventListener("click", () => showDocumentation());
 views.register({ label: "Documentation", show: () => showDocumentation() });
-views.register({ label: "Model files", show: () => showWorkbenchTool(showModelFiles) });
-views.register({ label: "Document and speech tools", available: () => !!workbench && !workbenchPanel.hidden,
-  show: () => workbench?.showMediaTools() });
-views.register({
-  label: "Web research",
-  available: () => !!forestSession && !workbenchPanel.hidden,
-  show: () => showWorkbenchTool((owner, inForest) => {
-    if (inForest && forestSession) showWebResearch(owner, forestSession);
-  }),
-});
+views.register({ label: "Provider Store", show: () => showWorkbenchTool((owner, inForest) =>
+  showProviderStore(owner, inForest ? forestSession : undefined)) });
+const forestIsVisible = () => !!workbench && !workbenchPanel.hidden;
+for (const [label, page] of [["Provider tools", undefined], ["Document and speech tools", "ocr"],
+  ["Web research", "web"]] as const) {
+  views.register({ label, available: forestIsVisible,
+    show: () => showWorkbenchTool((_owner, inForest) => { if (inForest) workbench?.showProviderTools(page); }),
+  });
+}
 const settings = mountSettings(host, showDocumentation);
 async function showWorkbenchTool(show: (owner: HTMLElement, inForest: boolean) => void) {
   if (workspaceOpening) await workspaceOpening;
@@ -171,7 +170,8 @@ const settingsButton = document.querySelector<HTMLButtonElement>("#settings")!;
 setButtonIcon(settingsButton, "settings");
 settingsButton.addEventListener("click", showSettings);
 views.register({ label: "Settings", show: showSettings });
-views.register({ label: "Model calls", show: () => showWorkbenchTool(owner => showModelCalls(owner, undefined, "right")) });
+views.register({ label: "Provider traffic", show: () => showWorkbenchTool((owner, inForest) =>
+  showModelCalls(owner, undefined, "right", inForest ? forestSession : undefined)) });
 setButtonIcon(home, "home");
 setButtonIcon(openForest, "folder-open");
 host.onFlush(async () => { await workbench?.flush?.(); });
@@ -182,8 +182,8 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     const session = await (action === "restore" ? host.restoreForest() : action === "example" ? host.openExample() : host.chooseForest());
     if (!session) return;
     const id = session.sessionId;
-    workbench?.dispose();
     forestSession = id;
+    workbench?.dispose();
     workbenchPanel.replaceChildren();
     closeHomeWindows();
     settings.setSession(session);
@@ -256,7 +256,8 @@ home.addEventListener("click", () => {
   if (workspace) {
     closeDocumentation(workspace);
     closeModelCalls(workspace);
-    closeWebResearch(workspace);
+    closeProviderStore(workspace);
+    workbench?.closeProviderTools();
   }
   settings.close();
   workbenchPanel.hidden = openForest.hidden = true;

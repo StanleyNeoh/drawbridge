@@ -24,32 +24,37 @@ const modelsSchema = z.object({
   })),
 });
 
-export async function readDeepSeekAccount(transport: DeepSeekTransport, key: string, credential: AbortSignal): Promise<DeepSeekAccountDetails> {
+export async function readDeepSeekAccount(transport: DeepSeekTransport, key: string, credential: AbortSignal,
+  run: <T>(request: (transport: DeepSeekTransport) => Promise<T>) => Promise<T> = request => request(transport),
+): Promise<DeepSeekAccountDetails> {
   const signal = AbortSignal.any([credential, AbortSignal.timeout(15_000)]);
-  async function get(endpoint: "models" | "user/balance") {
-    try {
-      const response = await transport("https://api.deepseek.com/" + endpoint, {
-        method: "GET", redirect: "error", headers: { Authorization: "Bearer " + key }, signal,
-      });
-      if (!response.ok) throw new Error("Request failed");
-      const result: unknown = await response.json();
-      signal.throwIfAborted();
-      return result;
-    } catch {
-      if (credential.aborted) throw new Error("The DeepSeek credential changed. Refresh and try again.");
-      throw new Error("Could not read DeepSeek account details.");
-    }
+  function get<T>(endpoint: "models" | "user/balance", schema: z.ZodType<T>) {
+    return run(async transport => {
+      let result: unknown;
+      try {
+        signal.throwIfAborted();
+        const response = await transport("https://api.deepseek.com/" + endpoint, {
+          method: "GET", redirect: "error", headers: { Authorization: "Bearer " + key }, signal,
+        });
+        if (!response.ok) throw new Error("Request failed");
+        result = await response.json();
+        signal.throwIfAborted();
+      } catch {
+        if (credential.aborted) throw new Error("The DeepSeek credential changed. Refresh and try again.");
+        throw new Error("Could not read DeepSeek account details.");
+      }
+      const parsed = schema.safeParse(result);
+      if (!parsed.success) throw new Error("DeepSeek returned invalid account details.");
+      return parsed.data;
+    });
   }
-  const [balance, models] = await Promise.all([get("user/balance"), get("models")]);
-  const available = balanceSchema.safeParse(balance);
-  const catalog = modelsSchema.safeParse(models);
-  if (!available.success || !catalog.success) throw new Error("DeepSeek returned invalid account details.");
+  const [balance, models] = await Promise.all([get("user/balance", balanceSchema), get("models", modelsSchema)]);
   return {
-    available: available.data.is_available,
-    balances: available.data.balance_infos.map(row => ({
+    available: balance.is_available,
+    balances: balance.balance_infos.map(row => ({
       currency: row.currency, total: row.total_balance, granted: row.granted_balance, toppedUp: row.topped_up_balance,
     })),
-    models: catalog.data.data.map(model => ({
+    models: models.data.map(model => ({
       id: model.id, label: model.name || model.id, contextWindow: model.context_window,
       maxOutputTokens: model.max_output_tokens, inputs: model.input_modalities,
     })),

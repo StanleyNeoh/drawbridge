@@ -273,7 +273,7 @@ try {
   assert.equal(record.turns[0].question.text,passageQuestion);
   await fromPreview.getByRole("button",{name:"Question options"}).click();
   const { panel: inspector } = await openDesktopPanel(app,
-    () => fallback.getByRole("menuitem",{name:"View raw request",exact:true}).click(), "Model calls");
+    () => fallback.getByRole("menuitem",{name:"View raw request",exact:true}).click(), "Provider traffic");
   await inspector.getByRole("button", { name: "Raw JSON", exact: true }).click();
   const payload = JSON.parse(await inspector.locator("pre").textContent());
   assert.equal(payload.messages.at(-1).text,passageQuestion);

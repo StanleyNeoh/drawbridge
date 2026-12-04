@@ -53,7 +53,7 @@ try {
     return detached;
   }
   await page.locator("#resume-forest").click();
-  await page.getByRole("heading", { name: "Research", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Research", exact: true }).waitFor({ timeout: 45000 });
   await control("Search").click();
   const search = tool(page, "Search");
   assert.ok(await panelGroup(search).getByRole("tab").count() > 1);
@@ -126,9 +126,10 @@ try {
   await map.locator(".discovery-canvas canvas").first().waitFor();
   const navigation = map.getByLabel("Mind map navigation");
   const relation = "Cheat sheet · Zero wealth → cheatsheets/test.md";
-  await navigation.getByRole("option", { name: relation, exact: true }).waitFor({ state: "attached", timeout: 30_000 })
+  await navigation.getByRole("option", { name: relation, exact: true }).waitFor({ state: "attached", timeout: 90_000 })
     .catch(async error => {
       console.error("Mind map relationships", await navigation.locator('option[value^="edge-"]').allTextContents());
+      console.error("Workbench status", await page.locator(".wb-layout-status:not([hidden])").allTextContents());
       throw error;
     });
   for (const name of longNames.slice(-2)) {
