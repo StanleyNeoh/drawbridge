@@ -135,7 +135,9 @@ export function researchInstructions(mode: "structured" | "hosted", research?: C
   const tools = research?.tools ?? defaultTools;
   const source = research && nodeDefinitions[research.source.kind].sourceContext.instructions(research.source);
   const kind = research && research.kind !== research.source.kind
-    ? nodeDefinitions[research.kind].sourceContext.instructions(nodeDefinitions[research.kind].sourceContext.resolve(undefined, undefined))
+    ? nodeDefinitions[research.kind].sourceContext.instructions(nodeDefinitions[research.kind].sourceContext.resolve(undefined, {
+      conversationContextMode: research.conversationContextMode,
+    }))
     : undefined;
   return [shared, kind, source, mode === "hosted" ? hostedEnding(tools) : structuredEnding(tools)].filter(Boolean).join("\n\n");
 }

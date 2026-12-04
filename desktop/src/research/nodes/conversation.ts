@@ -1,6 +1,5 @@
-import type { ChatAttemptV1, ChatMessage, ChatRecordV1, ChatTextAnchorV1, UUID } from "../../shared/forest-contracts";
+import type { ChatAttemptV1, ChatMessage, ChatRecordV1, ChatTextAnchorV1, ForestSettings, UUID } from "../../shared/forest-contracts";
 import type { ProviderMessage } from "../../shared/provider-contracts";
-import type { RootSourceContext } from "../../shared/nodes";
 import { validRange } from "../context/ranges";
 
 type HistoryMessage = { role: ProviderMessage["role"]; record: ChatMessage; attempt?: ChatAttemptV1; selection?: ChatTextAnchorV1["text"] };
@@ -23,7 +22,7 @@ export function conversation(chat: ChatRecordV1, through: UUID, anchor?: ChatTex
 }
 
 export async function conversationContext(store: { readChat(id: string): Promise<ChatRecordV1> },
-  chat: ChatRecordV1, questionId: UUID, source?: RootSourceContext) {
+  chat: ChatRecordV1, questionId: UUID, mode?: ForestSettings["conversationContextMode"]) {
   const segments = [{ chat, messages: conversation(chat, questionId) }];
   const visited = new Set([chat.id]);
   let root = chat;
@@ -35,7 +34,7 @@ export async function conversationContext(store: { readChat(id: string): Promise
     if (root.treeId !== chat.treeId) throw new Error("Branch is outside this tree");
     segments.push({ chat: root, messages: conversation(root, anchor.messageId, anchor) });
   }
-  if (source?.kind === "chat" && source.mode === "selected-message" && segments[1]) {
+  if (mode === "selected-message" && segments[1]) {
     segments[1].messages = segments[1].messages.slice(-1);
     segments.splice(2);
   }

@@ -27,7 +27,7 @@ export interface ChatProviderRequest {
   evidence: ProviderEvidence[];
   contextStatus?: string[];
   hostedHistory?: HostedContinuation[];
-  research?: { kind: NodeKind; source: EffectiveSourceContext; tools: ToolName[] };
+  research?: { kind: NodeKind; source: EffectiveSourceContext; conversationContextMode?: Extract<EffectiveSourceContext, { kind: "chat" }>["mode"]; tools: ToolName[] };
   instructions?: string;
 }
 

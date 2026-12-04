@@ -298,9 +298,11 @@ export class ForestJobs {
     const manifest = await this.store.readManifest();
     const tree = manifest.trees.find(tree => tree.id === chat.treeId)!;
     const source = nodeDefinitions[tree.root.kind].sourceContext.resolve(tree.overrides.sourceContext, manifest.settings);
-    const { root, history, branched } = await conversationContext(this.store, chat, job.questionId, source.kind === "chat" ? source : undefined);
-    const anchor = root.parent?.kind === "source" ? root.parent.anchor : undefined;
     const kind = chat.parent?.kind === "branch" ? "chat" : tree.root.kind;
+    const conversationContextMode = kind === "chat" && source.kind !== "chat" ? manifest.settings.conversationContextMode : undefined;
+    const { root, history, branched } = await conversationContext(this.store, chat, job.questionId,
+      source.kind === "chat" ? source.mode : conversationContextMode);
+    const anchor = root.parent?.kind === "source" ? root.parent.anchor : undefined;
     const rootId = anchor?.source.resourceId ?? (tree.root.kind === "chat" ? null : tree.root.resourceId);
     const file = manifest.resources.find(record => record.resourceId === rootId);
     if (file && eligible(file, policy(manifest.settings, tree))) {
@@ -344,7 +346,8 @@ export class ForestJobs {
       if (ref) refs.set(ref, item);
     }
     return { request: { messages, evidence: research.payload,
-      research: { kind, source, tools: enabledTools(kind, manifest.settings.toolPreferences) } }, messages: refs, research };
+      research: { kind, source, ...(conversationContextMode && { conversationContextMode }),
+        tools: enabledTools(kind, manifest.settings.toolPreferences) } }, messages: refs, research };
   }
 }
 

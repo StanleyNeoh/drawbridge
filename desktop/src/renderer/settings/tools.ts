@@ -1,8 +1,10 @@
 import { enabledTools, isNodeKind, nodeDefinitions, type NodeKind } from "../../shared/nodes";
-import type { PageWindow } from "../../shared/forest-contracts";
+import type { ForestSettings } from "../../shared/forest-contracts";
 import { toolDefinitions, type ToolName } from "../../shared/tools";
 import type { ForestSession } from "../chat/conversation";
 import { element, iconButton, setButtonIcon } from "../workbench/elements";
+
+type SourceSettings = Pick<ForestSettings, "pageWindow" | "conversationContextMode">;
 
 export function mountNodeSettings(appearance: HTMLElement, host: Pick<Window["drawbridge"], "researchSettings">,
   openToolDocumentation: (name: ToolName) => void) {
@@ -10,20 +12,7 @@ export function mountNodeSettings(appearance: HTMLElement, host: Pick<Window["dr
   const pages = appearance.querySelector<HTMLElement>(".settings-pages")!;
   let sessionId: string | undefined;
   const refresh: Array<(session: ForestSession) => void> = [];
-  const sourceForms: Array<ReturnType<typeof mountSourceContext>> = [];
   const activeSession = () => sessionId;
-
-  async function savePageWindow(pageWindow: PageWindow) {
-    const id = sessionId;
-    if (!id) throw new Error("Open a forest to save source context.");
-    for (const form of sourceForms) form.setSaving(true);
-    try {
-      await host.researchSettings(id, null, { pageWindow });
-      if (sessionId === id) for (const form of sourceForms) form.display(pageWindow);
-    } finally {
-      if (sessionId === id) for (const form of sourceForms) form.setSaving(false);
-    }
-  }
 
   for (const kind of Object.keys(nodeDefinitions).filter(isNodeKind)) {
     const definition = nodeDefinitions[kind];
@@ -70,13 +59,14 @@ export function mountNodeSettings(appearance: HTMLElement, host: Pick<Window["dr
       controls.set(tool, toggle);
     }
     const source = element("section", "settings-node-context");
-    sourceForms.push(mountSourceContext(source, kind, savePageWindow, activeSession));
+    const displayContext = mountSourceContext(source, kind, (id, patch) => host.researchSettings(id, null, patch), activeSession);
     page.append(heading, element("h3", undefined, "Tools"), rows, status, source);
     pages.append(page);
     refresh.push(session => {
       const enabled = new Set(enabledTools(kind, session.forest.settings.toolPreferences));
       for (const [tool, input] of controls) { input.checked = enabled.has(tool); input.disabled = false; }
       status.value = "";
+      displayContext?.(session.forest.settings);
     });
   }
 
@@ -84,15 +74,16 @@ export function mountNodeSettings(appearance: HTMLElement, host: Pick<Window["dr
     sessionId = session.sessionId;
     navigation.hidden = false;
     for (const apply of refresh) apply(session);
-    for (const form of sourceForms) {
-      form.display(session.forest.settings.pageWindow);
-      form.setSaving(false);
-    }
   };
 }
 
-function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (pageWindow: PageWindow) => Promise<void>, activeSession: () => string | undefined) {
+function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (id: string, patch: SourceSettings) => Promise<void>,
+  activeSession: () => string | undefined) {
   section.append(element("h3", undefined, "Source Context"));
+  if (kind === "markdown") {
+    section.append(element("p", undefined, "Whole document"));
+    return;
+  }
   const form = element("form", "node-source-context");
   function label(text: string, input: HTMLElement) {
     const field = element("div", "settings-field");
@@ -102,6 +93,46 @@ function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (pageWin
     field.append(caption, input);
     form.append(field);
   }
+  const fields = kind === "pdf" ? pdfContextFields(label) : conversationContextFields(label);
+  const button = element("button", "app-icon");
+  button.type = "submit";
+  button.setAttribute("aria-label", "Save source context");
+  button.dataset.iconTooltip = "Save source context";
+  setButtonIcon(button, "save");
+  const status = element("output");
+  status.setAttribute("role", "status");
+  form.append(button, status);
+  section.append(form);
+  function setSaving(saving: boolean) {
+    button.disabled = saving;
+    fields.setSaving(saving);
+  }
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const session = activeSession();
+    if (button.disabled || !session) return;
+    const patch = fields.read();
+    status.value = "";
+    setSaving(true);
+    try {
+      await save(session, patch);
+      if (session === activeSession()) status.value = "Source context saved.";
+    } catch (error) { if (session === activeSession()) status.value = String(error); }
+    finally {
+      if (session === activeSession()) {
+        setSaving(false);
+        if (button.isConnected && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
+      }
+    }
+  });
+  return (settings: SourceSettings) => {
+    fields.display(settings);
+    setSaving(false);
+    status.value = "";
+  };
+}
+
+function pdfContextFields(label: (text: string, input: HTMLElement) => void) {
   const all = element("input");
   all.type = "checkbox";
   const before = element("input"), after = element("input");
@@ -115,42 +146,37 @@ function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (pageWin
   }
   function syncPages() { before.disabled = after.disabled = all.checked || all.disabled; }
   all.addEventListener("change", syncPages);
-  const button = element("button", "app-icon");
-  button.type = "submit";
-  button.setAttribute("aria-label", "Save source context");
-  button.dataset.iconTooltip = "Save source context";
-  setButtonIcon(button, "save");
-  const status = element("output");
-  status.setAttribute("role", "status");
-  form.append(button, status);
-  section.append(form);
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (button.disabled) return;
-    const session = activeSession();
-    const pageCount = (input: HTMLInputElement) => {
-      const count = input.valueAsNumber;
-      return Number.isSafeInteger(count) && count >= 0 ? count : 0;
-    };
-    try {
-      await save({ before: pageCount(before), after: pageCount(after), ...(all.checked ? { allPages: true } : {}) });
-      if (session === activeSession()) status.value = "Source context saved.";
-    } catch (error) { if (session === activeSession()) status.value = String(error); }
-    finally {
-      if (session === activeSession() && button.isConnected && button.ownerDocument.activeElement === button.ownerDocument.body) button.focus();
-    }
-  });
+  function pageCount(input: HTMLInputElement) {
+    const count = input.valueAsNumber;
+    return Number.isSafeInteger(count) && count >= 0 ? count : 0;
+  }
   return {
-    display(pageWindow: PageWindow | undefined) {
+    read(): SourceSettings {
+      return { pageWindow: { before: pageCount(before), after: pageCount(after), ...(all.checked ? { allPages: true } : {}) } };
+    },
+    display({ pageWindow }: SourceSettings) {
       all.checked = pageWindow?.allPages ?? false;
       before.value = String(pageWindow?.before ?? 0);
       after.value = String(pageWindow?.after ?? 0);
       syncPages();
-      status.value = "";
     },
     setSaving(saving: boolean) {
-      all.disabled = button.disabled = saving;
+      all.disabled = saving;
       syncPages();
     },
+  };
+}
+
+function conversationContextFields(label: (text: string, input: HTMLElement) => void) {
+  const mode = element("select");
+  mode.add(new Option("Current bubble", "selected-message"));
+  mode.add(new Option("Chat history", "full-history"));
+  label("Conversation context", mode);
+  return {
+    read(): SourceSettings {
+      return { conversationContextMode: mode.value === "selected-message" ? "selected-message" : "full-history" };
+    },
+    display({ conversationContextMode }: SourceSettings) { mode.value = conversationContextMode ?? "full-history"; },
+    setSaving(saving: boolean) { mode.disabled = saving; },
   };
 }

@@ -174,35 +174,56 @@ async function verifyRootContext(page) {
   const completed = chat => completedAttempt(page, seeded.sessionId, chat);
   const original = await completed(seeded.chat);
   assert.deepEqual(original.evidence.skipped, []);
-  const originalQuestion = await page.evaluate(async ({ sessionId, chat }) =>
-    (await window.drawbridge.readChat(sessionId, chat)).turns[0].question, seeded);
   await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
-  for (const kind of ["PDF", "Markdown", "Conversation"]) {
-    await button(settings, kind).click();
-    const fields = page.locator(".settings-node-context:visible");
-    assert.deepEqual(await fields.locator("label").allTextContents(), ["All pages", "Pages before", "Pages after"]);
-    assert.equal(await fields.locator("fieldset, select").count(), 0);
-    await button(fields, "Save source context").waitFor();
-  }
+  const fields = page.locator(".settings-node-context:visible");
+  await button(settings, "Markdown").click();
+  await fields.getByText("Whole document", { exact: true }).waitFor();
+  assert.equal(await fields.locator("input, select, button").count(), 0);
+  await button(settings, "PDF").click();
+  assert.deepEqual(await fields.locator("label").allTextContents(), ["All pages", "Pages before", "Pages after"]);
+  assert.equal(await fields.locator("fieldset, select").count(), 0);
   await page.getByRole("spinbutton", { name: "Pages after", exact: true }).fill("1");
-  await button(page, "Save source context").click();
-  await page.getByText("Source context saved.", { exact: true }).waitFor();
+  await button(fields, "Save source context").click();
+  await fields.getByText("Source context saved.", { exact: true }).waitFor();
+  await button(settings, "Conversation").click();
+  const mode = fields.getByRole("combobox", { name: "Conversation context", exact: true });
+  assert.deepEqual(await mode.locator("option").allTextContents(), ["Current bubble", "Chat history"]);
+  assert.equal(await mode.inputValue(), "full-history");
+  await mode.selectOption("selected-message");
+  await button(fields, "Save source context").click();
+  await fields.getByText("Source context saved.", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
   await page.evaluate(({ sessionId, pdf, chat }) => window.drawbridge.ask(sessionId, pdf, "Check the updated PDF pages", chat), seeded);
   const updated = await completed(seeded.chat);
   assert.deepEqual(updated.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
-  const quote = originalQuestion.text;
-  const branchReceipt = await page.evaluate(async ({ seeded, originalQuestion, quote }) => {
+  const selectedQuestion = await page.evaluate(async ({ sessionId, chat }) =>
+    (await window.drawbridge.readChat(sessionId, chat)).turns[1].question, seeded);
+  const quote = selectedQuestion.text;
+  const branchFromQuestion = question => page.evaluate(async ({ seeded, selectedQuestion, question }) => {
     const { sessionId, chat } = seeded;
-    const host = window.drawbridge;
-    return host.askTarget(sessionId, { kind: "branch", anchor: { version: 1, kind: "chat-text", chatId: chat,
-      messageId: originalQuestion.id, revision: originalQuestion.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } }, "Check PDF pages in the branch");
-  }, { seeded, originalQuestion, quote });
+    const quote = selectedQuestion.text;
+    return window.drawbridge.askTarget(sessionId, { kind: "branch", anchor: { version: 1, kind: "chat-text", chatId: chat,
+      messageId: selectedQuestion.id, revision: selectedQuestion.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } }, question);
+  }, { seeded, selectedQuestion, question });
+  const branchReceipt = await branchFromQuestion("Check PDF pages in the current-bubble branch");
   const branch = await completed(branchReceipt.chatId);
   assert.deepEqual(branch.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
   assert.deepEqual(branch.requests[0].body.messages.map(message => message.role), ["user", "user"]);
   assert.ok(branch.requests[0].body.messages[0].text.startsWith(`<focus>${quote}</focus>`));
+  await button(page, "Settings").click();
+  await button(settings, "Conversation").click();
+  await mode.selectOption("full-history");
+  await button(fields, "Save source context").click();
+  await fields.getByText("Source context saved.", { exact: true }).waitFor();
+  const historyReceipt = await branchFromQuestion("Check PDF pages in the chat-history branch");
+  const history = await completed(historyReceipt.chatId);
+  assert.deepEqual(history.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
+  assert.deepEqual(history.requests[0].body.messages.map(message => message.role), ["user", "assistant", "user", "user"]);
+  assert.equal(history.requests[0].body.messages[0].text, "Check the initial PDF page");
+  await mode.selectOption("selected-message");
+  await button(fields, "Save source context").click();
+  await fields.getByText("Source context saved.", { exact: true }).waitFor();
   const markdownChat = await page.evaluate(({ sessionId, markdown }) => window.drawbridge.ask(sessionId, markdown, "Check the whole Markdown file"), seeded);
   const markdown = await completed(markdownChat.chatId);
   const { content } = await page.evaluate(({ sessionId, markdown }) => window.drawbridge.readResource(sessionId, markdown), seeded);
@@ -730,6 +751,8 @@ try {
     await button(page, "Save source context").click();
     await page.getByText("Source context saved.", { exact: true }).waitFor();
     await button(nav, "Conversation").click();
+    assert.equal(await page.getByRole("combobox", { name: "Conversation context", exact: true }).inputValue(), "full-history");
+    await button(nav, "PDF").click();
     assert.equal(await page.getByRole("checkbox", { name: "All pages", exact: true }).isChecked(), true);
     await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
     await app.close(); app = undefined;
@@ -768,11 +791,11 @@ try {
     await page.locator("#resume-forest").click();
     await button(page, "Settings").click();
     const nav = page.getByRole("navigation", { name: "Settings pages" });
-    for (const kind of ["PDF", "Markdown", "Conversation"]) {
-      await button(nav, kind).click();
-      assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
-    }
-    console.log("Simplified Source Context on every forest node page, next root and branch request, and reopening passed.");
+    await button(nav, "PDF").click();
+    assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
+    await button(nav, "Conversation").click();
+    assert.equal(await page.getByRole("combobox", { name: "Conversation context", exact: true }).inputValue(), "selected-message");
+    console.log("PDF page settings, whole Markdown documents, both conversation scopes, and settings persistence passed.");
   } else if (process.argv.includes("--explorer-panel")) {
     await verifyExplorerPanel(page);
     await app.close(); app = undefined;
