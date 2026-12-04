@@ -18,7 +18,8 @@ function grouped<T>(items: T[], by: (item: T) => string) {
 // Old records stay in the manifest so that a replacement at a former path cannot inherit
 // annotations. Moving an original PDF back can restore it even after several replacements.
 export function reconcile(resources: ResourceRecord[], files: ObservedResource[], warnings: string[]) {
-  const previousPaths = grouped(resources, item => key(item.relativePath));
+  const active = resources.filter(record => !record.deleted);
+  const previousPaths = grouped(active, item => key(item.relativePath));
   const matched = new Set<ResourceRecord>();
   const unmatched: ObservedResource[] = [];
   let changed = false;
@@ -32,7 +33,7 @@ export function reconcile(resources: ResourceRecord[], files: ObservedResource[]
     }
     matched.add(existing);
   }
-  const old = grouped(resources.filter(record => record.kind === "pdf" && !matched.has(record)), item => item.revision);
+  const old = grouped(active.filter(record => record.kind === "pdf" && !matched.has(record)), item => item.revision);
   const copies = grouped(files.filter(file => file.kind === "pdf"), item => item.revision);
   for (const [revision, former] of old) {
     if ((copies.get(revision)?.length ?? 0) > 1 || (copies.has(revision) && former.length > 1)) {

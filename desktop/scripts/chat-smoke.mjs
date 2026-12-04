@@ -126,6 +126,26 @@ try {
   await requestTree.getByText(question).waitFor();
   await requestTree.getByRole("button", { expanded: true }).last().click();
   await requestTree.getByText(question).waitFor({ state: "hidden" });
+  await mockInspector.getByRole("button", { name: "Expand all", exact: true }).click();
+  await requestTree.getByText(question).waitFor();
+  assert.equal(await requestTree.getByRole("button", { expanded: false }).count(), 0);
+  await mockInspector.getByRole("button", { name: "Collapse all", exact: true }).click();
+  await requestTree.getByText(question).waitFor({ state: "hidden" });
+  assert.equal(await requestTree.getByRole("button", { expanded: true }).count(), 0);
+  const initial = await mockInspector.boundingBox();
+  const heading = await mockInspector.getByRole("heading", { name: "Raw request" }).boundingBox();
+  await page.mouse.move(heading.x + 5, heading.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(heading.x + 40, heading.y + 30, { steps: 5 });
+  await page.mouse.up();
+  const moved = await mockInspector.boundingBox();
+  assert.ok(moved.x > initial.x + 20 && moved.y > initial.y + 15);
+  await page.mouse.move(moved.x + moved.width - 5, moved.y + moved.height - 5);
+  await page.mouse.down();
+  await page.mouse.move(moved.x + moved.width - 55, moved.y + moved.height - 45, { steps: 5 });
+  await page.mouse.up();
+  const resized = await mockInspector.boundingBox();
+  assert.ok(resized.width < moved.width - 25 && resized.height < moved.height - 25);
   await mockInspector.getByText("JSON source", { exact: true }).click();
   await mockInspector.locator("pre").waitFor();
   assert.equal(JSON.parse(await mockInspector.locator("pre").textContent()).messages.at(-1).text,question);
@@ -167,10 +187,9 @@ try {
     shell.openExternal = async url => { globalThis.testOpenedUrl = url; };
     globalThis.fetch = async (_url, init) => {
       globalThis.testRequestBody = JSON.parse(init.body);
-      if (globalThis.testRequestBody.tools) globalThis.testHostedBody = globalThis.testRequestBody;
-      const citations = globalThis.testRequestBody.messages.at(-1)?.content?.startsWith('{"finalMarkdown":');
-      const content = globalThis.testRequestBody.tools ? text : citations ? JSON.stringify({ localCitations: [] })
-        : JSON.stringify({ answerMarkdown: text, localCitations: [], toolCalls: [] });
+      if (!globalThis.testRequestBody.tools) throw new Error("Expected a web-enabled request");
+      globalThis.testHostedBody = globalThis.testRequestBody;
+      const content = text + "\n\n<drawbridge>\n" + JSON.stringify({ localCitations: [], toolCalls: [] }) + "\n</drawbridge>";
       return Response.json({ choices: [{ finish_reason: "stop", message: { content,
         annotations: [{ type: "url_citation", url_citation: { url: "https://docs.python.org/3/library/pathlib.html", start_index: 3, end_index: 10 } }],
       } }] });
@@ -192,14 +211,12 @@ try {
   const rich = page.locator(".wb-chat-panel:visible .md-preview").filter({has:page.getByRole("heading",{name:"Results"})}).last();
   await rich.locator("strong").waitFor();
   await rich.getByRole("button", { name: "Citation 1", exact: true }).click();
-  await page.getByRole("button", { name: "Open website", exact: true }).click();
   const openedUrl = await app.evaluate(async () => {
     const deadline = Date.now() + 2000;
     while (!globalThis.testOpenedUrl && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
     return globalThis.testOpenedUrl;
   });
   assert.equal(openedUrl, "https://docs.python.org/3/library/pathlib.html");
-  await page.getByRole("button", { name: "Close details", exact: true }).click();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(520, 600));
   await page.getByRole("button", { name: "Appearance settings" }).click();
   await page.getByLabel("Color theme").selectOption("dark");
@@ -259,9 +276,10 @@ try {
   await branchReply.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "View raw", exact: true }).click();
   const rawReply = page.getByRole("dialog", { name: "Raw response" });
+  await rawReply.getByRole("option", { name: "Response 1 · Web tool", exact: true }).waitFor({ state: "attached" });
   const responseTree = rawReply.getByRole("tree", { name: "Payload JSON" });
   await responseTree.getByText(/choices.*:/).waitFor();
-  assert.equal(JSON.parse(await rawReply.locator("pre").textContent()).choices[0].message.content, richText);
+  assert.equal(JSON.parse(await rawReply.locator("pre").textContent()).choices[0].message.content.split("\n\n<drawbridge>")[0], richText);
   await rawReply.getByRole("button", { name: "Close" }).click();
   const renamedParent = "Comparison readings";
   const explorer = page.getByRole("navigation",{name:"Research forest"});
@@ -281,6 +299,7 @@ try {
   await page.getByRole("menuitem",{name:"View raw",exact:true}).click();
   assert.deepEqual(JSON.parse(await page.getByRole("dialog",{name:"Raw request"}).locator("pre").textContent()),displayedBody);
   await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Raw request", exact: true }).waitFor({ state: "hidden" });
   await page.getByRole("button",{name:"Parent conversation",exact:true}).click();
   assert.equal(await page.evaluate(()=>getSelection().toString()),"first and second");
   const parent = page.getByRole("tabpanel",{name:renamedParent,exact:true});
@@ -324,6 +343,33 @@ try {
   await plain.getByText("Plain text from the model endpoint", { exact: true }).waitFor();
   assert.equal(await plain.getByRole("tree").count(), 0);
   await plain.getByRole("button", { name: "Close" }).click();
+  await app.evaluate(() => {
+    globalThis.fetch = async () => {
+      await new Promise(resolve => { globalThis.finishBackgroundAnswer = resolve; });
+      return Response.json({ choices: [{ finish_reason: "stop", message: {
+        content: 'Background answer.\n\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>',
+      } }] });
+    };
+  });
+  input = await checkComposer(page, true);
+  await input.fill("Complete this in the background.");
+  await input.press("Enter");
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("tabpanel", { name: "New chat", exact: true }).waitFor();
+  await app.evaluate(async () => {
+    const deadline = Date.now() + 5000;
+    while (!globalThis.finishBackgroundAnswer && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    globalThis.finishBackgroundAnswer();
+  });
+  const notification = page.getByRole("region", { name: "Chat completion notification" });
+  const dismiss = notification.getByRole("button", { name: "Dismiss notification" });
+  await notification.getByText("Answer ready in " + renamedParent + ".", { exact: true }).waitFor();
+  await dismiss.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await page.getByRole("tooltip").filter({ hasText: /^Dismiss notification$/ }).waitFor();
+  await dismiss.press("Enter");
+  await notification.waitFor({ state: "hidden" });
   console.log("Request and response JSON trees, exact source text, and a plain response passed.");
   console.log("Formatted Flash fixture, inline and display math, copy reply, jump to latest, Shift+Enter, restored cross-format branch, hover, click-away, keyboard deletion and surviving parent passed.");
 } finally {

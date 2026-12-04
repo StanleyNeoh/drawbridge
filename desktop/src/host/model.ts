@@ -48,12 +48,12 @@ export function modelSettings(
     settings = next;
     return status();
   }
-  function answer(request: ChatProviderRequest, signal: AbortSignal, mode: "structured" | "plain" | "hosted" | "clarification" | "citations", inspect?: Parameters<ModelProvider["answer"]>[2]) {
+  function answer(request: ChatProviderRequest, signal: AbortSignal, mode: "structured" | "plain" | "hosted" | "clarification", inspect?: Parameters<ModelProvider["answer"]>[2]) {
     if (settings.model === "mock") return mock.answer(request, signal, inspect);
     return answerDeepSeek(request, signal, {
       model: settings.model,
       readKey: () => safeStorage.decryptString(Buffer.from(settings.encrypted, "base64")),
-      structured: mode === "structured", hosted: mode === "hosted", clarify: mode === "clarification", citationsOnly: mode === "citations", inspect, transport,
+      structured: mode === "structured", hosted: mode === "hosted", clarify: mode === "clarification", inspect, transport,
     });
   }
   const propose: ModelProvider["propose"] = async (request: MarkdownProviderRequest, signal: AbortSignal) => {
@@ -70,16 +70,12 @@ export function modelSettings(
     return reply.answer.text.slice(0, 300);
   }
   const hosted: ModelProvider["answer"] = (request, signal, inspect) => answer(request, signal, "hosted", inspect);
-  const cite: NonNullable<ModelProvider["citeAnswer"]> = async (request, finalMarkdown, signal, inspect) => {
-    const reply = await answer({ ...request, messages: [...request.messages, { role: "user", text: JSON.stringify({ finalMarkdown }) }] }, signal, "citations", inspect);
-    return reply.status === "completed" ? reply.answer.research?.localCitations ?? [] : [];
-  };
-  const clarify: NonNullable<ModelProvider["clarifyCitation"]> = async (request, signal, inspect) => {
-    const reply = await answer({ messages: [{ role: "user", text: JSON.stringify(request) }], evidence: [] }, signal, "clarification", inspect);
+  const clarify: NonNullable<ModelProvider["clarifyCitations"]> = async (citations, signal, inspect) => {
+    const reply = await answer({ messages: [{ role: "user", text: JSON.stringify({ citations }) }], evidence: [] }, signal, "clarification", inspect);
     return reply.status === "completed" ? reply.answer.text : undefined;
   };
   const provider: ModelProvider = { answer: (request, signal, inspect) => answer(request, signal, "structured", inspect),
-    get answerHosted() { return settings.model === "mock" ? undefined : hosted; }, get citeAnswer() { return settings.model === "mock" ? undefined : cite; },
-    get clarifyCitation() { return settings.model === "mock" ? undefined : clarify; }, propose };
+    get answerHosted() { return settings.model === "mock" ? undefined : hosted; },
+    get clarifyCitations() { return settings.model === "mock" ? undefined : clarify; }, propose };
   return { status, configure, complete, provider };
 }

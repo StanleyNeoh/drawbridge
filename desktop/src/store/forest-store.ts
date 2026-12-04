@@ -17,6 +17,7 @@ const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
 const transactionPath = ".meta/create-chat.pending.json";
 const cheatsheetJournal = ".meta/create-cheatsheet.pending.json";
+const fileDeletionJournal = ".meta/delete-file.pending.json";
 type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage; finishedAt: string };
 const pending = new Map<string, Promise<unknown>>();
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
@@ -90,7 +91,7 @@ export class ForestStore {
       await store.recoverChatCreation();
       await recoverRemoval(files, store.removeDeletedRoots);
     });
-    await store.serial(async () => { await store.recoverMove(); await store.recoverCheatsheet(); });
+    await store.serial(async () => { await store.recoverMove(); await store.recoverCheatsheet(); await store.recoverFileDeletion(); });
     store.readyForRecovery = true;
     return store;
   }
@@ -98,7 +99,7 @@ export class ForestStore {
   private async serial<T>(fn: () => Promise<T>): Promise<T> {
     const key = process.platform === "win32" ? this.files.root.toLowerCase() : this.files.root;
     const next = (pending.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-      if (this.readyForRecovery) { await this.recoverMove(); await this.recoverCheatsheet(); }
+      if (this.readyForRecovery) { await this.recoverMove(); await this.recoverCheatsheet(); await this.recoverFileDeletion(); }
       return fn();
     });
     pending.set(key, next);
@@ -146,20 +147,110 @@ export class ForestStore {
       const folder = destination === "" ? "" : explorerPath(destination);
       const name = from.split("/").at(-1)!;
       const to = explorerPath(folder ? `${folder}/${name}` : name);
-      if (from === to) return;
-      const plan = movePlan({ from, to, kind });
-      const entry = await this.files.stat(from);
-      if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The selected item changed");
       if (folder && !(await this.files.stat(folder)).isDirectory()) throw new Error("Choose a destination folder");
-      if (await this.entryExists(to)) throw new Error("That destination is occupied");
-      const forest = await this.manifest();
-      if (forest.resources.some(file => atOrBelow(file.relativePath, to) && !atOrBelow(file.relativePath, from))) {
-        throw new Error("The destination is reserved for an existing forest resource");
-      }
-      await this.moveRecords();
-      await this.files.write(moveJournal, json(plan));
-      await this.recoverMove();
+      await this.relocateEntry(from, to, kind);
     });
+  }
+
+  renameFile(value: unknown, name: unknown) {
+    return this.serial(async () => {
+      const from = explorerPath(value);
+      if (typeof name !== "string" || !name.trim() || name.includes("/")) throw new Error("Enter a single valid file name");
+      const base = explorerPath(name.trim());
+      const folder = from.split("/").slice(0, -1).join("/");
+      const to = explorerPath(folder ? folder + "/" + base : base);
+      const forest = await this.manifest();
+      for (const file of forest.resources) {
+        if (!file.deleted && atOrBelow(file.relativePath, from)) {
+          const extension = file.kind === "pdf" ? /\.pdf$/i : /\.(?:md|markdown)$/i;
+          if (!extension.test(to)) throw new Error("Keep the file extension for a " + (file.kind === "pdf" ? "PDF" : "Markdown") + " source");
+        }
+      }
+      await this.relocateEntry(from, to, "file");
+    });
+  }
+
+  private async relocateEntry(from: ReturnType<typeof explorerPath>, to: typeof from, kind: "file" | "folder") {
+    if (from === to) return;
+    const plan = movePlan({ from, to, kind });
+    const entry = await this.files.stat(from);
+    if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The selected item changed");
+    const caseChange = atOrBelow(to, from) && atOrBelow(from, to);
+    if (await this.entryExists(to)) {
+      if (!caseChange) throw new Error("That destination is occupied");
+      const destination = await this.files.stat(to);
+      if (destination.dev !== entry.dev || destination.ino !== entry.ino) throw new Error("That destination is occupied");
+    }
+    const forest = await this.manifest();
+    if (forest.resources.some(file => !file.deleted && atOrBelow(file.relativePath, to) && !atOrBelow(file.relativePath, from))) {
+      throw new Error("The destination is reserved for an existing forest resource");
+    }
+    await this.moveRecords();
+    await this.files.write(moveJournal, json(plan));
+    await this.recoverMove();
+  }
+
+  fileVersion(value: unknown) {
+    return this.serial(() => this.readFileVersion(explorerPath(value)));
+  }
+
+  private async readFileVersion(path: string) {
+    const file = await this.files.stat(path);
+    if (!file.isFile()) throw new Error("The selected item is not a file");
+    return [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(":");
+  }
+
+  deleteFile(value: unknown, expectedVersion: unknown) {
+    return this.serial(async () => {
+      const path = explorerPath(value);
+      if (expectedVersion !== await this.readFileVersion(path)) throw new Error("The file changed. Review the deletion again.");
+      const forest = await this.manifest();
+      const resourceIds = forest.resources.filter(file => !file.deleted && atOrBelow(file.relativePath, path))
+        .map(file => file.resourceId);
+      await this.files.write(fileDeletionJournal, json({ path, version: expectedVersion, resourceIds, stagedId: uuid() }));
+      await this.recoverFileDeletion(true);
+    });
+  }
+
+  private async recoverFileDeletion(confirming = false) {
+    let plan: { path: unknown; version: unknown; resourceIds: unknown; stagedId: unknown };
+    try { plan = await this.jsonFile(fileDeletionJournal) as typeof plan; }
+    catch (error) { if (missing(error)) return; throw error; }
+    const path = explorerPath(plan.path);
+    const staged = `.meta/delete-file-${parseUuid(plan.stagedId)}.tmp`;
+    if (typeof plan.version !== "string" || !Array.isArray(plan.resourceIds)) throw new Error("Invalid pending file deletion");
+    const ids = new Set(plan.resourceIds.map(parseUuid));
+    // The staged file distinguishes a completed move from a pre-move conflict.
+    // Keep it until the manifest records the deletion, even if the path is reused.
+    if (!await this.entryExists(staged)) {
+      const version = await this.readFileVersion(path).catch(async error => {
+        if (missing(error)) return undefined;
+        await this.files.remove(fileDeletionJournal);
+        throw error;
+      });
+      if (version !== undefined && version !== plan.version) {
+        await this.files.remove(fileDeletionJournal);
+        if (confirming) throw new Error("The file changed. Review the deletion again.");
+        return;
+      }
+      try {
+        if (version !== undefined) await this.files.move(path, staged);
+      } catch (error) {
+        if (!missing(error)) {
+          await this.files.remove(fileDeletionJournal);
+          throw error;
+        }
+      }
+    }
+    if (ids.size) {
+      const forest = await this.manifest();
+      for (const file of forest.resources) {
+        if (ids.has(file.resourceId) && atOrBelow(file.relativePath, path)) file.deleted = true;
+      }
+      await this.writeManifest(forest);
+    }
+    try { await this.files.remove(staged); } catch (error) { if (!missing(error)) throw error; }
+    await this.files.remove(fileDeletionJournal);
   }
 
   moveChat(id: string, destination: unknown) {
@@ -188,7 +279,7 @@ export class ForestStore {
       const path = explorerPath(folder ? folder + "/" + filename : filename);
       if (await this.entryExists(path)) throw new Error("That name is already in use");
       const forest = await this.manifest();
-      if (forest.resources.some(resource => atOrBelow(path, resource.relativePath) && atOrBelow(resource.relativePath, path))) {
+      if (forest.resources.some(resource => !resource.deleted && atOrBelow(path, resource.relativePath) && atOrBelow(resource.relativePath, path))) {
         throw new Error("That name is reserved for a forest resource");
       }
       if (kind === "folder") await this.files.createDirectory(path);
@@ -223,7 +314,9 @@ export class ForestStore {
     }
     const forest = await this.manifest();
     const relocate = (path: typeof from) => movedPath(path, from, to);
-    const resolve = (source: Pick<ResourceRecord, "relativePath">) => relocate(source.relativePath);
+    const deleted = new Set(forest.resources.filter(file => file.deleted).map(file => file.resourceId));
+    const resolve = (source: Pick<ResourceRecord, "relativePath" | "resourceId">) =>
+      deleted.has(source.resourceId) ? source.relativePath : relocate(source.relativePath);
     forest.resources = forest.resources.map(file => ({ ...file, relativePath: resolve(file) }));
     for (const tree of forest.trees) {
       if (tree.root.kind !== "chat") tree.root.relativePath = resolve(tree.root);
@@ -343,7 +436,7 @@ export class ForestStore {
 
   async readResource(id: string) {
     const resource = (await this.manifest()).resources.find(item => item.resourceId === parseUuid(id));
-    if (!resource) throw new Error("Unknown forest resource");
+    if (!resource || resource.deleted) throw new Error("Unknown or deleted forest resource");
     const { content, revision } = document(await this.files.read(resource.relativePath), resource.kind);
     if (resource.kind === "pdf" && revision !== resource.revision) throw new Error("The saved PDF is unavailable at this path");
     return { resource: { ...resource, revision }, content };
@@ -356,7 +449,7 @@ export class ForestStore {
       if (typeof text !== "string") throw new Error("Expected Markdown text");
       const forest = await this.manifest();
       const resource = forest.resources.find(item => item.resourceId === resourceId);
-      if (!resource || resource.kind !== "markdown") throw new Error("Unknown Markdown resource");
+      if (!resource || resource.deleted || resource.kind !== "markdown") throw new Error("Unknown Markdown resource");
       const current = await this.files.read(resource.relativePath);
       if (document(current, "markdown").revision !== expectedRevision) throw new Error("Markdown changed on disk. Reopen the file before saving.");
       const normalized = text.replace(/\r\n?/g, "\n");
@@ -388,7 +481,7 @@ export class ForestStore {
     if (!/\.(md|markdown)$/i.test(path) || typeof text !== "string") throw new Error("Expected a Markdown filename and text");
     // Reserve missing registered paths as well as existing files.
     const samePath = (other: string) => process.platform === "win32" ? other.toLowerCase() === path.toLowerCase() : other === path;
-    if (forest.resources.some(item => samePath(item.relativePath))) throw new Error("A forest resource already uses this filename");
+    if (forest.resources.some(item => !item.deleted && samePath(item.relativePath))) throw new Error("A forest resource already uses this filename");
     return { kind: "markdown", relativePath, resourceId: uuid(), revision: document(Buffer.from(text), "markdown").revision };
   }
 

@@ -206,7 +206,8 @@ export class ForestJobs {
       const command = chat.turns.find(turn => turn.question.id === job.questionId)!.question.text;
       const cheatsheet = isRasterise(command) ? parseRasterise(command) : undefined;
       if (cheatsheet) request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
-      const reply = await this.researchAnswer(request, research, job, chat.treeId, !!cheatsheet, inspect);
+      const answer = (!cheatsheet && this.provider.answerHosted) || this.provider.answer;
+      const reply = await this.answerWithContext(answer, request, research, job, chat.treeId, inspect);
       if (cheatsheet && reply.status === "completed") {
         const calls = reply.answer.research?.toolCalls;
         const call = calls?.length === 1 ? calls[0] : undefined;
@@ -218,7 +219,7 @@ export class ForestJobs {
         return;
       }
       if (reply.status === "completed" && !reply.answer.text.trim()) throw new Error("The model did not return an answer.");
-      const clarify = this.provider.clarifyCitation;
+      const clarify = this.provider.clarifyCitations;
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
       const local = reply.status === "completed" && reply.answer.research
         ? await resolveLocalCitations(reply.answer.text, reply.answer.research.localCitations, research.history.sources, messages,
@@ -238,8 +239,6 @@ export class ForestJobs {
           const answer = message(reply.answer.text, true);
           if (reply.answer.web) {
             research.history.sources.push(...reply.answer.web.sources);
-            research.history.searches.push(...reply.answer.web.searches);
-            research.history.webActivity = reply.answer.web.activity;
           }
           if (local) research.history.sources = [...research.history.sources.filter(source => source.kind !== "local"), ...local.sources];
           research.history.citations = validatedCitations(answer.text, [...reply.answer.citations, ...(local?.citations ?? [])], research.history);
@@ -254,38 +253,26 @@ export class ForestJobs {
     }
   }
 
-  private async researchAnswer(request: ChatProviderRequest, research: ResearchResult, job: Job, treeId: UUID, cheatsheet: boolean,
-    inspect: NonNullable<Parameters<ModelProvider["answer"]>[2]>) {
-    const hosted = this.provider.answerHosted;
-    if (cheatsheet || !hosted) return this.answerWithContext(request, research, job, treeId, inspect);
-    const local = request.evidence.length > 0 || request.messages.some(message => message.messageRef);
-    const seed = local ? await this.answerWithContext(request, research, job, treeId, inspect) : undefined;
-    const signal = job.controller.signal;
-    if (seed?.status === "canceled") return seed;
-    signal.throwIfAborted();
-    const expanded = { ...request, contextStatus: research.history.skipped };
-    const reply = await hosted(expanded, signal, inspect);
-    if (reply.status !== "completed") return reply.status === "failed" && seed?.status === "completed" ? seed : reply;
-    const cite = this.provider.citeAnswer;
-    if ((local || request.evidence.length > 0) && cite) {
-      signal.throwIfAborted();
-      const text = reply.answer.text;
-      const localCitations = await cite(expanded, text, signal, inspect).catch(() => []);
-      return { status: "completed", answer: { ...reply.answer, research: { answerMarkdown: text, localCitations, toolCalls: [] } } } as const;
-    }
-    return reply;
-  }
-
-  private async answerWithContext(request: ChatProviderRequest, research: ResearchResult, job: Job, treeId: UUID,
+  private async answerWithContext(answer: ModelProvider["answer"], request: ChatProviderRequest, research: ResearchResult, job: Job, treeId: UUID,
     inspect: NonNullable<Parameters<ModelProvider["answer"]>[2]>) {
     const signal = job.controller.signal;
+    const hostedHistory: NonNullable<ChatProviderRequest["hostedHistory"]> = [];
     for (let round = 0; round <= 4; round++) {
       signal.throwIfAborted();
-      const reply = await this.provider.answer(research.history.skipped.length ? { ...request, contextStatus: research.history.skipped } : request, signal, inspect);
+      const reply = await answer.call(this.provider, {
+        ...request,
+        ...(research.history.skipped.length ? { contextStatus: research.history.skipped } : {}),
+        ...(hostedHistory.length ? { hostedHistory } : {}),
+      }, signal, inspect);
       if (reply.status !== "completed") return reply;
+      if (reply.answer.web) {
+        research.history.searches.push(...reply.answer.web.searches);
+        (research.history.webActivity ??= []).push(...reply.answer.web.activity);
+      }
       const calls = reply.answer.research?.toolCalls.filter(call => call.name === "expand_source_context") ?? [];
       if (!calls.length) return reply;
       if (round === 4) break;
+      if (reply.answer.hostedContinuation) hostedHistory.push(reply.answer.hostedContinuation);
       const seen = new Set(research.history.skipped);
       for (const call of calls.slice(0, 8)) await this.expandContext(research, treeId, call, job);
       if (calls.length > 8) seen.add("Only eight source ranges can be requested per reply");
@@ -316,7 +303,11 @@ export class ForestJobs {
     }
     try {
       const previous = research.history.skipped.length;
+      const supplied = research.payload.length;
       await retrieve(this.store, research, file, undefined, "resource", "", signal, undefined, 0, call.range);
+      if (research.payload.length === supplied && research.history.skipped.length === previous) {
+        research.history.skipped.push(label + " (already supplied or empty)");
+      }
       (research.history.toolActivity ??= []).push({ label: `Source context · ${file.relativePath} · ${unit} ${from}–${to}`,
         status: previous === research.history.skipped.length ? "completed" : "skipped" });
     } catch {

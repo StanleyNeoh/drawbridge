@@ -16,6 +16,7 @@ import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { contextMenu, type ContextAction } from "../workbench/context-menu";
 import { pulseRange } from "../workbench/evidence-pulse";
 import { mountTaskThread } from "./task-thread";
+import { iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
 
 interface OpenDocument {
   removePassage?(anchor: MarkdownAnchorV1): void;
@@ -39,7 +40,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       <div class="md-filebar">
         <h1></h1>
         <div class="md-file-actions">
-          <button id="md-split" class="md-icon" type="button" aria-label="Split editor" title="Split editor" aria-pressed="false"><span aria-hidden="true"></span></button>
+          <button id="md-split" class="md-icon" type="button" aria-pressed="false"></button>
         </div>
       </div>
       <div class="md-body">
@@ -56,7 +57,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
         <aside id="md-task" class="md-task" aria-labelledby="md-task-title" hidden>
           <div class="md-task-header">
             <h2 id="md-task-title">Task chat</h2>
-            <button id="md-collapse" class="md-icon" type="button" aria-label="Collapse" title="Collapse task chat"><span aria-hidden="true"></span></button>
+            <button id="md-collapse" class="md-icon" type="button"></button>
           </div>
           <div id="md-task-thread-host"></div>
         </aside>
@@ -72,18 +73,19 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   const get = <T extends HTMLElement = HTMLElement>(id: string) => nodes.get(id)! as T;
   const task = get("md-task");
   const splitAction = get<HTMLButtonElement>("md-split");
+  labelIconButton(splitAction, "Split editor");
+  setButtonIcon(splitAction, "split");
   const secondaryPane = get("md-secondary-pane");
   const status = get("md-edit-status");
   const previewStatus = get("md-preview-status");
   const editHint = status.textContent;
   const previewHint = previewStatus.textContent;
   const currentStatus = () => rendered ? previewStatus : status;
-  const ask = document.createElement("button");
   root.querySelector("h1")!.textContent = file.name;
-  ask.type = "button";
-  ask.textContent = "Ask about source";
+  const ask = iconButton("Ask about source", "message", () => {
+    void file.ask().catch(error => { currentStatus().textContent = String(error); });
+  }, "md-icon");
   root.querySelector(".md-file-actions")!.prepend(ask);
-  ask.addEventListener("click", () => void file.ask().catch(error => { currentStatus().textContent = String(error); }));
   let taskEditor: EditorView | undefined;
   let taskThread: ReturnType<typeof mountTaskThread> | undefined;
   let taskExcerpt = "";
@@ -96,13 +98,10 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   const decoration = proposalDecorations(acceptEdit, discardEdit);
   const inline = inlineWriting(file.complete, () => !requesting && !proposals.length,
     message => { status.textContent = message; });
-  const suggest = document.createElement("button");
-  suggest.type = "button";
-  suggest.textContent = "Suggest";
-  suggest.title = "Suggest a continuation (Alt+/)";
-  suggest.addEventListener("click", () => {
+  const suggest = iconButton("Suggest", "suggest", () => {
     const view = editors.current(); view.focus(); void inline.request(view);
-  });
+  }, "md-icon");
+  labelIconButton(suggest, "Suggest", "Suggest a continuation (Alt+/)");
   root.querySelector(".md-file-actions")!.append(suggest);
   const editors = createMarkdownEditors({
     primaryHost: get("md-primary"),
@@ -170,9 +169,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     }
     return false;
   }
-  const preview = document.createElement("button");
-  preview.type = "button";
-  preview.textContent = "Preview";
+  const preview = iconButton("Preview", "preview", togglePreview, "md-icon");
   preview.setAttribute("aria-pressed", "false");
   const panes = root.querySelector<HTMLElement>(".md-panes")!;
   let rendered: HTMLElement | undefined;
@@ -244,8 +241,9 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     previewStatus.hidden = !inPreview;
     previewStatus.textContent = previewHint;
     preview.setAttribute("aria-pressed", String(inPreview));
+    labelIconButton(preview, "Preview", inPreview ? "Return to editor" : "Preview");
+    setButtonIcon(preview, inPreview ? "edit" : "preview");
   }
-  preview.addEventListener("click", togglePreview);
   root.querySelector(".md-file-actions")!.append(preview);
   root.addEventListener("click", event => { if (!rendered && event.ctrlKey && followLink()) event.preventDefault(); });
   root.addEventListener("keydown", event => {
@@ -385,12 +383,15 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
     const split = secondaryPane.hidden === true;
     secondaryPane.hidden = !split;
     splitAction.setAttribute("aria-pressed", String(split));
-    splitAction.title = split ? "Close second view" : "Split editor";
-    splitAction.setAttribute("aria-label", splitAction.title);
+    labelIconButton(splitAction, split ? "Close second view" : "Split editor");
+    setButtonIcon(splitAction, split ? "close" : "split");
     editors.setSplit(split);
     showProposals();
   });
-  get("md-collapse").addEventListener("click", collapseTask);
+  const collapse = get<HTMLButtonElement>("md-collapse");
+  labelIconButton(collapse, "Collapse task chat");
+  setButtonIcon(collapse, "collapse");
+  collapse.addEventListener("click", collapseTask);
   task.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();

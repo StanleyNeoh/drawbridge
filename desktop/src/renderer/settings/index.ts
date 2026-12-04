@@ -1,4 +1,5 @@
 import type { PageWindow } from "../../shared/forest-contracts";
+import { labelIconButton, setButtonIcon } from "../workbench/elements";
 
 export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "setModel" | "researchSettings">) {
   const theme = document.querySelector<HTMLSelectElement>("#theme")!;
@@ -22,6 +23,7 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
 
   let forestSessionId: string | undefined;
   const researchForm = document.querySelector<HTMLFormElement>("#research-settings")!;
+  setButtonIcon(researchForm.querySelector("button")!, "save");
   const beforePages = researchForm.elements.namedItem("before") as HTMLInputElement;
   const afterPages = researchForm.elements.namedItem("after") as HTMLInputElement;
   const researchStatus = researchForm.querySelector("output")!;
@@ -38,14 +40,24 @@ export function mountSettings(host: Pick<Window["drawbridge"], "getModel" | "set
   });
 
   const modelForm = document.querySelector<HTMLFormElement>("#model-settings")!;
+  setButtonIcon(modelForm.querySelector("button")!, "save");
   const modelSelect = document.querySelector<HTMLSelectElement>("#chat-model")!;
   const keyInput = document.querySelector<HTMLInputElement>("#model-key")!;
   const modelStatus = document.querySelector<HTMLOutputElement>("#model-status")!;
   const activeModel = document.querySelector<HTMLElement>("#active-model")!;
+  const settingsButton = activeModel.closest("button")!;
+  const appearance = document.querySelector<HTMLElement>("#appearance")!;
+  setButtonIcon(document.querySelector<HTMLButtonElement>("#home")!, "home");
+  setButtonIcon(document.querySelector<HTMLButtonElement>("#open-forest")!, "folder-open");
+  function updateSettingsTooltip() {
+    const label = appearance.matches(":popover-open") ? "Close appearance settings" : "Appearance and chat model";
+    labelIconButton(settingsButton, "Appearance settings", activeModel.textContent ? label + " · " + activeModel.textContent : label);
+  }
+  appearance.addEventListener("toggle", updateSettingsTooltip);
   function displayModel(settings: { model: string; hasKey: boolean }) {
     modelSelect.value = settings.model;
     activeModel.textContent = modelSelect.selectedOptions[0]?.textContent ?? settings.model;
-    activeModel.parentElement!.title = "Appearance and chat model · " + activeModel.textContent;
+    updateSettingsTooltip();
     keyInput.placeholder = settings.hasKey ? "Saved on this device" : "";
   }
   void host.getModel().then(displayModel).catch(() => { modelStatus.value = "Could not read model settings."; });

@@ -501,13 +501,14 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
               ref={closeRef}
               type="button"
               aria-label="Close zoomed image"
+              data-icon-tooltip="Close zoomed image"
               onClick={(e) => {
                 e.stopPropagation();
                 handleClose();
               }}
               className="text-muted-foreground hover:text-foreground bg-background/80 absolute end-4 top-4 rounded-md p-2"
             >
-              <XIcon className="size-5" />
+              <XIcon aria-hidden className="size-5" />
             </button>
           </div>,
           document.body,
@@ -584,9 +585,11 @@ function RegenerateButton({
       disabled={isRegenerating}
       data-slot="image-regenerate"
       aria-label="Regenerate image"
+      data-icon-tooltip="Regenerate image"
       className="hover:bg-muted inline-flex size-7 items-center justify-center rounded disabled:opacity-50"
     >
       <RefreshCwIcon
+        aria-hidden
         className={cn("size-4", isRegenerating && "animate-spin")}
       />
     </button>
@@ -604,9 +607,10 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
         onClick={() => downloadImagePart(part)}
         data-slot="image-download"
         aria-label="Download image"
+        data-icon-tooltip="Download image"
         className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
       >
-        <DownloadIcon className="size-4" />
+        <DownloadIcon aria-hidden className="size-4" />
       </button>
       <button
         type="button"
@@ -615,9 +619,10 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
         }}
         data-slot="image-copy"
         aria-label="Copy image"
+        data-icon-tooltip="Copy image"
         className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
       >
-        <CopyIcon className="size-4" />
+        <CopyIcon aria-hidden className="size-4" />
       </button>
       {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} />}
     </div>

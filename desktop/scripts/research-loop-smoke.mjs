@@ -48,6 +48,42 @@ async function launch() {
   return page;
 }
 function button(page, name) { return page.getByRole("button", { name, exact:true }); }
+async function verifyIconTooltips(page) {
+  const tooltip = page.locator(".db-icon-tooltip:popover-open");
+  const bookmark = button(page, "Bookmark page");
+  await bookmark.hover();
+  await tooltip.filter({ hasText: /^Bookmark page$/ }).waitFor();
+  await bookmark.click();
+  await tooltip.filter({ hasText: /^Remove page bookmark$/ }).waitFor();
+  assert.equal(await bookmark.getAttribute("aria-pressed"), "true");
+  await bookmark.click();
+  assert.equal(await bookmark.getAttribute("aria-pressed"), "false");
+  await page.mouse.move(1, 1);
+  await page.getByLabel("Zoom", { exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await tooltip.filter({ hasText: /^Bookmark page$/ }).waitFor();
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "hidden" });
+  assert.ok(await bookmark.evaluate(node => node === document.activeElement));
+
+  const tabClose = page.getByRole("tab", { name: "two-columns.pdf", exact: true }).locator(".dv-default-tab-action");
+  await tabClose.hover();
+  assert.equal(await tooltip.textContent(), await tabClose.getAttribute("aria-label"));
+
+  await button(page, "Appearance settings").click();
+  await page.getByLabel("Color theme").selectOption("dark");
+  await button(page, "Save model").hover();
+  await tooltip.filter({ hasText: /^Save model$/ }).waitFor();
+  await page.keyboard.press("Escape");
+
+  await button(page, "Search").click();
+  const search = page.getByRole("dialog", { name: "Search", exact: true });
+  const close = button(search, "Close Search");
+  await close.hover();
+  await search.locator(".db-icon-tooltip:popover-open").filter({ hasText: /^Close Search$/ }).waitFor();
+  await close.click();
+  await search.waitFor({ state: "hidden" });
+}
 async function verifyRegionContext(page, scan) {
   await page.keyboard.press("Shift+F10");
   const menu = page.getByRole("menu", { name: "Selected passage" });
@@ -121,7 +157,11 @@ try {
   await app.evaluate(({dialog}, root) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[root]}); }, folder);
   await button(page,"Open forest").click();
   await button(page,"two-columns.pdf").click();
-  if (process.argv.includes("--region-menu")) {
+  if (process.argv.includes("--icon-tooltips")) {
+    await button(page, "Ask about source").waitFor();
+    await verifyIconTooltips(page);
+    console.log("Icon tooltip hover, keyboard focus, toggle labels, and modal controls passed.");
+  } else if (process.argv.includes("--region-menu")) {
     await button(page, "mixed-scan.pdf").click();
     const scan = page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true });
     const chart = await selectScannedChart(page, scan);
@@ -136,7 +176,7 @@ try {
   const layer = page.locator(".wb-text-layer:visible");
   const firstRun = layer.locator("span").filter({hasText:/\S/}).first();
   await firstRun.waitFor();
-  await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(b => b.textContent === "Ask about source" && b.offsetWidth && !b.disabled));
+  await button(page, "Ask about source").click({ trial: true });
   const repeated = layer.locator("span").filter({hasText:"Keep the source passage in view."});
   assert.equal(await repeated.count(),2);
   const quote = await selectText(repeated.last(), 0, 32);

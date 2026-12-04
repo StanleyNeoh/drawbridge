@@ -110,6 +110,9 @@ function registerForestHandlers(profile, getWindow, trusted) {
   bound("chat", (current, id) => current.store.readChat(id));
   bound("search", (current, ...args) => current.discovery.search(...args));
   bound("move-entry", (current, ...args) => current.store.moveEntry(...args));
+  bound("rename-file", (current, ...args) => current.store.renameFile(...args));
+  bound("file-version", (current, path) => current.store.fileVersion(path));
+  bound("delete-file", (current, ...args) => current.store.deleteFile(...args));
   bound("move-chat", (current, ...args) => current.store.moveChat(...args));
   bound("create-entry", (current, ...args) => current.store.createExplorerItem(...args));
   bound("organize", (current, ...args) => current.discovery.organizeTree(...args));

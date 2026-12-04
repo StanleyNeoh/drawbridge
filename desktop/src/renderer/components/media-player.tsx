@@ -213,6 +213,7 @@ export function AudioPlayer({
       <button
         type="button"
         aria-label={`${playing ? "Pause" : "Play"}${playbackLabel}`}
+        data-icon-tooltip={`${playing ? "Pause" : "Play"}${playbackLabel}`}
         disabled={hasError}
         onClick={togglePlayback}
         className={cn(
@@ -337,6 +338,7 @@ export function VideoPlayer({
           <button
             type="button"
             aria-label={`Play ${title ?? "video"}`}
+            data-icon-tooltip={`Play ${title ?? "video"}`}
             onClick={() => {
               flushSync(() => source.arm());
               videoRef.current?.focus();

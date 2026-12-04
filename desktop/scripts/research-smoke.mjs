@@ -47,10 +47,9 @@ try {
   const chat = page.locator(".wb-chat-panel:visible");
   await chat.getByLabel("Question", { exact: true }).fill("Summarize the source.");
   await chat.getByRole("button", { name: "Send question" }).click();
-  await chat.getByText("Activity", { exact: true }).click();
-  await chat.getByText(/Skipped · source.pdf p. 2/).waitFor();
+  await chat.locator(".wb-research-activity > summary").click();
+  await chat.getByText(/source.pdf p. 2/).waitFor();
   await chat.getByRole("button", { name: "Citation 1", exact: true }).click();
-  await chat.getByRole("button", { name: "Jump to highlight", exact: true }).click();
   const mark = page.locator(".wb-reader-mark.wb-region-pulsing:visible").first();
   await mark.waitFor();
   await mark.waitFor({ state: "hidden" });
@@ -58,7 +57,7 @@ try {
   await pdfTab.hover();
   await pdfTab.locator(".dv-default-tab-action").click();
   await pdfTab.waitFor({ state: "hidden" });
-  await chat.getByRole("button", { name: "Jump to highlight", exact: true }).click();
+  await chat.getByRole("button", { name: "Citation 1", exact: true }).click();
   await mark.waitFor();
   await mark.waitFor({ state: "hidden" });
   const manifest = JSON.parse(await readFile(path.join(folder, ".meta/forest.json"), "utf8"));
@@ -74,10 +73,9 @@ try {
       const body = JSON.parse(init.body);
       const answer = "The selected chart contains the measurements.";
       const citation = { answerQuote: answer, evidence: [{ sourceId: "source-1", quote: null }] };
-      const last = body.messages.at(-1).content;
       if (!init.body.includes("data:image/png;base64,")) throw new Error("Expected the selected region");
-      const content = body.tools ? answer : JSON.stringify(last.startsWith('{"finalMarkdown":')
-        ? { localCitations: [citation] } : { answerMarkdown: answer, localCitations: [citation], toolCalls: [] });
+      if (!body.tools) throw new Error("Expected a web-enabled image request");
+      const content = answer + "\n\n<drawbridge>\n" + JSON.stringify({ localCitations: [citation], toolCalls: [] }) + "\n</drawbridge>";
       return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
     };
   });
@@ -92,8 +90,6 @@ try {
   await annotate(page, "Explain this", question, chart);
   const chartChat = page.getByRole("tabpanel", { name: question, exact: true });
   await chartChat.getByRole("button", { name: "Citation 1", exact: true }).click();
-  await chartChat.getByRole("region", { name: "Citation details" }).getByText("Page 2 · Image region", { exact: true }).waitFor();
-  await chartChat.getByRole("button", { name: "Jump to highlight", exact: true }).click();
   await mark.waitFor();
   assert.equal(await reader.getByRole("spinbutton", { name: "Page number" }).inputValue(), "2");
   await mark.waitFor({ state: "hidden" });

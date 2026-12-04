@@ -57,30 +57,7 @@
   background: transparent;
   border-color: transparent;
 }
-:is(#md-split, .md-split) span {
-  display: block;
-  width: 15px;
-  height: 12px;
-  border: 1.5px solid currentColor;
-  border-radius: 2px;
-  position: relative;
-}
-:is(#md-split, .md-split) span::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  border-left: 1px solid currentColor;
-}
-:is(#md-split, .md-split)[aria-pressed="true"] { background: var(--md-selection); }
-:is(#md-collapse, .md-collapse) span {
-  width: 8px;
-  height: 8px;
-  border: solid currentColor;
-  border-width: 1.5px 1.5px 0 0;
-  transform: rotate(45deg);
-}
+.md-workspace button.md-icon[aria-pressed="true"] { background: var(--md-selection); }
 
 .md-filebar {
   display: flex;

@@ -2,9 +2,13 @@ import { diffChars } from "diff";
 import type { Element, Root, Text } from "hast";
 import type { VFile } from "vfile";
 
-export interface InlineCitations { original: string; ends: number[]; panelId: string }
+export interface InlineCitations {
+  original: string;
+  ends: number[];
+  destinations: Array<{ tooltip?: string; dialog?: boolean }>;
+}
 
-export function inlineCitationMarkers({ original, ends, panelId }: InlineCitations) {
+export function inlineCitationMarkers({ original, ends, destinations }: InlineCitations) {
   return (root: Root, file: VFile) => {
     const rendered = String(file.value);
     const boundaries = new Map<number, number>();
@@ -21,7 +25,9 @@ export function inlineCitationMarkers({ original, ends, panelId }: InlineCitatio
     const placements = ends.map((end, index) => ({ offset: boundaries.get(end) ?? end, index })).sort((a, b) => a.offset - b.offset);
     let cursor = 0;
     const marker = (index: number): Element => ({ type: "element", tagName: "button", properties: {
-      type: "button", className: ["wb-inline-citation"], dataCitationIndex: index, ariaLabel: `Citation ${index + 1}`, ariaControls: [panelId],
+      type: "button", className: ["wb-inline-citation"], dataCitationIndex: index, ariaLabel: `Citation ${index + 1}`,
+      ariaHasPopup: destinations[index]?.dialog ? "dialog" : undefined,
+      dataIconTooltip: destinations[index]?.tooltip,
     }, children: [{ type: "text", value: String(index + 1) }] });
     const take = (offset: number) => {
       const result: Element[] = [];

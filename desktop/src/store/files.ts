@@ -53,9 +53,11 @@ export class ForestFiles {
   async move(from: string, to: string) {
     const source = await this.resolvePath(from);
     const destination = await this.resolvePath(to, true);
+    const caseChange = process.platform === "win32" && source !== destination && source.toLowerCase() === destination.toLowerCase();
     try {
-      await lstat(destination);
-      throw new Error("That destination is occupied");
+      const existing = await lstat(destination, { bigint: true });
+      const original = caseChange ? await lstat(source, { bigint: true }) : undefined;
+      if (!original || existing.dev !== original.dev || existing.ino !== original.ino) throw new Error("That destination is occupied");
     } catch (error) { if (!missing(error)) throw error; }
     await rename(source, destination);
   }

@@ -1,4 +1,6 @@
 import { webUrl, type EvidenceHistory, type EvidenceSource, type WebActivity, type WebPage, type WebToolStatus } from "../shared/forest-contracts";
+import type { HostedContinuation } from "../shared/provider-contracts";
+import { parseHostedResearchResponse } from "../research/prompts/research-reply";
 
 type Obj = Record<string, unknown>;
 const object = (value: unknown): Obj => value !== null && typeof value === "object" ? value as Obj : {};
@@ -97,4 +99,24 @@ export function hostedAnswer(data: unknown, endpoint: ReturnType<typeof hostedCo
   if (!text.trim()) throw new Error("Empty hosted answer");
   const searches = activity.flatMap(item => item.kind === "search" ? item.queries.map(query => ({ query, status: item.status })) : []);
   return { text, citations, web: { sources, searches, activity } };
+}
+
+export function hostedResearchAnswer(data: unknown, endpoint: HostedContinuation["endpoint"], imageIds: ReadonlySet<string>) {
+  const answer = hostedAnswer(data, endpoint);
+  const research = parseHostedResearchResponse(answer.text, imageIds);
+  const text = research.answerMarkdown;
+  const citations = answer.citations.filter(item => item.claim.to <= text.length);
+  const ids = new Set(citations.flatMap(item => item.evidenceIds));
+  const sources = answer.web.sources.filter(source => ids.has(source.id));
+  const body = object(data);
+  const message = object(object(array(body.choices)[0]).message);
+  const hostedContinuation = research.toolCalls.length ? {
+    endpoint,
+    items: endpoint === "responses" ? array(body.output).map(object) : [{
+      role: "assistant",
+      content: answer.text,
+      ...(Array.isArray(message.server_tool_calls) ? { server_tool_calls: message.server_tool_calls } : {}),
+    }],
+  } : undefined;
+  return { text, citations, research, hostedContinuation, web: { ...answer.web, sources } };
 }

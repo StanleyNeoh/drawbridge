@@ -1,5 +1,5 @@
 import { DropdownMenu } from "radix-ui";
-import { MoreHorizontalIcon } from "lucide-react";
+import { MoreHorizontalIcon, RotateCwIcon, SquareIcon } from "lucide-react";
 import { MarkdownText } from "@/renderer/components/markdown-text";
 import { ActionBarMorePrimitive, useAuiState, type TextMessagePartProps, type ThreadMessageLike } from "@assistant-ui/react";
 import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
@@ -40,6 +40,9 @@ export interface ForestSession {
 
 export interface ForestWorkbenchApi {
   moveEntry(path: string, folder: string, kind: "file" | "folder"): Promise<void>;
+  renameFile(path: string, name: string): Promise<void>;
+  fileVersion(path: string): Promise<string>;
+  deleteFile(path: string, version: string): Promise<void>;
   moveChat(id: string, folder: string): Promise<void>;
   createEntry(folder: string, name: string, kind: "file" | "folder"): Promise<void>;
   readChat(id: string): Promise<ChatRecordV1>;
@@ -145,7 +148,7 @@ function ConversationQuestion({ text }: TextMessagePartProps) {
   return <div className="wb-question-row">
     <p className="wb-sent-question" data-passage-message={turn ? "" : undefined} data-message-id={turn?.question.id}>{text}</p>
     {requests?.length ? <DropdownMenu.Root>
-      <DropdownMenu.Trigger className="wb-raw-trigger" aria-label="Question options"><MoreHorizontalIcon size={16} /></DropdownMenu.Trigger>
+      <DropdownMenu.Trigger className="wb-raw-trigger" aria-label="Question options" data-icon-tooltip="Question options"><MoreHorizontalIcon size={16} aria-hidden="true" /></DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="wb-raw-menu" align="end" sideOffset={4} collisionPadding={8}>
           <DropdownMenu.Item onSelect={() => setTimeout(() => view.inspect(requests), 0)}>View raw</DropdownMenu.Item>
@@ -205,10 +208,10 @@ function ConversationReplyDetails() {
         {chatTitle(chat)}
       </button>;
     }) : null}
-    {pending ? <button type="button" className="wb-button" disabled={changing}
-      onClick={() => void changeAttempt(() => options.cancel(attempt.id))}>Cancel</button> : null}
-    {!pending && !answer && options.retry ? <button type="button" className="wb-button" disabled={changing}
-      onClick={() => void changeAttempt(() => options.retry!(turn.question.id, attempt.id))}>Retry</button> : null}
+    {pending ? <button type="button" className="wb-button wb-icon-button" disabled={changing} aria-label="Cancel" data-icon-tooltip="Cancel"
+      onClick={() => void changeAttempt(() => options.cancel(attempt.id))}><SquareIcon size={16} aria-hidden="true" /></button> : null}
+    {!pending && !answer && options.retry ? <button type="button" className="wb-button wb-icon-button" disabled={changing} aria-label="Retry" data-icon-tooltip="Retry"
+      onClick={() => void changeAttempt(() => options.retry!(turn.question.id, attempt.id))}><RotateCwIcon size={16} aria-hidden="true" /></button> : null}
     {!answer ? <ResearchActivity history={attempt.evidence} /> : null}
   </>;
 }
@@ -224,24 +227,20 @@ export function createConversation(options: ConversationOptions) {
   const panel = element("section", "wb-panel wb-chat-panel");
   const sourceBar = element("header", "wb-panel-bar");
   let sourceLink: HTMLButtonElement | undefined;
+  let sourceStatus: HTMLElement | undefined;
   if (options.source) {
     const source = options.source;
     const link = button(source.relativePath, () => options.openSource ? options.openSource() : options.open(source.resourceId), "wb-source-link");
     sourceLink = link;
     link.disabled = !!options.sourceUnavailable;
-    sourceBar.append(link);
-    if (link.disabled) sourceBar.append(element("span","wb-page-number","Source unavailable"));
+    sourceStatus = element("span", "wb-page-number", "Source unavailable");
+    sourceStatus.hidden = !link.disabled;
+    sourceBar.append(link, sourceStatus);
     panel.append(sourceBar);
   } else if (options.summary?.parent?.kind === "branch") {
     const parentId = options.summary.parent.anchor.chatId;
     sourceBar.append(button("Parent conversation", () => options.openSource ? options.openSource() : options.open(parentId), "wb-source-link"));
     panel.append(sourceBar);
-  }
-  const anchor=options.summary?.parent?.anchor;
-  if (anchor && "text" in anchor) {
-    const excerpt=element("details","wb-ancestors");
-    excerpt.append(element("summary",undefined,"Original excerpt"),element("blockquote","wb-chat-excerpt",visiblePassageText(anchor.text)));
-    sourceBar.append(excerpt);
   }
   if (options.ancestors?.length) {
     const path = element("details","wb-ancestors");
@@ -262,7 +261,14 @@ export function createConversation(options: ConversationOptions) {
   let snapshot = conversationSnapshot(options.chat, options);
   let sending = false;
   let disposed = false;
+  let closeInspector: (() => void) | undefined;
   let error: string | undefined;
+
+  function inspect(requests: ChatRequestSnapshot[], response = false, fallback?: string) {
+    if (disposed) return;
+    closeInspector?.();
+    closeInspector = inspectRaw(panel, requests, response, fallback);
+  }
 
   function showError(reason: unknown) {
     if (disposed) return;
@@ -302,7 +308,7 @@ export function createConversation(options: ConversationOptions) {
       isSendDisabled: sending || (!!options.summary && !chat),
       onSend: send,
       children: <ConversationThreadContext.Provider value={{
-        chatId: chat?.id, turns, branches, options, inspect: (requests, response = false, fallback) => inspectRaw(panel, requests, response, fallback), report: showError,
+        chatId: chat?.id, turns, branches, options, inspect, report: showError,
       }}>
         <Thread autoFocus={false} components={researchThreadComponents} messagesLabel="Conversation history"
           viewport={{ className: "wb-history scroll-auto", turnAnchor: "bottom", scrollToBottomOnInitialize: false, scrollToBottomOnRunStart: false }}
@@ -451,8 +457,14 @@ export function createConversation(options: ConversationOptions) {
   });
   renderObserver.observe(history, { childList: true, subtree: true });
   return { element: panel, update, failed(reason: unknown) { loading.hidden = true; showError(reason); },
-    relocate(relativePath: string) { if (sourceLink) sourceLink.textContent = relativePath; }, dispose() {
+    relocate(relativePath: string, available: boolean) {
+      if (!sourceLink || !sourceStatus) return;
+      sourceLink.textContent = relativePath;
+      sourceLink.disabled = !available;
+      sourceStatus.hidden = available;
+    }, dispose() {
     disposed = true;
+    closeInspector?.();
     renderObserver.disconnect();
     cancelAnimationFrame(pendingHighlights);
     releaseKeys();

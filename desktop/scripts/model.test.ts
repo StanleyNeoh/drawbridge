@@ -6,6 +6,7 @@ import { modelSettings } from "../src/host/model";
 import type { ChatProviderRequest } from "../src/shared/provider-contracts";
 import { MockProvider } from "../src/providers/mock-provider";
 import { parseDocumentRevision, type ChatRequestSnapshot } from "../src/shared/forest-contracts";
+import type { ResearchResponse } from "../src/research/prompts/research-reply";
 
 test("live transport restricts destinations, separates credentials, and validates structured replies", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-"));
@@ -104,31 +105,82 @@ test("both configured models use their supported hosted web endpoint and native 
   const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "test" };
   const article = "https://example.com/article";
   const annotation = { type: "url_citation", url: article, start_index: 2, end_index: 6 };
+  const metadata = { localCitations: [{ answerQuote: "Test", evidence: [{ sourceId: "source-1", quote: "source text" }] }], toolCalls: [] };
+  const firstRequest: Omit<ResearchResponse, "answerMarkdown"> = {
+    localCitations: [], toolCalls: [{ name: "expand_source_context", sourceId: "source-1", range: { unit: "line", from: 5, to: 7 } }],
+  };
+  const block = (payload: unknown) => "\n<drawbridge>\n" + JSON.stringify(payload) + "\n</drawbridge>";
+  const expansion = block(firstRequest).trimStart();
+  let hostedText = "🌿 Test" + block(metadata);
+  const metadataAnnotation = { ...annotation, url: "https://example.com/metadata", start_index: 8, end_index: 12 };
+  const previousSearch = { type: "web_search_call", status: "completed", action: { type: "search", query: "example" } };
   const settings = modelSettings(dir, new MockProvider(), storage, async (url, init) => {
     const body = JSON.parse(String(init.body));
+    if (body.response_format?.type === "json_object") {
+      expect(body.messages[0].content).toContain('"matches"');
+      expect(JSON.parse(body.messages.at(-1).content)).toMatchObject({ citations: [{ citationId: "citation-1" }] });
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: '{"matches":[{"citationId":"citation-1","matchId":"match-2"}]}' } }] });
+    }
+    const instructions = body.instructions ?? body.messages[0].content;
+    expect(instructions).toContain('"type":"object"');
+    expect(instructions).toContain('"localCitations"');
+    expect(instructions).toContain('"from":4,"to":5');
+    expect(instructions).toContain("ambiguous subject");
+    expect(instructions).not.toContain("search_forest");
     if (body.model === "deepseek-flash") {
       expect(url).toBe("https://api.deepseek.com/chat/completions");
       expect(body.response_format).toEqual({ type: "text" });
       expect(body.tools).toEqual([{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }]);
-      return Response.json({ choices: [{ finish_reason: "stop", message: {
-        content: "🌿 Test", annotations: [{ type: "url_citation", url_citation: annotation }],
-      } }] });
+      const serverToolCalls = [{ calls: [previousSearch] }];
+      if (body.messages.some((message: { role: string }) => message.role === "assistant")) {
+        expect(body.messages.at(-2)).toEqual({ role: "assistant", content: expansion, server_tool_calls: serverToolCalls });
+      }
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content: hostedText, server_tool_calls: serverToolCalls,
+        annotations: [annotation, metadataAnnotation].map(url_citation => ({ type: "url_citation", url_citation })) } }] });
     }
     expect(url).toBe("https://api.deepseek.com/responses");
     expect(body.tools).toEqual([{ type: "web_search" }]);
     expect(body.text.format).toEqual({ type: "text" });
+    if (body.input.some((item: { type?: string }) => item.type === "web_search_call")) {
+      expect(body.input.at(-3)).toEqual(previousSearch);
+      expect(body.input.at(-2).content[0].text).toBe(expansion);
+    }
     return Response.json({ status: "completed", output: [
-      { type: "web_search_call", status: "completed", action: { type: "search", query: "example" } },
-      { type: "message", role: "assistant", content: [{ type: "output_text", text: "🌿 Test", annotations: [annotation] }] },
+      previousSearch,
+      { type: "message", role: "assistant", content: [{ type: "output_text", text: hostedText, annotations: [annotation, metadataAnnotation] }] },
     ] });
   });
   try {
     expect(settings.provider.answerHosted).toBeUndefined();
     for (const model of ["deepseek-flash", "deepseek-v4-pro"]) {
       settings.configure(model, "test");
-      const reply = await settings.provider.answerHosted!({ messages: [{ role: "user", text: "Find an article." }], evidence: [] }, new AbortController().signal);
-      expect(reply).toMatchObject({ status: "completed", answer: { text: "🌿 Test", citations: [{ claim: { from: 3, to: 7 }, evidenceIds: ["web-1"] }],
-        web: { sources: [{ kind: "web", url: article }] } } });
+      const request: ChatProviderRequest = { messages: [{ role: "user", text: "Find an article." }],
+        evidence: [{ id: "source-1", kind: "text", text: "source text" }] };
+      const signal = new AbortController().signal;
+      const snapshots: ChatRequestSnapshot[] = [];
+      const inspect = async (snapshot: ChatRequestSnapshot) => { snapshots.push(snapshot); };
+      const expected = { status: "completed", answer: { text: "🌿 Test", citations: [{ claim: { from: 3, to: 7 }, evidenceIds: ["web-1"] }],
+        research: { answerMarkdown: "🌿 Test", ...metadata }, web: { sources: [{ kind: "web", url: article }] } } };
+      hostedText = "🌿 Test" + block(metadata);
+      expect(await settings.provider.answerHosted!(request, signal, inspect)).toMatchObject(expected);
+      hostedText = expansion;
+      const round = await settings.provider.answerHosted!(request, signal, inspect);
+      if (round.status !== "completed" || !round.answer.hostedContinuation) throw new Error("Expected a context expansion round");
+      expect(round.answer.research).toEqual({ answerMarkdown: "", ...firstRequest });
+      hostedText = "🌿 Test" + block(metadata);
+      expect(await settings.provider.answerHosted!({ ...request, hostedHistory: [round.answer.hostedContinuation] }, signal, inspect)).toMatchObject(expected);
+      expect(snapshots.filter(item => item.response).map(item => item.purpose)).toEqual(["web-tool", "web-tool", "web-tool"]);
+      for (const text of ["Missing metadata.", "Answer." + block(firstRequest),
+        block({ ...firstRequest, toolCalls: [{ name: "search_forest", query: "rainfall" }] }),
+        "Answer." + block({ ...metadata, unknown: true }),
+        "Answer." + block(metadata) + "\nUnexpected trailing text"]) {
+        hostedText = text;
+        expect(await settings.provider.answerHosted!(request, signal)).toEqual({ status: "failed", code: "unavailable" });
+      }
+      const resolved = await settings.provider.clarifyCitations!([{ citationId: "citation-1", claim: "Test", source: "source-1",
+        quote: "source text", candidates: [{ matchId: "match-2", before: "", after: "" }] }], signal, inspect);
+      expect(resolved).toBe('{"matches":[{"citationId":"citation-1","matchId":"match-2"}]}');
+      expect(snapshots.at(-1)?.purpose).toBe("citation-resolution");
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

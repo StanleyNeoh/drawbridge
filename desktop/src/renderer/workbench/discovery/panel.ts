@@ -1,5 +1,5 @@
 import cytoscape, { type Core } from "cytoscape";
-import { button, element, iconButton } from "../elements";
+import { button, element, iconButton, labelIconButton, setButtonIcon } from "../elements";
 import type { ForestSession, ForestWorkbenchApi } from "../../chat/conversation";
 import type { PassageAnchorV1 } from "../../../shared/forest-contracts";
 import { forestGraph, type Link } from "../../../research/discovery/index-data";
@@ -50,9 +50,7 @@ export function mountDiscovery(options: Controls) {
     const dialog = element("dialog", "db-discovery");
     dialog.setAttribute("aria-label", view);
     const header = element("header");
-    const close = button("×", () => dialog.close());
-    close.setAttribute("aria-label", "Close " + view);
-    close.title = "Close";
+    const close = iconButton("Close " + view, "close", () => dialog.close());
     header.append(element("h2", undefined, view), close);
     const controls = element("div", "discovery-controls");
     const output = element("div", "discovery-results");
@@ -86,7 +84,7 @@ export function mountDiscovery(options: Controls) {
         .map(value => [value, value || "All match types"]));
       const unavailable = element("input"); unavailable.type = "checkbox";
       const label = element("label"); label.append(unavailable, "Unavailable sources");
-      controls.append(query, files, classes, label, button("Organize library", () => { dialog.close(); show("Library"); }));
+      controls.append(query, files, classes, label, iconButton("Organize library", "folder", () => { dialog.close(); show("Library"); }));
       let request = 0;
       let debounce: ReturnType<typeof setTimeout>;
       const render = async () => {
@@ -140,12 +138,14 @@ export function mountDiscovery(options: Controls) {
           const row = element("div", "discovery-library-row");
           const chat = session.chats.find(c => c.treeId === tree.id && c.parent?.kind !== "branch");
           const target = tree.root.kind === "chat" ? tree.root.chatId : chat?.id || tree.root.resourceId;
-          const edit = button("✎", () => {
+          const edit = iconButton("Rename or move " + tree.title, "edit", () => {
             const form = element("form", "discovery-edit");
             const title = element("input"); title.value = tree.title; title.required = true; title.maxLength = 160; title.setAttribute("aria-label", "Tree title");
             const folder = element("input"); folder.value = tree.libraryFolder ?? ""; folder.placeholder = "Library folder"; folder.setAttribute("aria-label", "Library folder");
-            const submit = element("button", "wb-button", "Save"); submit.type = "submit";
-            form.append(title, folder, submit, button("Cancel", render));
+            const submit = element("button", "wb-button wb-icon-button"); submit.type = "submit";
+            labelIconButton(submit, "Save");
+            setButtonIcon(submit, "save");
+            form.append(title, folder, submit, iconButton("Cancel", "close", render));
             form.addEventListener("submit", async event => {
               event.preventDefault(); submit.disabled = true;
               try { await options.host.organizeTree(tree.id, title.value, folder.value); await options.refresh(); render(); }
@@ -153,7 +153,6 @@ export function mountDiscovery(options: Controls) {
             });
             row.replaceWith(form); title.focus();
           });
-          edit.setAttribute("aria-label", "Rename or move " + tree.title); edit.title = "Rename or move";
           row.append(button(tree.title, () => visit(target), "discovery-row"), edit);
           parent.append(row);
         }
@@ -166,11 +165,8 @@ export function mountDiscovery(options: Controls) {
 
     const filter = select("Mind map filter", [["", "All nodes"], ["pdf", "PDF"], ["markdown", "Markdown"], ["chat", "Conversations"]]);
     const zoom = (factor: number) => graph?.zoom({ level: graph.zoom() * factor, renderedPosition: { x: graph.width() / 2, y: graph.height() / 2 } });
-    const scale = (title: string, glyph: string, action: () => void) => {
-      const control = button(glyph, action); control.setAttribute("aria-label", title); control.title = title; return control;
-    };
-    controls.append(filter, scale("Zoom out", "−", () => zoom(0.8)), scale("Zoom in", "+", () => zoom(1.25)),
-      scale("Fit graph", "Fit", () => graph?.fit(undefined, 24)));
+    controls.append(filter, iconButton("Zoom out", "zoom-out", () => zoom(0.8)), iconButton("Zoom in", "zoom-in", () => zoom(1.25)),
+      iconButton("Fit graph", "fit", () => graph?.fit(undefined, 24)));
     const canvas = element("div", "discovery-canvas");
     const links = select("Mind map navigation", []);
     controls.append(links);

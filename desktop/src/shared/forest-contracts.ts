@@ -57,6 +57,8 @@ export function parseResourceRef(value: unknown): ResourceRef {
 
 export interface ResourceRecord extends ResourceRef {
   revision: DocumentRevision;
+  // Keep the identity of an explicitly deleted source for saved research.
+  deleted?: true;
 }
 
 // Text offsets are a half-open range in UTF-16 code units.
@@ -189,7 +191,7 @@ export interface EvidenceHistory {
 export interface ChatRequestSnapshot {
   provider: "deepseek" | "mock";
   endpoint?: "responses";
-  purpose?: "hosted-answer" | "local-citations" | "citation-clarification";
+  purpose?: "web-tool" | "citation-resolution" | "hosted-answer" | "local-citations" | "citation-clarification";
   prompt: string;
   body: Record<string, unknown>;
   response?: string;

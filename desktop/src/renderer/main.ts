@@ -21,6 +21,9 @@ declare global {
       readChat: Scoped<ForestApi["readChat"]>;
       search: Scoped<ForestApi["search"]>;
       moveEntry: Scoped<ForestApi["moveEntry"]>;
+      renameFile: Scoped<ForestApi["renameFile"]>;
+      fileVersion: Scoped<ForestApi["fileVersion"]>;
+      deleteFile: Scoped<ForestApi["deleteFile"]>;
       moveChat: Scoped<ForestApi["moveChat"]>;
       createEntry: Scoped<ForestApi["createEntry"]>;
       ask: Scoped<ForestApi["ask"]>;
@@ -81,6 +84,9 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     workbench = mountForestWorkbench(workbenchPanel, session, {
       refresh: () => host.refreshForest(id),
       moveEntry: (...args) => host.moveEntry(id, ...args),
+      renameFile: (...args) => host.renameFile(id, ...args),
+      fileVersion: path => host.fileVersion(id, path),
+      deleteFile: (...args) => host.deleteFile(id, ...args),
       moveChat: (...args) => host.moveChat(id, ...args),
       createEntry: (...args) => host.createEntry(id, ...args),
       complete: prefix => host.complete(id, prefix),

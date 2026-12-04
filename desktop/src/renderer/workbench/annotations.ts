@@ -2,6 +2,7 @@ import { chatTitle, type ForestSession, type ForestWorkbenchApi } from "../chat/
 import { button, element } from "./elements";
 import { visiblePassageText, type ChatRecordV1, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import type { ChatSummary } from "../../shared/chat-summary";
+import { windowHeading } from "./floating-window";
 
 export function anchorKey(anchor: PassageAnchorV1) {
   const where = "source" in anchor ? anchor.source.resourceId : [anchor.chatId, anchor.messageId];
@@ -49,6 +50,7 @@ export function chatDetails(root:HTMLElement, chat:ChatRecordV1 | ChatSummary, s
 export function showAnnotations(root:HTMLElement, session:ForestSession,
   jump:(anchor:PassageAnchorV1)=>void, edit:(note:NoteRecordV1)=>void, open:(id:string)=>void, selection:PassageAnchorV1) {
   const dialog = makeDialog(root,"Saved passage");
+  dialog.firstElementChild?.replaceWith(windowHeading("Saved passage", () => dialog.close()));
   const groups = new Map<string,{anchor:PassageAnchorV1; notes:NoteRecordV1[]; chats:ChatSummary[]; highlights:number}>();
   function group(anchor:PassageAnchorV1) {
     const key = anchorKey(anchor);
@@ -73,7 +75,7 @@ export function showAnnotations(root:HTMLElement, session:ForestSession,
     if (highlights) entry.append(element("span", "wb-annotation-chat","Highlight"));
     list.append(entry);
   }
-  dialog.append(list,button("Close",()=>dialog.close())); dialog.showModal();
+  dialog.append(list); dialog.showModal();
 }
 
 export async function confirmRemoval(root: HTMLElement, session: ForestSession, host: ForestWorkbenchApi,

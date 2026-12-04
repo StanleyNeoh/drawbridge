@@ -1,7 +1,7 @@
 import workerAsset from "pdfjs-dist/build/pdf.worker.mjs" with { type: "file" };
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFWorker } from "pdfjs-dist/types/src/display/api";
 import { parseUuid, type PdfTextAnchorV1, type PdfRegionAnchorV1, type ResourceRecord } from "../../shared/forest-contracts";
-import { button, element } from "../workbench/elements";
+import { button, element, iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
@@ -76,36 +76,36 @@ export function createReader(options: ReaderOptions) {
   let regionBox: HTMLElement | undefined;
   function say(message: string) { status.textContent = message; status.hidden = !message; }
   function save() { options.save({ page, zoom: scale, bookmarks: [...bookmarks] }); }
-  function icon(label: string, glyph: string, fn: () => void) {
-    const control = button(glyph, fn);
-    control.setAttribute("aria-label", label);
-    control.title = label;
-    return control;
-  }
-  const prev = icon("Previous page", "‹", () => go(page - 1));
-  const next = icon("Next page", "›", () => go(page + 1));
-  const bookmark = icon("Bookmark page", "☆", () => {
+  const prev = iconButton("Previous page", "previous", () => go(page - 1));
+  const next = iconButton("Next page", "next", () => go(page + 1));
+  const bookmark = iconButton("Bookmark page", "bookmark", () => {
     if (bookmarks.has(page)) bookmarks.delete(page); else bookmarks.add(page);
     bookmarkControls(); save();
   });
   function bookmarkControls() {
-    bookmark.setAttribute("aria-pressed", String(bookmarks.has(page)));
-    bookmark.textContent = bookmarks.has(page) ? "★" : "☆";
+    const bookmarked = bookmarks.has(page);
+    bookmark.setAttribute("aria-pressed", String(bookmarked));
+    labelIconButton(bookmark, "Bookmark page", bookmarked ? "Remove page bookmark" : "Bookmark page");
+    setButtonIcon(bookmark, bookmarked ? "bookmark-remove" : "bookmark");
     list.replaceChildren(new Option("Bookmarks", ""));
     for (const n of [...bookmarks].sort((a,b) => a-b)) list.add(new Option("Page " + n, String(n)));
     list.hidden = !bookmarks.size;
   }
-  const region = button("Select region", () => {
-    regionMode = !regionMode;
-    surface.classList.toggle("wb-select-region", regionMode);
-    region.setAttribute("aria-pressed", String(regionMode));
+  const region = iconButton("Select region", "region", () => {
+    setRegionMode(!regionMode);
     if (regionMode) say("Drag across the page to select an image region.");
   });
   region.setAttribute("aria-pressed", "false");
+  function setRegionMode(selecting: boolean) {
+    regionMode = selecting;
+    surface.classList.toggle("wb-select-region", selecting);
+    region.setAttribute("aria-pressed", String(selecting));
+    labelIconButton(region, "Select region", selecting ? "Exit region selection" : "Select region");
+  }
   function run(action: () => Promise<void>) {
     void action().catch(reason => { if (!disposed) say(reason instanceof Error ? reason.message : String(reason)); });
   }
-  const ask = button("Ask about source", () => run(() => options.ask(selected)));
+  const ask = iconButton("Ask about source", "message", () => run(() => options.ask(selected)));
   ask.addEventListener("pointerdown", event => event.preventDefault());
   bar.append(prev, current, count, next, zoom, bookmark, list, region, ask);
   surface.addEventListener("contextmenu", event => {
@@ -241,8 +241,8 @@ export function createReader(options: ReaderOptions) {
     const capture = await new Promise<Blob | null>(resolve => clip.toBlob(resolve,"image/png"));
     if (!capture || disposed || captured !== generation) return;
     selected = { anchor: { version: 1, kind: "pdf-region", source, revision, pageIndex: page-1, region: bounds, screenshotId: parseUuid(crypto.randomUUID()) }, capture };
-    requested = undefined; regionMode = false;
-    surface.classList.remove("wb-select-region"); region.setAttribute("aria-pressed","false");
+    requested = undefined;
+    setRegionMode(false);
     say("Image region selected."); draw();
     surface.focus({ preventScroll: true });
   });

@@ -32,34 +32,35 @@ try {
   const branchAnswer = "You asked about rainfall.";
   const reports = ["An independent report documents the experiment.", "Another report gives the date.",
     "A third report lists the equipment.", "A fourth report explains the method.", "A fifth report adds a table.", "A sixth report archives the findings."];
-  const answer = "🌧️ The control recorded $24$ mm. " + reports.join(" ");
-  await app.evaluate(({ dialog, BrowserWindow }, { forest, answer, opener, branchQuestion, branchAnswer, reports }) => {
+  const answer = "🌧️ The control recorded $24$ mm. The study measured rainfall. " + reports.join(" ");
+  await app.evaluate(({ dialog, BrowserWindow, shell }, { forest, answer, opener, branchQuestion, branchAnswer, reports }) => {
     BrowserWindow.getAllWindows()[0].setContentSize(1100, 760);
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [forest] });
+    shell.openExternal = async url => { globalThis.openedResearchUrl = url; };
     globalThis.fetch = async (_url, init) => {
       const body = JSON.parse(init.body);
       const content = body.messages.at(-1).content;
       const sources = body.messages.filter(message => message.content?.startsWith?.('{"sourceContext":'))
         .flatMap(message => JSON.parse(message.content).sourceContext);
+      const hosted = (text, localCitations) => text + "\n\n<drawbridge>\n" + JSON.stringify({ localCitations, toolCalls: [] }) + "\n</drawbridge>";
+      if (!body.tools) throw Error("Expected a single web-enabled request");
       let response;
       if (content === branchQuestion) {
-        response = { content: body.tools ? branchAnswer : JSON.stringify({ answerMarkdown: "Draft branch answer.", localCitations: [], toolCalls: [] }) };
-      } else if (content.startsWith('{"finalMarkdown":') && JSON.parse(content).finalMarkdown === branchAnswer) {
-        response = { content: JSON.stringify({ localCitations: [{ answerQuote: branchAnswer, evidence: [{ messageRef: "msg-1", quote: opener }] }] }) };
-      } else if (body.tools) {
+        response = { content: hosted(branchAnswer, [{ answerQuote: branchAnswer, evidence: [{ messageRef: "msg-1", quote: opener }] }]) };
+      } else {
         if (!sources.some(item => item.text.includes("24 mm"))) throw Error("Missing local result in hosted request");
-        response = { content: answer, annotations: reports.map((report, index) => {
+        const sourceId = sources[0].sourceId;
+        response = { content: hosted(answer, [
+          { answerQuote: "The control recorded $24$ mm.", evidence: [{ sourceId, quote: "control recorded 24 mm" }] },
+          { answerQuote: "The study measured rainfall.", evidence: [{ sourceId, quote: "The control" }, { sourceId, quote: "of rainfall" }] },
+        ]), annotations: reports.map((report, index) => {
           const start = Array.from(answer.slice(0, answer.indexOf(report))).length;
           return { type: "url_citation", url_citation: { url: `https://report${index + 1}.example.org/`, title: `Report ${index + 1}`,
             start_index: start, end_index: start + Array.from(report).length } };
-        }) };
-      } else if (content.startsWith('{"finalMarkdown":')) {
-        if (JSON.parse(content).finalMarkdown !== answer) throw Error("The citation pass changed the answer");
-        response = { content: JSON.stringify({ localCitations: [{ answerQuote: "The control recorded $24$ mm.",
-          evidence: [{ sourceId: sources[0].sourceId, quote: "control recorded 24 mm" }] }] }) };
-      } else {
-        if (!sources.some(item => item.text.includes("24 mm"))) throw Error("Missing selected local source");
-        response = { content: JSON.stringify({ answerMarkdown: "Draft answer.", localCitations: [], toolCalls: [] }) };
+        }), server_tool_calls: [{ calls: [{
+          action: { type: "search", query: "field experiment precipitation measurements from several independent research reports" },
+          status: "completed", sources: [{ url: "https://report1.example.org/", title: "Report 1" }],
+        }, { action: { type: "open_page", url: "https://report2.example.org/" }, status: "failed", page: { url: "https://report2.example.org/", title: "Report 2" } }] }] };
       }
       return Response.json({ choices: [{ finish_reason: "stop", message: response }] });
     };
@@ -85,34 +86,60 @@ try {
   const article = parent.locator(".wb-history article.md-preview");
   await article.locator(".katex").waitFor();
   assert.match(await article.textContent(), /🌧️ The control recorded/);
+  assert.equal(await article.getByText(/<drawbridge>/).count(), 0);
+  assert.equal(await parent.getByText("Original excerpt", { exact: true }).count(), 0);
   const markdownTab = page.getByRole("tab", { name: "results.md", exact: true });
   await markdownTab.hover();
   await markdownTab.locator(".dv-default-tab-action").click();
   await markdownTab.waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: opener, exact: true }).click();
-  await article.getByRole("button", { name: "Citation 2", exact: true }).focus();
+  const firstWebsite = article.getByRole("button", { name: "Citation 3", exact: true });
+  await firstWebsite.hover();
+  await page.getByRole("tooltip").getByText("https://report1.example.org/", { exact: true }).waitFor();
+  await firstWebsite.focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Open website", exact: true }).waitFor();
-  const sources = parent.getByRole("complementary", { name: "Sources", exact: true });
-  assert.equal(await sources.locator(".wb-source-groups li").count(), 5);
-  await article.getByRole("button", { name: "Citation 7", exact: true }).click();
-  await sources.getByRole("heading", { name: "Report 6", exact: true }).waitFor();
-  await sources.getByRole("button", { name: "Show all", exact: true }).click();
-  await sources.getByRole("searchbox", { name: "Filter sources" }).fill("report6.example.org");
-  assert.equal(await sources.locator(".wb-source-groups li").count(), 1);
-  const pin = page.getByRole("button", { name: "Pin sources", exact: true });
-  await pin.click();
-  await page.getByRole("button", { name: "Unpin sources", exact: true }).click();
+  assert.equal(await app.evaluate(async () => {
+    const deadline = Date.now() + 2000;
+    while (!globalThis.openedResearchUrl && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    return globalThis.openedResearchUrl;
+  }), "https://report1.example.org/");
+  assert.equal(await parent.getByRole("complementary", { name: "Sources", exact: true }).count(), 0);
+  assert.equal(await parent.getByRole("button", { name: "Pin sources", exact: true }).count(), 0);
+  await parent.locator(".wb-research-activity > summary").click();
+  await parent.getByText("Completed", { exact: true }).waitFor();
+  await parent.getByText("Failed", { exact: true }).waitFor();
+  await parent.getByText("1 result", { exact: true }).click();
+  await parent.getByText("Report 1", { exact: true }).waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(520, 660));
   await page.getByRole("button", { name: "Appearance settings" }).click();
   await page.getByLabel("Color theme").selectOption("dark");
   await page.keyboard.press("Escape");
-  await pin.waitFor({ state: "hidden" });
-  assert.equal(await sources.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
+  assert.equal(await parent.locator(".wb-research-activity").evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1100, 760));
-  await article.getByRole("button", { name: "Citation 1", exact: true }).click();
+  await article.getByRole("button", { name: "Citation 2", exact: true }).click();
+  const evidence = page.getByRole("dialog", { name: "Citation evidence", exact: true });
+  await evidence.getByRole("table").waitFor();
+  assert.equal(await evidence.getByRole("row").count(), 3);
+  const initial = await evidence.boundingBox();
+  const heading = await evidence.getByRole("heading", { name: "Citation evidence" }).boundingBox();
+  await page.mouse.move(heading.x + 8, heading.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(heading.x + 68, heading.y + 46, { steps: 6 });
+  await page.mouse.up();
+  const moved = await evidence.boundingBox();
+  assert.ok(moved.x > initial.x + 30 && moved.y > initial.y + 20);
+  await page.mouse.move(moved.x + moved.width - 5, moved.y + moved.height - 5);
+  await page.mouse.down();
+  await page.mouse.move(moved.x + moved.width - 65, moved.y + moved.height - 55, { steps: 6 });
+  await page.mouse.up();
+  const resized = await evidence.boundingBox();
+  assert.ok(resized.width < moved.width - 25 && resized.height < moved.height - 25);
+  await evidence.getByRole("row").filter({ hasText: "of rainfall" }).getByRole("button", { name: "results.md", exact: true }).click();
+  await page.waitForFunction(() => [...(CSS.highlights.get("wb-evidence-pulse") ?? [])].some(range => range.toString() === "of rainfall"));
+  await evidence.waitFor({ state: "hidden" });
+  await page.getByRole("tab", { name: opener, exact: true }).click();
   async function verifyMarkdownJump() {
-    await parent.getByRole("button", { name: "Jump to highlight", exact: true }).click();
+    await article.getByRole("button", { name: "Citation 1", exact: true }).click();
     await page.waitForFunction(() => [...(CSS.highlights.get("wb-evidence-pulse") ?? [])].some(range => range.toString() === "control recorded 24 mm"));
     await page.waitForFunction(() => !CSS.highlights.has("wb-evidence-pulse"));
   }
@@ -123,12 +150,6 @@ try {
   await page.getByRole("tab", { name: opener, exact: true }).click();
   await verifyMarkdownJump();
   await page.getByRole("tab", { name: opener, exact: true }).click();
-  await writeFile(path.join(forest, "results.md"), "# Results\n\nChanged since the citation.\n", "utf8");
-  await article.getByRole("button", { name: "Citation 1", exact: true }).click();
-  await parent.getByRole("button", { name: "Jump to highlight", exact: true }).click();
-  await parent.getByText("Exact location unavailable", { exact: true }).waitFor();
-  await parent.getByRole("region", { name: "Citation details" }).getByText("control recorded 24 mm", { exact: true }).waitFor();
-
   const textRun = article.locator("[data-source-range]").filter({ hasText: reports[0] }).first();
   await textRun.evaluate(node => {
     const range = document.createRange();
@@ -139,17 +160,22 @@ try {
   await annotate(page, "Explain this", branchQuestion);
   const branch = page.getByRole("tabpanel", { name: branchQuestion, exact: true });
   await branch.getByRole("button", { name: "Citation 1", exact: true }).click();
-  await branch.getByRole("button", { name: "Jump to highlight", exact: true }).click();
   await page.waitForFunction(expected => [...(CSS.highlights.get("wb-evidence-pulse") ?? [])].some(range => range.toString() === expected), opener);
+  await page.getByRole("tab", { name: opener, exact: true }).click();
+  await writeFile(path.join(forest, "results.md"), "# Results\n\nChanged since the citation.\n", "utf8");
+  await article.getByRole("button", { name: "Citation 1", exact: true }).click();
+  const unavailable = page.getByRole("dialog", { name: "Exact location unavailable" });
+  await unavailable.getByText("control recorded 24 mm", { exact: true }).waitFor();
+  await unavailable.getByRole("button", { name: "Close", exact: true }).click();
   await page.waitForFunction(() => !CSS.highlights.has("wb-evidence-pulse"));
   const parentTab = page.getByRole("tab", { name: opener, exact: true });
   await parentTab.hover();
   await parentTab.locator(".dv-default-tab-action").click();
   await parentTab.waitFor({ state: "hidden" });
   await page.getByRole("tab", { name: branchQuestion, exact: true }).click();
-  await branch.getByRole("button", { name: "Jump to highlight", exact: true }).click();
+  await branch.getByRole("button", { name: "Citation 1", exact: true }).click();
   await page.waitForFunction(expected => [...(CSS.highlights.get("wb-evidence-pulse") ?? [])].some(range => range.toString() === expected), opener);
-  console.log("Selected Markdown context, hosted answer, rendered math and Unicode, and exact local and web citations passed.");
+  console.log("Hosted answer, exact Markdown/chat jumps, web URL and tooltip, activity, and draggable/resizable citation table passed.");
 } finally {
   await app?.close();
   const target = await realpath(profile);

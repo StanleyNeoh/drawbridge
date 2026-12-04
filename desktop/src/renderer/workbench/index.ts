@@ -7,7 +7,7 @@ import {
 } from "dockview";
 import "dockview/dist/styles/dockview.css";
 import "./workbench.css";
-import { button, element, iconButton } from "./elements";
+import { button, element, iconButton, labelIconButton } from "./elements";
 import { forestNodes, nodeById, openingChatId, paperId, type ForestNode } from "./forest";
 import { createGraphPanel } from "./graph";
 import { createChatPanel, createMarkdownPanel, createPaperPanel } from "./panels";
@@ -153,7 +153,7 @@ export function mountWorkbench(root: HTMLElement, {
   function setExplorerOpen(open: boolean) {
     explorer.hidden = !open;
     explorerToggle.setAttribute("aria-expanded", String(open));
-    explorerToggle.title = open ? "Hide Explorer" : "Show Explorer";
+    labelIconButton(explorerToggle, "Explorer", open ? "Hide Explorer" : "Show Explorer");
   }
 
   function setStatus(message: string) {

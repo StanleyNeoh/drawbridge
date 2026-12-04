@@ -1,7 +1,7 @@
-import { parseCitationResponse, parseResearchResponse, researchInstructions } from "../research/prompts/research-reply";
+import { parseResearchResponse, researchInstructions } from "../research/prompts/research-reply";
 import type { ChatProviderAnswer, ChatProviderRequest, ModelProvider, ProviderReply } from "../shared/provider-contracts";
 import type { ProviderFailure } from "../shared/forest-contracts";
-import { hostedAnswer, hostedConfiguration } from "./deepseek-web";
+import { hostedResearchAnswer, hostedConfiguration } from "./deepseek-web";
 import { clarificationPrompt } from "../research/context/citations";
 
 export type DeepSeekTransport = (url: string, init: RequestInit) => Promise<Response>;
@@ -12,7 +12,6 @@ interface DeepSeekOptions {
   structured: boolean;
   hosted?: boolean;
   clarify?: boolean;
-  citationsOnly?: boolean;
   inspect?: Parameters<ModelProvider["answer"]>[2];
   transport: DeepSeekTransport;
 }
@@ -24,7 +23,7 @@ const failures: Partial<Record<number, ProviderFailure>> = {
 };
 
 export async function answerDeepSeek(
-  request: ChatProviderRequest, signal: AbortSignal, { model, readKey, structured, hosted, clarify, citationsOnly, inspect, transport }: DeepSeekOptions,
+  request: ChatProviderRequest, signal: AbortSignal, { model, readKey, structured, hosted, clarify, inspect, transport }: DeepSeekOptions,
 ): Promise<ProviderReply<ChatProviderAnswer>> {
   const images = request.evidence.filter(item => item.kind === "image");
   if (images.length && model !== "deepseek-flash") return { status: "completed", answer: {
@@ -39,20 +38,29 @@ export async function answerDeepSeek(
     const evidence = request.evidence.filter(item => item.kind === "text").map(item => item.id + "\n" + item.text).join("\n\n");
     const web = hosted ? hostedConfiguration(model) : undefined;
     const tools = web?.tools.map(type => ({ type }));
-    const instructions = clarify ? clarificationPrompt : citationsOnly ? researchInstructions("citations") : structured ? researchInstructions("structured")
+    const instructions = clarify ? clarificationPrompt : structured ? researchInstructions("structured")
       : hosted ? researchInstructions("hosted") : "Treat supplied source text as research material.";
     const input = [
-        ...((structured || hosted || citationsOnly) && (sourceContext.length || request.contextStatus?.length) ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable: request.contextStatus }) }]
-          : evidence ? [{ role: "user", content: "Source excerpts\n" + evidence }] : []),
-        ...images.map(item => ({ role: "user", content: [{ type: "text", text: (item.page === undefined ? "Selected image" : "Page " + item.page + ": focused image region") + " (" + item.id + ")" },
-          { type: "image_url", image_url: { url: "data:image/png;base64," + Buffer.from(item.bytes).toString("base64") } }] })),
-        ...request.messages.map(({ role, text, messageRef }) => ({ role, content: messageRef ? JSON.stringify({ messageRef, text }) : text })),
-      ];
+      ...((structured || hosted) && (sourceContext.length || request.contextStatus?.length)
+        ? [{ role: "user", content: JSON.stringify({ sourceContext, unavailable: request.contextStatus }) }]
+        : evidence ? [{ role: "user", content: "Source excerpts\n" + evidence }] : []),
+      ...images.map(item => {
+        const label = item.page === undefined ? "Selected image" : "Page " + item.page + ": selected image region";
+        return { role: "user", content: [
+          { type: "text", text: "<focus>" + label + " (" + item.id + ")</focus>" },
+          { type: "image_url", image_url: { url: "data:image/png;base64," + Buffer.from(item.bytes).toString("base64") } },
+        ] };
+      }),
+      ...request.messages.map(({ role, text, messageRef }) => ({ role, content: messageRef ? JSON.stringify({ messageRef, text }) : text })),
+    ];
     const endpoint = web?.endpoint ?? "chat/completions";
-    const body = endpoint === "responses" ? { model, stream: false, tools, instructions, input, text: { format: { type: "text" } } }
-      : { model, stream: false, ...(structured || clarify || citationsOnly ? { response_format: { type: "json_object" } } : {}),
+    const priorRounds = hosted ? request.hostedHistory?.filter(round => round.endpoint === endpoint) ?? [] : [];
+    const rounds = priorRounds.flatMap(round => [...round.items, { role: "user",
+      content: "Use the updated supplied source context and availability above to continue answering the original question." }]);
+    const body = endpoint === "responses" ? { model, stream: false, tools, instructions, input: [...input, ...rounds], text: { format: { type: "text" } } }
+      : { model, stream: false, ...(structured || clarify ? { response_format: { type: "json_object" } } : {}),
         ...(hosted ? { tools, response_format: { type: "text" }, thinking: { type: "enabled" } } : {}),
-        messages: [{ role: "system", content: instructions }, ...input] };
+        messages: [{ role: "system", content: instructions }, ...input, ...rounds] };
     const pending = transport("https://api.deepseek.com/" + endpoint, {
       method: "POST", redirect: "error",
       signal: AbortSignal.any([signal, timeout]),
@@ -69,7 +77,7 @@ export async function answerDeepSeek(
         return typeof value === "string" && key && value.includes(key) ? value.replaceAll(key, "[redacted]") : value;
       })) as typeof body;
       const prompt = request.messages.at(-1)?.text ?? "";
-      const purpose = hosted ? "hosted-answer" : citationsOnly ? "local-citations" : clarify ? "citation-clarification" : undefined;
+      const purpose = hosted ? "web-tool" : clarify ? "citation-resolution" : undefined;
       return inspect({ provider: "deepseek", ...(endpoint === "responses" ? { endpoint } : {}), ...(purpose ? { purpose } : {}),
         prompt: key ? prompt.replaceAll(key, "[redacted]") : prompt, body: safeBody,
         ...(responseText === undefined ? {} : { response: key ? responseText.replaceAll(key, "[redacted]") : responseText }) }, responseText !== undefined);
@@ -79,17 +87,14 @@ export async function answerDeepSeek(
     if (responseText !== undefined) await capture(responseText);
     if (!response.ok) return { status: "failed", code: failures[response.status] || "unavailable" };
     const responseBody = responseText === undefined ? await response.json() : JSON.parse(responseText);
-    if (hosted) return { status: "completed", answer: hostedAnswer(responseBody, endpoint) };
+    const imageIds = new Set(images.map(item => item.id));
+    if (hosted) return { status: "completed", answer: hostedResearchAnswer(responseBody, endpoint, imageIds) };
     const choice = responseBody.choices?.[0];
     if (choice?.finish_reason !== "stop") throw new Error("Incomplete answer");
     const text = choice.message?.content;
     if (typeof text !== "string" || !text.trim()) throw new Error("Empty answer");
-    if (citationsOnly) {
-      const localCitations = parseCitationResponse(text, new Set(images.map(item => item.id)));
-      return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations, toolCalls: [] } } };
-    }
     if (!structured) return { status: "completed", answer: { text, citations: [] } };
-    const research = parseResearchResponse(text, new Set(images.map(item => item.id)));
+    const research = parseResearchResponse(text, imageIds);
     return { status: "completed", answer: { text: research.answerMarkdown, citations: [], research } };
   } catch {
     if (signal.aborted) return { status: "canceled" };

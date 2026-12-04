@@ -12,11 +12,10 @@
   </head>
   <body>
     <header class="app-header">
-      <button type="button" class="app-name" id="home" aria-label="Home" title="Home">Drawbridge</button>
-      <button type="button" hidden id="open-forest" class="app-settings" aria-label="Open forest" title="Open forest">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 18V5h6l2 2h9v3M3 18l3-8h16l-3 8z"/></svg><span>Open forest</span>
-      </button>
-      <button type="button" class="app-settings model-switch" popovertarget="appearance" aria-label="Appearance settings" title="Appearance and chat model"><span id="active-model"></span><span aria-hidden="true">⚙</span></button>
+      <button type="button" class="app-icon" id="home" aria-label="Home" data-icon-tooltip="Home"></button>
+      <span class="app-name">Drawbridge</span>
+      <button type="button" hidden id="open-forest" class="app-settings app-icon" aria-label="Open forest" data-icon-tooltip="Open forest"></button>
+      <button type="button" class="app-settings model-switch" popovertarget="appearance" aria-label="Appearance settings" data-icon-tooltip="Appearance and chat model"><span id="active-model"></span><span aria-hidden="true">⚙</span></button>
       <div id="appearance" popover>
         <label for="theme">Color theme</label>
         <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select>
@@ -31,7 +30,7 @@
           <label for="model-key">DeepSeek API key</label>
           <input type="password" id="model-key" autocomplete="off" spellcheck="false">
           <small>DeepSeek receives your question, branch history, and permitted evidence. Flash also accepts selected page images. Edit requests include the active Markdown file.</small>
-          <button type="submit">Save model</button>
+          <button type="submit" class="app-icon" aria-label="Save model" data-icon-tooltip="Save model"></button>
           <output id="model-status"></output>
         </form>
         <form id="research-settings" hidden>
@@ -39,7 +38,7 @@
           <label>Pages before <input name="before" type="number" min="0" step="1" value="0" required></label>
           <label>Pages after <input name="after" type="number" min="0" step="1" value="0" required></label>
           <small>Zero includes the current page. Settings apply to this forest.</small>
-          <button type="submit">Save source context</button>
+          <button type="submit" class="app-icon" aria-label="Save source context" data-icon-tooltip="Save source context"></button>
           <output role="status"></output>
         </form>
       </div>

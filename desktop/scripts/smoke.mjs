@@ -48,6 +48,7 @@ try {
   });
   const exampleGuide = example.getByRole("button", { name: "Returning to a source.pdf", exact: true });
   assert.equal(await exampleGuide.getAttribute("aria-current"), "page");
+  assert.equal(await exampleGuide.locator(".wb-kind").textContent(), "PDF");
   const paper = path.join(profile, "Example forest", "Attention Is All You Need.pdf");
   const originalPaper = readFileSync(paper);
   assert.deepEqual(originalPaper, readFileSync(path.join(desktop, "assets", "NIPS-2017-attention-is-all-you-need-Paper.pdf")));
@@ -60,7 +61,7 @@ try {
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(800,600));
   const phrase = fallback.locator(".wb-text-layer span").filter({hasText: "Keep the source passage in view."}).first();
   await phrase.waitFor();
-  await fallback.waitForFunction(() => document.querySelector(".wb-reader-bar button") && [...document.querySelectorAll("button")].some(b => b.textContent === "Ask about source" && !b.disabled));
+  await fallback.getByRole("button", { name: "Ask about source", exact: true }).click({ trial: true });
   await phrase.scrollIntoViewIfNeeded();
   const readerBar = fallback.locator(".wb-reader-bar:visible");
   const readerBarBefore = await readerBar.boundingBox();
@@ -98,8 +99,41 @@ try {
     writeFileSync(path.join(folder, "Start.md"), "# Forest start\n", "utf8");
     writeFileSync(path.join(folder, "readings", "field-notes.md"), gardenText, "utf8");
   }
+  writeFileSync(path.join(firstForest, "measurements.csv"), "height,width\n2,3\n", "utf8");
+  writeFileSync(path.join(firstForest, "readings", "reference.md"), "# Reference\n", "utf8");
   await choose(fallback, firstForest);
   const readingsLabel = fallback.locator(".wb-folder-label", { hasText: "readings" });
+  assert.equal(await fallback.locator('[data-folder-path="readings"] > summary .wb-kind').textContent(), "folder");
+  assert.equal(await fallback.getByRole("button", { name: "Start.md", exact: true }).locator(".wb-kind").textContent(), "MD");
+  const measurements = fallback.getByRole("button", { name: "measurements.csv", exact: true });
+  assert.equal(await measurements.locator(".wb-kind").textContent(), "csv");
+  await measurements.click({ button: "right" });
+  await fallback.getByRole("menuitem", { name: "Rename file" }).click();
+  const renameFile = fallback.getByRole("dialog", { name: "Rename file" });
+  const renameInput = renameFile.getByRole("textbox", { name: "File name" });
+  assert.equal(await renameInput.inputValue(), "measurements.csv");
+  await renameInput.fill("renamed.tsv");
+  await renameFile.getByRole("button", { name: "Cancel" }).click();
+  await measurements.click({ button: "right" });
+  await fallback.getByRole("menuitem", { name: "Rename file" }).click();
+  await renameInput.fill("renamed.tsv");
+  await renameInput.press("Enter");
+  const renamedFile = fallback.getByRole("button", { name: "renamed.tsv", exact: true });
+  assert.equal(await renamedFile.locator(".wb-kind").textContent(), "tsv");
+  assert.equal(await measurements.count(), 0);
+  assert.equal(readFileSync(path.join(firstForest, "renamed.tsv"), "utf8"), "height,width\n2,3\n");
+  await renamedFile.click({ button: "right" });
+  await fallback.getByRole("menuitem", { name: "Delete file" }).click();
+  const deleteFile = fallback.getByRole("dialog", { name: "Delete file" });
+  await deleteFile.getByText("renamed.tsv", { exact: true }).waitFor();
+  assert.equal(await deleteFile.getByRole("button", { name: "Cancel" }).evaluate(node => node === document.activeElement), true);
+  await fallback.keyboard.press("Escape");
+  await renamedFile.click({ button: "right" });
+  await fallback.getByRole("menuitem", { name: "Delete file" }).click();
+  await deleteFile.getByRole("button", { name: "Delete file" }).click();
+  await renamedFile.waitFor({ state: "detached" });
+  assert.throws(() => statSync(path.join(firstForest, "renamed.tsv")), { code: "ENOENT" });
+  console.log("Explorer tags, file rename, cancellation and deletion passed.");
   const labelLeft = async (item) => item.evaluate(node => {
     const text = [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim());
     const range = document.createRange();
@@ -167,6 +201,18 @@ try {
   await annotate(fallback,"Add note",noteBody);
   const noteRow = fallback.getByRole("button",{name:noteLabel,exact:true});
   await noteRow.waitFor();
+  const readingsFolder = fallback.locator('[data-folder-path="readings"]');
+  const fieldNotes = readingsFolder.getByRole("button", { name: "field-notes.md", exact: true });
+  const reference = readingsFolder.getByRole("button", { name: "reference.md", exact: true });
+  const siblingLeft = await labelLeft(reference);
+  assert.ok(Math.abs(await labelLeft(fieldNotes) - siblingLeft) < 1, "Expandable files align with sibling files");
+  assert.ok(await labelLeft(noteRow) > siblingLeft, "Attached notes are indented under their file");
+  await readingsFolder.getByRole("button", { name: "Collapse field-notes.md", exact: true }).click();
+  await noteRow.waitFor({ state: "hidden" });
+  assert.ok(Math.abs(await labelLeft(fieldNotes) - siblingLeft) < 1, "Collapsing a file preserves its alignment");
+  await readingsFolder.getByRole("button", { name: "Expand field-notes.md", exact: true }).click();
+  await noteRow.waitFor();
+  console.log("Explorer file labels align with and without a disclosure arrow.");
   await fallback.getByRole("heading",{name:"Garden log",exact:true}).click();
   assert.equal(await fallback.evaluate(()=>getSelection().isCollapsed),true);
   async function checkHighlight(page) {

@@ -78,9 +78,10 @@ export function manifest(input: unknown): { record: ForestManifestV1; migrated: 
     parseDocumentRevision(resource.revision);
     const path = process.platform === "win32" ? ref.relativePath.toLowerCase() : ref.relativePath;
     const identity = ref.kind === "pdf" ? path + "\0" + resource.revision : path;
-    check(!ids.has(ref.resourceId) && !paths.has(identity));
+    check(resource.deleted === undefined || resource.deleted === true);
+    check(!ids.has(ref.resourceId) && (resource.deleted === true || !paths.has(identity)));
     ids.add(ref.resourceId);
-    paths.add(identity);
+    if (!resource.deleted) paths.add(identity);
   }
   ids.clear();
   for (const item of value.trees) {

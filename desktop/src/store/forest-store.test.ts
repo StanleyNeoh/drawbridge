@@ -68,6 +68,62 @@ test("folder relocation replays after a rename and preserves path boundaries and
   assert.equal((await reopened.readResource(file.resourceId)).resource.relativePath, file.relativePath);
 });
 
+test("Explorer renames sources in place and deletion preserves research without linking a replacement", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
+  const before = await store.snapshot();
+  const chat = before.chats.find(item => item.parent?.kind === "source")!;
+  assert.equal(chat.parent?.kind, "source");
+  const original = chat.parent.anchor.source;
+  const target = original.relativePath.replace(/[^/]+$/, "Renamed.md");
+  await store.renameFile(original.relativePath, "Renamed.md");
+  assert.equal((await store.readResource(original.resourceId)).resource.relativePath, target);
+  const renamed = await store.readChat(chat.id);
+  assert.equal(renamed.parent?.kind, "source");
+  assert.equal(renamed.parent.anchor.source.relativePath, target);
+  if (process.platform === "win32") {
+    await store.renameFile(target, "renamed.md");
+    assert.ok((await readdir(join(root, dirname(target)))).includes("renamed.md"));
+  }
+  const selected = (await store.readResource(original.resourceId)).resource.relativePath;
+  const prior = await store.fileVersion(selected);
+  await writeFile(join(root, selected), "Replacement while confirmation is open.");
+  await assert.rejects(store.deleteFile(selected, prior), /file changed/i);
+  await store.deleteFile(selected, await store.fileVersion(selected));
+  await assert.rejects(readFile(join(root, selected)), { code: "ENOENT" });
+  const reopened = await ForestStore.open(root);
+  const replacement = await reopened.createMarkdown(selected, "Newly created file.");
+  assert.notEqual(replacement.resourceId, original.resourceId);
+  await assert.rejects(reopened.readResource(original.resourceId), /deleted/);
+  assert.equal((await reopened.readChat(chat.id)).parent?.kind, "source");
+  assert.equal((await reopened.readResource(replacement.resourceId)).content, "Newly created file.");
+});
+
+test("interrupted Explorer deletion preserves a replacement at the original path", async () => {
+  const { root } = await temporary(false);
+  const store = await ForestStore.open(root);
+  const path = "source.md";
+  const original = await store.createMarkdown(path, "Original source.");
+  const version = await store.fileVersion(path);
+  const write = ForestFiles.prototype.write;
+  ForestFiles.prototype.write = function (name, ...args) {
+    if (this.root === root && name === ".meta/forest.json") return Promise.reject(new Error("Interrupted manifest write"));
+    return write.call(this, name, ...args);
+  };
+  try {
+    await assert.rejects(store.deleteFile(path, version), /Interrupted manifest write/);
+  } finally { ForestFiles.prototype.write = write; }
+  await assert.rejects(readFile(join(root, path)), { code: "ENOENT" });
+  await writeFile(join(root, path), "Replacement source.");
+  const reopened = await ForestStore.open(root);
+  const { forest } = await reopened.snapshot();
+  const replacement = forest.resources.find(file => file.relativePath === path && !file.deleted)!;
+  assert.notEqual(replacement.resourceId, original.resourceId);
+  await assert.rejects(reopened.readResource(original.resourceId), /deleted/);
+  assert.equal((await reopened.readResource(replacement.resourceId)).content, "Replacement source.");
+  assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-file")));
+});
+
 test("the chat index uses summaries on reopen and rebuilds after authoritative changes or damage", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);

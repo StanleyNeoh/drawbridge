@@ -28,15 +28,25 @@ test("local citations map formatted text to exact distinct ranges and reuse the 
   expect(result.citations[2].evidenceIds).toEqual([result.sources[0].id, result.sources[2].id]);
 });
 
-test("clarification can select only a supplied repeated-quote candidate", async () => {
-  const evidence = [{ answerQuote: "Flooded.", evidence: [{ sourceId: "source-1", quote: "north bed" }] }];
-  const confirmed = await resolveLocalCitations("Flooded.", evidence, [source], new Map(), async request => {
-    expect(request).toMatchObject({ claim: "Flooded.", source: "source-1", quote: "north bed" });
-    expect(request.candidates[1].after).toStartWith(" flooded");
-    return '{"matchId":"match-2"}';
+test("one clarification request resolves repeated quotes and accepts only supplied candidates", async () => {
+  const evidence = ["Flooded.", "Dried."].map(answerQuote => ({ answerQuote, evidence: [{ sourceId: "source-1", quote: "north bed" }] }));
+  let calls = 0;
+  const confirmed = await resolveLocalCitations("Flooded. Dried.", evidence, [source], new Map(), async requests => {
+    calls++;
+    expect(requests).toMatchObject([
+      { citationId: "citation-1", claim: "Flooded.", source: "source-1", quote: "north bed" },
+      { citationId: "citation-2", claim: "Dried.", source: "source-1", quote: "north bed" },
+    ]);
+    expect(requests[0].candidates[1].after).toStartWith(" flooded");
+    return '{"matches":[{"citationId":"citation-1","matchId":"match-2"},{"citationId":"citation-2","matchId":"match-1"}]}';
   });
+  expect(calls).toBe(1);
   expect(confirmed.sources[0]).toMatchObject({ kind: "local", anchor: { text: { from: 10 + document.lastIndexOf("north bed") } } });
-  for (const reply of ['{"matchId":null}', '{"matchId":"unknown"}', '{', '{"matchId":"match-2","extra":true}']) {
+  expect(confirmed.sources[1]).toMatchObject({ kind: "local", anchor: { text: { from: 10 + document.indexOf("north bed") } } });
+  for (const reply of ['{"matches":[{"citationId":"citation-1","matchId":null}]}',
+    '{"matches":[{"citationId":"citation-1","matchId":"unknown"}]}', '{',
+    '{"matches":[{"citationId":"unknown","matchId":"match-2"}]}',
+    '{"matches":[{"citationId":"citation-1","matchId":"match-2","extra":true}]}']) {
     const ambiguous = await resolveLocalCitations("Flooded.", evidence, [source], new Map(), async () => reply);
     expect(ambiguous.sources[0]).toMatchObject({ kind: "unavailable", excerpt: "north bed", revision });
   }

@@ -22,7 +22,12 @@ export function movePlan(value: unknown) {
   if (!value || typeof value !== "object" || !("from" in value) || !("to" in value) || !("kind" in value) ||
     (value.kind !== "file" && value.kind !== "folder")) throw new Error("Invalid pending forest move");
   const from = explorerPath(value.from), to = explorerPath(value.to);
-  if (atOrBelow(to, from) || from.split("/").at(-1) !== to.split("/").at(-1)) throw new Error("Invalid move destination");
+  const fromParts = from.split("/");
+  const toParts = to.split("/");
+  const sameName = fromParts.pop() === toParts.pop();
+  const sameFolder = fromParts.join("/") === toParts.join("/");
+  if (from === to || value.kind === "folder" && atOrBelow(to, from) ||
+    !sameName && (value.kind !== "file" || !sameFolder)) throw new Error("Invalid move destination");
   return { from, to, kind: value.kind };
 }
 

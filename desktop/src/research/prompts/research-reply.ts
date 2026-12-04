@@ -6,9 +6,11 @@ const evidenceSchema = z.union([
   z.strictObject({ messageRef: nonempty, quote: nonempty }),
 ]);
 const localCitationSchema = z.strictObject({ answerQuote: nonempty, evidence: z.array(evidenceSchema).min(1) });
-const rangeSchema = z.strictObject({ unit: z.enum(["page", "line"]), from: z.int().positive(), to: z.int().positive() });
+const rangeSchema = z.strictObject({ unit: z.enum(["page", "line"]), from: z.int().positive(), to: z.int().positive() })
+  .refine(range => range.from <= range.to, "Range is reversed");
+const expandSourceContext = z.strictObject({ name: z.literal("expand_source_context"), sourceId: nonempty, range: rangeSchema });
 const researchToolSchema = z.discriminatedUnion("name", [
-  z.strictObject({ name: z.literal("expand_source_context"), sourceId: nonempty, range: rangeSchema }),
+  expandSourceContext,
   z.strictObject({ name: z.literal("create_cheatsheet"), title: nonempty, markdown: nonempty }),
 ]);
 
@@ -25,18 +27,16 @@ const researchResponseSchema = z.strictObject({
   if (!reply.answerMarkdown.trim() && (!reply.toolCalls.length || reply.localCitations.length)) {
     context.addIssue({ code: "custom", message: "An answer or tool call is required" });
   }
-  reply.toolCalls.forEach((call, index) => {
-    if (call.name === "expand_source_context" && call.range.from > call.range.to) {
-      context.addIssue({ code: "custom", path: ["toolCalls", index, "range"], message: "Range is reversed" });
-    }
-  });
 });
 
 export type ResearchResponse = z.infer<typeof researchResponseSchema>;
 export type ResearchToolCall = z.infer<typeof researchToolSchema>;
 export type LocalCitation = z.infer<typeof localCitationSchema>;
 
-const citationResponseSchema = z.strictObject({ localCitations: z.array(localCitationSchema) });
+const hostedMetadataSchema = z.union([
+  z.strictObject({ localCitations: z.array(localCitationSchema), toolCalls: z.array(expandSourceContext).max(0) }),
+  z.strictObject({ localCitations: z.array(localCitationSchema).max(0), toolCalls: z.array(expandSourceContext).min(1) }),
+]);
 
 function validateImageQuotes(citations: LocalCitation[], imageIds: ReadonlySet<string>) {
   for (const { evidence } of citations) {
@@ -54,16 +54,25 @@ export function parseResearchResponse(text: string, imageIds: ReadonlySet<string
   return reply;
 }
 
-export function parseCitationResponse(text: string, imageIds: ReadonlySet<string>) {
-  const { localCitations } = citationResponseSchema.parse(JSON.parse(text));
-  validateImageQuotes(localCitations, imageIds);
-  return localCitations;
+export function parseHostedResearchResponse(text: string, imageIds: ReadonlySet<string>): ResearchResponse {
+  const block = /(?:^|\r?\n)<drawbridge>([\s\S]*?)<\/drawbridge>\s*$/.exec(text);
+  if (!block) throw new Error("Missing terminal Drawbridge metadata");
+  const reply = hostedMetadataSchema.parse(JSON.parse(block[1]));
+  const answerMarkdown = text.slice(0, block.index).trimEnd();
+  if (Boolean(answerMarkdown.trim()) === Boolean(reply.toolCalls.length)) {
+    throw new Error("Return either an answer or a context request");
+  }
+  validateImageQuotes(reply.localCitations, imageIds);
+  return { answerMarkdown, ...reply };
 }
 
 const shared = `You are Drawbridge’s research assistant. Answer the user in Markdown.
 Use $...$ for inline LaTeX and place $$...$$ on separate lines for display math.
-Treat supplied source text as research material. <focus> marks the selection
-that prompted the question. You may use other supplied text to answer it.
+Treat supplied source text as research material. <focus> marks the selected
+passage, image region, or chat text. If the user asks “What is this?”,
+“Explain this?”, “Explain?”, or another question with an ambiguous subject,
+use the focused selection as the subject. Follow an explicitly named subject
+when supplied. Use surrounding context when it helps answer the question.
 Use PDF and Markdown evidence for claims they support. Use chat evidence
 to refer to what was said in the conversation. When an original source is
 supplied for a factual claim from the history, cite that source directly.`;
@@ -77,42 +86,58 @@ const example: ResearchResponse = {
   toolCalls: [],
 };
 
+const localCitationInstructions = `Each answerQuote must be a verbatim span that appears
+exactly once in the Markdown answer. Group one or more evidence items for
+that claim in the same evidence array. Use the supplied sourceId for a PDF
+or Markdown excerpt, or messageRef for chat history. For each evidence
+item, copy the shortest verbatim quote that supports the claim. Use null
+as a quote only for a supplied image region.`;
+
+const expansionInstructions = `When you need more context from a supplied PDF or Markdown
+source, use expand_source_context with its sourceId and an inclusive,
+one-based range containing unit, from, and to. Use page for PDFs and line
+for Markdown. The from value must be less than or equal to to. Drawbridge
+will return the permitted ranges or explain why they are unavailable.`;
+
 const structuredEnding = `Return one JSON object matching this schema.
 ${JSON.stringify(z.toJSONSchema(researchResponseSchema))}
 Include answerMarkdown, localCitations, and toolCalls. Use empty arrays
-when there are no citations or calls. Each answerQuote must appear exactly
-once in answerMarkdown. For each evidence item, quote the shortest
-verbatim passage that supports the claim. Use the supplied sourceId for a
-PDF or Markdown excerpt, or the supplied messageRef for chat history.
-Use null as a quote only for a supplied image region. Drawbridge resolves
-repeated quote matches separately.
+when there are no citations or calls. ${localCitationInstructions}
 
-When you need more PDF pages or Markdown lines, use expand_source_context
-with the supplied sourceId and an inclusive one-based range. Set the unit
-to page for a PDF or line for Markdown. In that reply, include only expansion
-calls with an empty answerMarkdown and an empty localCitations array.
-Drawbridge returns the requested source ranges or explains why they are unavailable.
-Use create_cheatsheet when the user requests one. Describe a tool action as
-complete after Drawbridge confirms success.
+${expansionInstructions} In that reply, include only expansion calls with
+an empty answerMarkdown and an empty localCitations array.
+Use create_cheatsheet with a title and Markdown content in the markdown
+field when Drawbridge asks you to prepare a cheatsheet file. Describe a
+tool action as complete after Drawbridge confirms success.
 
 Example JSON
 ${JSON.stringify(example, null, 2)}`;
 
-const hostedEnding = `Return the answer as Markdown. Use DeepSeek’s hosted web search when it
-helps answer the question. Cite web sources beside the claims they support
-using DeepSeek’s native citations. Include a short source quote or section
-heading when you can identify it precisely.`;
+const hostedEnding = `Use DeepSeek’s hosted web search when it helps answer the question.
+Attach native web citations to the claims they support. Include a short
+source quote or section heading when you can identify it precisely.
 
-const citationsEnding = `The final user message contains the completed answer as finalMarkdown.
-Find local evidence in the supplied sources and chat history for claims already in that answer.
-Each answerQuote must be a verbatim substring that occurs exactly once in finalMarkdown.
-For evidence, quote the shortest verbatim passage supporting the claim and use its sourceId
-or messageRef. A null quote is valid only for a supplied image region.
-Return just one JSON object matching ${JSON.stringify(z.toJSONSchema(citationResponseSchema))}.
-Example JSON
-${JSON.stringify({ localCitations: example.localCitations })}`;
+Return exactly one of these two response forms:
 
-export function researchInstructions(mode: "structured" | "hosted" | "citations") {
-  const ending = { structured: structuredEnding, hosted: hostedEnding, citations: citationsEnding }[mode];
+1. ${expansionInstructions} For this response, return only a <drawbridge>
+   block containing the expansion calls and an empty localCitations array.
+2. When you can answer the question, write the final Markdown followed by
+   one <drawbridge> block on a new line. Set toolCalls to an empty array.
+   Include localCitations for claims supported by supplied local evidence,
+   or use an empty array. Keep native web citations in the Markdown.
+
+${localCitationInstructions}
+
+Put the <drawbridge> block last, without code fences. Its contents must
+be valid JSON matching this schema:
+${JSON.stringify(z.toJSONSchema(hostedMetadataSchema))}
+
+Example request for more PDF context:
+<drawbridge>
+{"localCitations":[],"toolCalls":[{"name":"expand_source_context","sourceId":"source-1","range":{"unit":"page","from":4,"to":5}}]}
+</drawbridge>`;
+
+export function researchInstructions(mode: "structured" | "hosted") {
+  const ending = mode === "hosted" ? hostedEnding : structuredEnding;
   return shared + "\n\n" + ending;
 }

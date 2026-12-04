@@ -1,5 +1,5 @@
 import type { ChatRequestSnapshot, DocumentRevision, EvidenceHistory, EvidenceSource, ProviderFailure, TextRange, UUID, WebActivity } from "./forest-contracts";
-import type { LocalCitation, ResearchResponse } from "../research/prompts/research-reply";
+import type { ResearchResponse } from "../research/prompts/research-reply";
 import type { CitationClarification } from "../research/context/citations";
 
 export interface ProviderMessage {
@@ -13,16 +13,23 @@ export type ProviderEvidence = { id: string } & (
   | { kind: "image"; mimeType: "image/png"; page?: number; bytes: Uint8Array }
 );
 
+export interface HostedContinuation {
+  endpoint: "chat/completions" | "responses";
+  items: Record<string, unknown>[];
+}
+
 // The trusted host supplies the authorized conversation and evidence using local request IDs.
 export interface ChatProviderRequest {
   messages: ProviderMessage[];
   evidence: ProviderEvidence[];
   contextStatus?: string[];
+  hostedHistory?: HostedContinuation[];
 }
 
 export interface ChatProviderAnswer {
   text: string;
   research?: ResearchResponse;
+  hostedContinuation?: HostedContinuation;
   web?: { sources: Extract<EvidenceSource, { kind: "web" }>[]; searches: EvidenceHistory["searches"]; activity: WebActivity[] };
   citations: Array<{ claim: TextRange; evidenceIds: string[] }>;
 }
@@ -53,7 +60,6 @@ export type ProviderReply<Answer> =
 export interface ModelProvider {
   answer(request: ChatProviderRequest, signal: AbortSignal, inspect?: (snapshot: ChatRequestSnapshot, received?: boolean) => Promise<void>): Promise<ProviderReply<ChatProviderAnswer>>;
   answerHosted?: ModelProvider["answer"];
-  citeAnswer?(request: ChatProviderRequest, answer: string, signal: AbortSignal, inspect?: Parameters<ModelProvider["answer"]>[2]): Promise<LocalCitation[]>;
-  clarifyCitation?(request: CitationClarification, signal: AbortSignal, inspect?: Parameters<ModelProvider["answer"]>[2]): Promise<string | undefined>;
+  clarifyCitations?(citations: CitationClarification[], signal: AbortSignal, inspect?: Parameters<ModelProvider["answer"]>[2]): Promise<string | undefined>;
   propose(request: MarkdownProviderRequest, signal: AbortSignal): Promise<ProviderReply<MarkdownProviderAnswer>>;
 }

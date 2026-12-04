@@ -689,8 +689,9 @@ const ComposerAction: FC<Pick<ThreadComposerOptions, "sendLabel" | "cancelLabel"
               size="icon"
               className="aui-composer-cancel size-7 rounded-full"
               aria-label={cancelLabel ?? (isSending ? "Cancel sending" : "Stop generating")}
+              data-icon-tooltip={cancelLabel ?? (isSending ? "Cancel sending" : "Stop generating")}
             >
-              <SquareIcon className="aui-composer-cancel-icon size-3.5 fill-current" />
+              <SquareIcon aria-hidden className="aui-composer-cancel-icon size-3.5 fill-current" />
             </Button>
           </ComposerPrimitive.Cancel>
         </AuiIf>

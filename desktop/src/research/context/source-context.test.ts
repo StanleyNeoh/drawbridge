@@ -167,40 +167,44 @@ test("context for a long selection retains the heading and bounds the supplied t
 test("the hosted answer preserves Unicode and math with its web citation and the expanded local citation", async () => {
   await withStore(async store => {
     const file = await store.createMarkdown("mixed.md", "# Prompt\n\nInitial question.\n\n## Result\n\nThe trial yielded 24 mm.");
-    let planning = 0;
+    let hostedRounds = 0, clarificationCalls = 0;
     const answerText = "🌧️ The trial yielded $24$ mm. Research continues.";
     const website = "https://example.org/paper";
     const provider: ModelProvider = {
       propose: new MockProvider(0).propose,
       async answer() {
-        planning++;
-        if (planning === 1) return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations: [], toolCalls: [
-          { name: "expand_source_context", sourceId: "source-1", range: { unit: "line", from: 5, to: 7 } },
-        ] } } };
-        return { status: "completed", answer: { text: "Draft answer.", citations: [] } };
+        throw new Error("Hosted research must start with the web tools");
       },
       async answerHosted(request) {
+        hostedRounds++;
+        if (hostedRounds === 1) {
+          expect(request.evidence.map(item => item.id)).toEqual(["source-1"]);
+          return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations: [], toolCalls: [
+            { name: "expand_source_context", sourceId: "source-1", range: { unit: "line", from: 5, to: 7 } },
+          ] }, web: { sources: [], searches: [{ query: "trial results", status: "completed" }],
+            activity: [{ kind: "search", queries: ["trial results"], status: "completed", hits: [] }] } } };
+        }
         expect(request.evidence[1]).toMatchObject({ id: "source-2", text: expect.stringContaining("24 mm.") });
         const start = Array.from(answerText.slice(0, answerText.indexOf("Research"))).length;
-        return { status: "completed", answer: hostedAnswer({ status: "completed", output: [{ type: "message", role: "assistant", content: [{
+        const answer = hostedAnswer({ status: "completed", output: [{ type: "message", role: "assistant", content: [{
           type: "output_text", text: answerText, annotations: [{ type: "url_citation", url: website, start_index: start, end_index: Array.from(answerText).length }],
-        }] }] }, "responses") };
-      },
-      async citeAnswer(request, answer) {
-        expect(answer).toBe(answerText);
-        expect(request.evidence.map(item => item.id)).toEqual(["source-1", "source-2"]);
-        return [
+        }] }] }, "responses");
+        return { status: "completed", answer: { ...answer, research: { answerMarkdown: answerText, toolCalls: [], localCitations: [
           { answerQuote: "The trial yielded $24$ mm.", evidence: [{ sourceId: "source-2", quote: "yielded 24 mm" }] },
-          { answerQuote: "Draft answer.", evidence: [{ sourceId: "source-1", quote: "Initial question." }] },
-        ];
+          { answerQuote: "Research continues.", evidence: [{ sourceId: "invented-source", quote: "Initial question." }] },
+        ] } } };
       },
+      async clarifyCitations() { clarificationCalls++; return undefined; },
     };
     const jobs = new ForestJobs(store, provider);
     const { chatId } = await jobs.ask(file.resourceId, "Initial question.");
     await wait(() => jobs.activeCount === 0);
     const attempt = (await store.readChat(chatId)).turns[0].attempt;
     if (attempt.status !== "completed") throw new Error("Expected mixed answer");
+    expect(hostedRounds).toBe(2);
+    expect(clarificationCalls).toBe(0);
     expect(attempt.answer.text).toBe(answerText);
+    expect(attempt.evidence?.searches).toEqual([{ query: "trial results", status: "completed" }]);
     expect(attempt.evidence?.sources.map(source => source.kind)).toEqual(["web", "local"]);
     expect(attempt.evidence?.citations.map(citation => answerText.slice(citation.claim.from, citation.claim.to))).toEqual([
       "Research continues.", "The trial yielded $24$ mm.",
@@ -210,7 +214,8 @@ test("the hosted answer preserves Unicode and math with its web citation and the
 
 test("a hosted branch can cite its Markdown root, a wrapped PDF quote, and an ancestor message", async () => {
   await withStore(async (store, root) => {
-    const markdown = await store.createMarkdown("results.md", "The control group recorded 24 mm.");
+    const markdownText = "The baseline group recorded 18 mm. The control group recorded 24 mm.";
+    const markdown = await store.createMarkdown("results.md", markdownText);
     await copyFile(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(root, "study.pdf"));
     const pdf = (await store.snapshot()).forest.resources.find(item => item.kind === "pdf")!;
     await store.updateResearchSettings(null, { otherResources: "allow" });
@@ -225,19 +230,25 @@ test("a hosted branch can cite its Markdown root, a wrapped PDF quote, and an an
     parentAttempt.evidence = { ...original.history, citations: [{ claim: { from: 0, to: 12 }, evidenceIds: [original.history.sources[0].id] }] };
     await store.saveChat(parentChat);
     const parentQuote = parentAttempt.answer.text.slice(0, 13);
+    let clarificationCalls = 0;
     const provider: ModelProvider = {
       propose: new MockProvider(0).propose,
       async answer() { return { status: "completed", answer: { text: "Draft", citations: [] } }; },
       async answerHosted(request) {
         expect(request.messages[1]).toMatchObject({ role: "assistant", messageRef: "msg-2", text: expect.stringContaining(`<focus>${parentQuote}</focus>`) });
         expect(request.evidence).toHaveLength(2);
-        return { status: "completed", answer: { text: "The control recorded $24$ mm. The guide discusses rain. The earlier answer was provisional.", citations: [] } };
+        const text = "The control recorded $24$ mm. The guide discusses rain. The earlier answer was provisional.";
+        return { status: "completed", answer: { text, citations: [], research: { answerMarkdown: text, toolCalls: [], localCitations: [
+          { answerQuote: "The control recorded $24$ mm.", evidence: [{ sourceId: "source-1", quote: "group recorded" }] },
+          { answerQuote: "The guide discusses rain.", evidence: [{ sourceId: "source-2", quote: "before rain" }] },
+          { answerQuote: "The earlier answer was provisional.", evidence: [{ messageRef: "msg-2", quote: parentQuote }] },
+        ] } } };
       },
-      async citeAnswer() { return [
-        { answerQuote: "The control recorded $24$ mm.", evidence: [{ sourceId: "source-1", quote: "control group recorded 24 mm" }] },
-        { answerQuote: "The guide discusses rain.", evidence: [{ sourceId: "source-2", quote: "before rain" }] },
-        { answerQuote: "The earlier answer was provisional.", evidence: [{ messageRef: "msg-2", quote: parentQuote }] },
-      ]; },
+      async clarifyCitations(request) {
+        clarificationCalls++;
+        expect(request).toMatchObject([{ citationId: "citation-1", quote: "group recorded", source: "source-1" }]);
+        return '{"matches":[{"citationId":"citation-1","matchId":"match-2"}]}';
+      },
     };
     const jobs = new ForestJobs(store, provider);
     const branch = await jobs.ask({ kind: "branch", anchor: { version: 1, kind: "chat-text", chatId: parent.chatId,
@@ -245,8 +256,10 @@ test("a hosted branch can cite its Markdown root, a wrapped PDF quote, and an an
       text: { from: 0, to: parentQuote.length, quote: parentQuote, prefix: "", suffix: "" } } }, "Compare these findings.");
     await wait(() => jobs.activeCount === 0);
     const saved = await (await ForestStore.open(root)).readChat(branch.chatId);
+    expect(clarificationCalls).toBe(1);
     expect(saved.turns[0].attempt.evidence?.sources).toMatchObject([
-      { kind: "local", anchor: { kind: "markdown-text" } }, { kind: "local", anchor: { kind: "pdf-text", text: { quote: "beforerain" } } },
+      { kind: "local", anchor: { kind: "markdown-text", text: { from: markdownText.lastIndexOf("group recorded") } } },
+      { kind: "local", anchor: { kind: "pdf-text", text: { quote: "beforerain" } } },
       { kind: "chat", anchor: { chatId: parent.chatId, messageId: parentAttempt.answer.id } },
     ]);
   });

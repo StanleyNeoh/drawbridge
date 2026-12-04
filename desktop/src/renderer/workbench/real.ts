@@ -3,7 +3,7 @@ import "dockview/dist/styles/dockview.css";
 import "./workbench.css";
 import { chatTitle, createConversation, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
 import type { ChatSummary } from "../../shared/chat-summary";
-import { button, element, iconButton } from "./elements";
+import { button, element, iconButton, labelIconButton } from "./elements";
 import type { PanelContent } from "./panels";
 import { createReader, type ReaderState, type ReaderMark } from "../reader/reader";
 import { anchorKey, chatDetails, confirmRemoval, makeDialog, showAnnotations } from "./annotations";
@@ -89,6 +89,15 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   const body = element("div", "wb-body");
   const status = element("div", "wb-layout-status");
   status.setAttribute("role", "status");
+  const notification = element("section", "wb-completion-notice");
+  notification.setAttribute("aria-label", "Chat completion notification");
+  notification.hidden = true;
+  const noticeText = element("div");
+  noticeText.setAttribute("role", "status");
+  notification.append(noticeText, iconButton("Dismiss notification", "close", () => {
+    notification.hidden = true;
+    noticeText.textContent = "";
+  }));
   function report(message: string) {
     status.textContent = [...session.warnings, message].filter(Boolean).join(" ");
     status.hidden = !status.textContent;
@@ -99,10 +108,14 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   });
   const toggle = iconButton("Explorer", "explorer", () => {
     explorer.hidden = !explorer.hidden;
-    toggle.setAttribute("aria-expanded", String(!explorer.hidden));
+    updateExplorerToggle();
     persist();
   });
-  toggle.setAttribute("aria-expanded", "true");
+  function updateExplorerToggle() {
+    toggle.setAttribute("aria-expanded", String(!explorer.hidden));
+    labelIconButton(toggle, "Explorer", explorer.hidden ? "Show Explorer" : "Hide Explorer");
+  }
+  updateExplorerToggle();
   const actions = element("div", "wb-actions");
   workspace.addEventListener("keydown", event => {
     if (!event.ctrlKey || !event.altKey || event.shiftKey || dock.totalPanels < 2) return;
@@ -151,6 +164,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function deletionContext(event: MouseEvent, target: DeletionTarget) {
     showMenu(workspace, event, "Saved passage", removalActions(target));
   }
+  function fileActionError(reason: unknown) {
+    return (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
+  }
   function explorerContext(event: MouseEvent, target?: ExplorerTarget) {
     if (event.defaultPrevented) return;
     const items: ContextAction[] = [];
@@ -166,15 +182,23 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     else if (target.kind === "file") {
       const id = target.id;
       if (id && session.availableResourceIds.includes(id)) items.push({ label: "Open file", run: () => open(id) });
+      if (!id || session.availableResourceIds.includes(id)) {
+        items.push({ label: "Rename file", run: () => nameExplorerItem(destination, "file", target.path) },
+          { label: "Delete file", run: () => { void confirmFileDeletion(target).catch(reason => report(fileActionError(reason))); } });
+      }
     } else items.push(...removalActions(target));
     showMenu(explorer, event, "Explorer actions", items);
   }
-  function nameExplorerItem(destination: string, kind: "file" | "folder") {
-    const title = kind === "folder" ? "Add folder" : "Add file";
+  function nameExplorerItem(destination: string, kind: "file" | "folder", original?: string) {
+    const title = original ? "Rename file" : kind === "folder" ? "Add folder" : "Add file";
     const dialog = makeDialog(workspace, title);
     const form = element("form");
     const name = element("input");
     const label = element("label", "wb-detail-field", kind === "folder" ? "Folder name" : "File name");
+    if (original) {
+      name.value = original.split("/").at(-1)!;
+      form.append(element("p", undefined, original));
+    }
     label.append(name);
     const error = element("p");
     error.setAttribute("role", "alert");
@@ -189,14 +213,17 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       submit.disabled = cancel.disabled = true;
       error.textContent = "";
       try {
-        await host.createEntry(destination, name.value, kind);
+        if (original) {
+          await Promise.all([...pendingWrites]);
+          await host.renameFile(original, name.value);
+        } else await host.createEntry(destination, name.value, kind);
         for (const folder of tree.querySelectorAll<HTMLDetailsElement>("details[data-folder-path]")) {
           if (folder.dataset.folderPath === destination) folder.open = true;
         }
         dialog.close();
         await update();
       } catch (reason) {
-        error.textContent = (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
+        error.textContent = fileActionError(reason);
         submit.disabled = cancel.disabled = false;
         name.focus();
       }
@@ -204,6 +231,35 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     dialog.addEventListener("cancel", event => { if (submit.disabled) event.preventDefault(); });
     dialog.showModal();
     name.focus();
+    if (original) {
+      const extension = name.value.lastIndexOf(".");
+      name.setSelectionRange(0, extension > 0 ? extension : name.value.length);
+    }
+  }
+  async function confirmFileDeletion(target: Extract<ExplorerTarget, { kind: "file" }>) {
+    await Promise.all([...pendingWrites]);
+    if (target.id && unsaved.has(target.id)) throw new Error("Save your Markdown changes before deleting the file.");
+    const version = await host.fileVersion(target.path);
+    if (!workspace.isConnected) return;
+    const dialog = makeDialog(workspace, "Delete file");
+    const error = element("p");
+    error.setAttribute("role", "alert");
+    const cancel = button("Cancel", () => dialog.close());
+    const removeFile = button("Delete file", async () => {
+      removeFile.disabled = cancel.disabled = true;
+      try {
+        await host.deleteFile(target.path, version);
+        dialog.close();
+        await update();
+      } catch (reason) {
+        if (dialog.open) { error.textContent = fileActionError(reason); cancel.disabled = false; cancel.focus(); }
+        else report(fileActionError(reason));
+      }
+    });
+    dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
+    dialog.append(element("p", undefined, target.path), error, cancel, removeFile);
+    dialog.showModal();
+    cancel.focus();
   }
   explorer.addEventListener("contextmenu", event => explorerContext(event));
   explorer.addEventListener("keydown", event => {
@@ -214,7 +270,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   toolbar.append(toggle, actions);
   mountDiscovery({ toolbar: actions, workspace, host, session: () => session, current: () => dock?.activePanel?.id, open, jump, refresh: update });
   body.append(explorer, viewport);
-  workspace.append(toolbar, status, body);
+  workspace.append(toolbar, status, notification, body);
   root.replaceChildren(workspace);
   report("");
 
@@ -392,7 +448,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         const latest = c.latestAttempt;
         const prior = previous.get(c.id)?.latestAttempt;
         if (latest?.status === "completed" && (prior?.id !== latest.id || prior.status !== "completed") && dock.activePanel?.id !== c.id) {
-          unread.add(c.id); newUnread=true; report("Answer ready in " + chatTitle(c) + ".");
+          unread.add(c.id);
+          newUnread = true;
+          notification.hidden = false;
+          noticeText.textContent = "Answer ready in " + chatTitle(c) + ".";
         }
       }
       session = next;
@@ -400,6 +459,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       for (const file of next.forest.resources) {
         const panel = dock.getPanel(file.resourceId);
         if (!panel) continue;
+        if (file.deleted) { panel.api.close(); continue; }
         const tabTitle = title(file.resourceId);
         if (panel.title !== tabTitle) panel.api.setTitle(tabTitle);
         readers.get(file.resourceId)?.relocate(file.relativePath);
@@ -412,7 +472,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         const summary = chat(id);
         const nextAttempt = summary?.latestAttempt;
         const source = sourceId(id);
-        if (source && resource(source)) view.relocate(resource(source)!.relativePath);
+        const file = source && resource(source);
+        if (file) view.relocate(file.relativePath, next.availableResourceIds.includes(file.resourceId));
         if (nextAttempt?.id !== old?.id || nextAttempt?.status !== old?.status || nextAttempt?.status === "running") await readConversation(id, true);
         else view.update(transcripts.get(id));
       }));
@@ -734,7 +795,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           throw new Error("Invalid forest layout");
         }
         explorer.hidden = !layout.explorerOpen;
-        toggle.setAttribute("aria-expanded", String(layout.explorerOpen));
+        updateExplorerToggle();
         dock.fromJSON(layout.dock);
         ready = true;
       }
@@ -742,7 +803,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       if (disposed) return;
       dock.clear();
       explorer.hidden = false;
-      toggle.setAttribute("aria-expanded", "true");
+      updateExplorerToggle();
       report("Could not restore the saved layout. Opened the default layout.");
     }
     if (!ready) {

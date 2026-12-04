@@ -61,7 +61,7 @@ try {
       const body = JSON.parse(init.body);
       const image = init.body.includes("data:image/png;base64,");
       const editing = body.messages.some(m => typeof m.content === "string" && m.content.includes("Return only a JSON array"));
-      const clarification = body.messages[0]?.content?.startsWith("Resolve one ambiguous citation");
+      const clarification = body.messages[0]?.content?.startsWith("Resolve ambiguous citations for Drawbridge");
       const expectedPhrase = paperTest ? "attention mechanisms" : "median return time";
       const expectedEvidence = editing
         ? !image && body.messages.some(m => typeof m.content === "string" && m.content.includes("[Source conversation]"))
@@ -119,11 +119,9 @@ try {
   let returned = false;
   if (await citation.count()) {
     await citation.click();
-    const jump = page.getByRole("button", { name: "Jump to highlight", exact: true }).first();
-    if (await jump.count()) {
-      await jump.click();
-      returned = await page.locator(".wb-region-pulsing:visible").first().waitFor({timeout:5000}).then(()=>true,()=>false);
-    }
+    const evidence = page.getByRole("dialog", { name: "Citation evidence", exact: true });
+    if (await evidence.isVisible()) await evidence.getByRole("button", { name: source, exact: true }).first().click();
+    returned = await page.locator(".wb-region-pulsing:visible").first().waitFor({timeout:5000}).then(()=>true,()=>false);
   }
   const correct = answersQuestion(content);
   console.log(JSON.stringify({ ...result, completed: reached, [paperTest ? "correctMechanism" : "correctMedian"]: correct, citationReturnedToSelection: returned }));

@@ -1,6 +1,7 @@
 import { StateEffect, StateField, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { TaskEdit } from "./model";
+import { iconButton } from "../workbench/elements";
 
 type EditAction = (edit: TaskEdit, view: EditorView) => void;
 type ProposalState = { edits: TaskEdit[]; locked: boolean };
@@ -39,19 +40,11 @@ export function proposalDecorations(accept: EditAction, discard: EditAction) {
 
       const controls = document.createElement("div");
       controls.className = "md-proposal-actions";
-      const apply = document.createElement("button");
-      apply.type = "button";
-      apply.textContent = "Accept";
-      apply.setAttribute("aria-label", `Accept edit to ${edit.section}`);
+      const apply = iconButton(`Accept edit to ${edit.section}`, "check", () => accept(edit, view), "md-icon");
       apply.disabled = this.locked || edit.stale;
-      apply.addEventListener("click", () => accept(edit, view));
 
-      const dismiss = document.createElement("button");
-      dismiss.type = "button";
-      dismiss.textContent = "Discard";
-      dismiss.setAttribute("aria-label", `Discard edit to ${edit.section}`);
+      const dismiss = iconButton(`Discard edit to ${edit.section}`, "close", () => discard(edit, view), "md-icon");
       dismiss.disabled = this.locked;
-      dismiss.addEventListener("click", () => discard(edit, view));
       controls.append(apply, dismiss);
       card.append(name, addition);
       if (edit.stale) {

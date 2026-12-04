@@ -64,7 +64,7 @@ try {
   await button(paper).click();
   const run = page.locator(".wb-text-layer:visible span").filter({ hasText: /attention mechanisms/i }).first();
   await run.waitFor();
-  await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some(b => b.textContent === "Ask about source" && b.offsetWidth && !b.disabled));
+  await button("Ask about source").click({ trial: true });
   await select(run, "attention mechanisms");
   await annotate(page, "Add note", paperNote);
   await button("Ask about source").click();

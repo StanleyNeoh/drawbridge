@@ -1,5 +1,5 @@
 import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
-import { button, element } from "./elements";
+import { button, element, iconButton } from "./elements";
 import { forestNodes, nodeById, type ForestNode } from "./forest";
 
 const nodeType = { pdf: "PDF", chat: "Chat", markdown: "Markdown" };
@@ -109,13 +109,9 @@ export function createGraphPanel(openNode: (id: string) => void) {
 
   const header = element("header", "wb-panel-bar");
   const controls = element("div", "wb-actions");
-  const zoomOut = button("−", () => zoom(0.8));
-  zoomOut.title = "Zoom out of mind map";
-  zoomOut.setAttribute("aria-label", "Zoom out of mind map");
-  const zoomIn = button("+", () => zoom(1.25));
-  zoomIn.title = "Zoom into mind map";
-  zoomIn.setAttribute("aria-label", "Zoom into mind map");
-  controls.append(zoomOut, zoomIn, button("Fit", () => graph?.fit(undefined, 20)));
+  const zoomOut = iconButton("Zoom out of mind map", "zoom-out", () => zoom(0.8));
+  const zoomIn = iconButton("Zoom into mind map", "zoom-in", () => zoom(1.25));
+  controls.append(zoomOut, zoomIn, iconButton("Fit", "fit", () => graph?.fit(undefined, 20)));
   header.append(element("h2", "wb-bar-title", "Mind map"), controls);
   stage.append(canvas);
 

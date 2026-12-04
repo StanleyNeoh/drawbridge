@@ -1,7 +1,7 @@
 import { visiblePassageText, type DeletionTarget, type NoteRecordV1, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import type { ChatSummary } from "../../shared/chat-summary";
 import { chatTitle, type ForestSession } from "../chat/conversation";
-import { button, element } from "./elements";
+import { button, element, labelIconButton } from "./elements";
 import { contextKey } from "./context-menu";
 
 export type ExplorerTarget = DeletionTarget | { kind: "file"; path: string; id?: string } | { kind: "folder"; path: string; folder: HTMLDetailsElement };
@@ -47,7 +47,9 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     summary.dataset.movePath = path;
     summary.dataset.moveKind = "folder";
     bindContext(summary, event => actions.context(event, { kind: "folder", path, folder }));
-    summary.append(element("span", "wb-folder-label", part));
+    const badge = element("span", "wb-kind", "folder");
+    badge.setAttribute("aria-hidden", "true");
+    summary.append(badge, element("span", "wb-folder-label", part));
     folder.append(summary); parent.append(folder); folders.set(path, folder);
     return folder;
   }
@@ -68,7 +70,7 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     const toggle = button("", () => { children.hidden = !children.hidden; updateToggle(); }, "wb-node-toggle");
     function updateToggle() {
       toggle.setAttribute("aria-expanded", String(!children.hidden));
-      toggle.setAttribute("aria-label", (children.hidden ? "Expand " : "Collapse ") + item.getAttribute("aria-label"));
+      labelIconButton(toggle, (children.hidden ? "Expand " : "Collapse ") + item.getAttribute("aria-label"));
       toggle.textContent = children.hidden ? "▸" : "▾";
     }
     children.classList.add("wb-node-children");
@@ -132,6 +134,12 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     append(parent, chat.id, item, childrenOf(chat.id));
   }
   for (const file of session.forest.resources.toSorted((a,b) => a.relativePath.localeCompare(b.relativePath))) {
+    if (file.deleted) {
+      for (const annotation of annotations.get(file.resourceId) ?? []) {
+        append(tree, annotation.id, annotation, element("div"));
+      }
+      continue;
+    }
     const parts = file.relativePath.split("/");
     const parent = folderFor(parts.slice(0, -1).join("/"));
     const item = row(file.resourceId, parts.at(-1)!, file.kind === "pdf" ? "PDF" : "MD", () => actions.open(file.resourceId),
@@ -150,7 +158,9 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     const parts = path.split("/");
     const name = parts.pop()!;
     const id = "file:" + path;
-    const item = row(id, name, "File", () => actions.unsupportedFile(path), { kind: "file", path });
+    const extension = name.lastIndexOf(".");
+    const badge = extension > 0 ? name.slice(extension + 1).toLowerCase() : "file";
+    const item = row(id, name, badge, () => actions.unsupportedFile(path), { kind: "file", path });
     item.draggable = true;
     item.dataset.movePath = path;
     item.dataset.moveKind = "file";
