@@ -1,7 +1,10 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { createCanvas } from "@napi-rs/canvas";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import type { PdfRegionAnchorV1 } from "../../shared/forest-contracts";
 import { allowsPdfPages } from "../../shared/nodes/pdf";
 import { excerpt, focused, fullRange } from "../context/ranges";
 import type { SourceInput } from "../context/source-input";
+import { drawImageFocus } from "../context/focus-image";
 
 async function withPdf<T>(content: Uint8Array, read: (pdf: PDFDocumentProxy) => T | Promise<T>) {
   const modulePath = "pdfjs-dist/legacy/build/pdf.mjs";
@@ -24,19 +27,31 @@ export function pdfPageText(content: Uint8Array, pageIndex: number) {
   });
 }
 
-export async function retrievePdf({ store, result, file, content, revision, original, limit, question,
+async function renderFocus(page: PDFPageProxy, region: PdfRegionAnchorV1["region"], signal: AbortSignal) {
+  const fullSize = page.getViewport({ scale: 1 });
+  const scale = Math.min(2, 1800 / Math.max(fullSize.width, fullSize.height));
+  const viewport = page.getViewport({ scale });
+  const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  signal.throwIfAborted();
+  const render = page.render({ canvas: canvas as unknown as HTMLCanvasElement, viewport });
+  const cancel = () => render.cancel();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await render.promise;
+    signal.throwIfAborted();
+    drawImageFocus(canvas, region);
+    return canvas.toBuffer("image/png");
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+export async function retrievePdf({ result, file, content, revision, original, limit, question,
   signal, pages, sourcePage, expansion, root, add }: SourceInput) {
   if (typeof content === "string") throw new Error("Expected PDF source content");
   const range = root?.kind === "pdf" && "from" in root ? root : undefined;
   const focusOutsideRange = original && "pageIndex" in original && !allowsPdfPages(root, original.pageIndex + 1);
   if (focusOutsideRange) result.history.skipped.push(file.relativePath + " (focus is outside the configured page range)");
-  if (original?.kind === "pdf-region" && !expansion && !focusOutsideRange) {
-    const bytes = await store.readScreenshot(original.screenshotId);
-    const id = "source-" + (result.payload.length + 1);
-    result.history.sources.push({ id, kind: "local", anchor: original });
-    result.payload.push({ id, kind: "image", mimeType: "image/png", page: original.pageIndex + 1, bytes });
-    if (!pages && !root) return;
-  }
   const source = { resourceId: file.resourceId, relativePath: file.relativePath };
   await withPdf(content, async pdf => {
     const selected = original?.kind === "pdf-text" ? original : undefined;
@@ -51,6 +66,13 @@ export async function retrievePdf({ store, result, file, content, revision, orig
     const start = expansion ? expansion.from - 1 : range ? range.from - 1 : whole ? 0 : window ? Math.max(0, center - window.before) : center;
     const stop = expansion?.to ?? range?.to ?? (whole ? pdf.numPages
       : Math.min(pdf.numPages, window ? center + window.after + 1 : start + (selected && limit !== "resource" ? 1 : 8)));
+    if (original?.kind === "pdf-region" && original.pageIndex >= start && original.pageIndex < stop) {
+      const page = original.pageIndex + 1;
+      const bytes = await renderFocus(await pdf.getPage(page), original.region, signal);
+      const id = "source-" + (result.payload.length + 1);
+      result.history.sources.push({ id, kind: "local", anchor: original });
+      result.payload.push({ id, kind: "image", mimeType: "image/png", page, bytes });
+    }
     for (let index = start; index < stop; index++) {
       signal.throwIfAborted();
       const page = await pdf.getPage(index + 1);

@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -103,7 +104,7 @@ test("a follow-up and retry keep the Conversation's saved passage and its Parent
   });
 });
 
-test("a Conversation created at a PDF region sends the capture and the Parent page range on follow-up", async () => {
+test("a Conversation created at a PDF region sends the enclosing page and red focus on follow-up", async () => {
   await withForest(async (store, dir) => {
     await cp(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(dir, "Guide.pdf"));
     const file = (await store.snapshot()).forest.resources.find(item => item.relativePath === "Guide.pdf")!;
@@ -119,7 +120,7 @@ test("a Conversation created at a PDF region sends the capture and the Parent pa
     });
     const capture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1sAAAAASUVORK5CYII=", "base64");
     const anchor = { version: 1, kind: "pdf-region", source: { kind: "pdf", resourceId: file.resourceId, relativePath: file.relativePath },
-        revision: file.revision, pageIndex: 0, region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+        revision: file.revision, pageIndex: 0, region: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 },
         screenshotId: parseUuid(crypto.randomUUID()) } as const;
     await store.saveScreenshot(anchor.screenshotId, capture, anchor);
     const { chatId } = await jobs.ask({ kind: "source", anchor }, "Prior question");
@@ -129,9 +130,21 @@ test("a Conversation created at a PDF region sends the capture and the Parent pa
     await idle(jobs);
     const request = requests.at(-1);
     expect(request?.evidence).toMatchObject([
-      { kind: "image", page: 1, bytes: capture },
+      { kind: "image", page: 1 },
       { kind: "text", location: { kind: "pdf", page: 1 } },
     ]);
+    const evidence = request?.evidence[0];
+    if (evidence?.kind !== "image") throw new Error("Expected PDF page imagery");
+    const page = await loadImage(Buffer.from(evidence.bytes));
+    expect(page.width).toBeGreaterThan(500);
+    expect(page.height).toBeGreaterThan(page.width);
+    const canvas = createCanvas(page.width, page.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(page, 0, 0);
+    const pixel = (x: number, y: number) => [...context.getImageData(Math.round(page.width * x), Math.round(page.height * y), 1, 1).data];
+    expect(pixel(0.5, 0.3)).toEqual([255, 0, 0, 255]);
+    expect(pixel(0.52, 0.3)).not.toEqual([255, 0, 0, 255]);
+    expect((await store.readResource(file.resourceId)).resource.revision).toBe(file.revision);
     expect((await store.readChat(chatId)).turns[0]).toEqual(prior);
   });
 });
