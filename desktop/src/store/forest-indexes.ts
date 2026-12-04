@@ -19,7 +19,7 @@ export function rootEntries(folders: string[], otherFiles: string[], resources: 
     }
   }
   for (const image of images) {
-    if (image.storage === "user" && !image.parent && !image.relativePath.includes("/") && !image.relativePath.startsWith("_")) {
+    if (!image.parent && (image.storage === "managed" || (!image.relativePath.includes("/") && !image.relativePath.startsWith("_")))) {
       children.push({ kind: "image", id: image.id });
     }
   }

@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { extname } from "node:path";
+import { extname, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
   type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
-  type TreeRecordV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ParentChange, type ParentChangePreview,
+  type TreeRecordV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ForestRelativePath, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
 import { pdfPageCount, pdfPageText } from "../research/nodes/pdf";
-import { imageMetadataDirectory, managedImagePath } from "../shared/image-records";
+import { imageMetadataDirectory, managedImagePath, parseImageSource } from "../shared/image-records";
 import { conversation } from "../research/nodes/conversation";
 import { validRange } from "../research/context/ranges";
 import { ForestFiles, missing } from "./files";
@@ -23,7 +23,8 @@ import { readStorageManifest, rebuildResourceIndexes, storageVersion, writeResou
 import { rebuildLinks, rootEntries } from "./forest-indexes";
 import { deleteUserImagesAt, imageFilename, imageResources, observeUserImage, readUserImage, reconcileUserImages, relocateUserImages,
   type ObservedImage } from "./user-images";
-import { hasImageStorage, prepareManagedImages, readManagedScreenshot, saveManagedScreenshot } from "./managed-images";
+import { explorerManagedImages, hasImageStorage, prepareManagedImages, readImageRecord, readManagedScreenshot,
+  saveManagedScreenshot, writeImageRecord } from "./managed-images";
 import { ChildNotes, childFolderMoves, noteParent } from "./child-notes";
 import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfPageRange } from "../shared/nodes";
 
@@ -277,9 +278,9 @@ export class ForestStore {
     });
   }
 
-  private async relocateEntry(from: ReturnType<typeof explorerPath>, to: typeof from, kind: "file" | "folder") {
+  private async relocateEntry(from: ReturnType<typeof explorerPath>, to: typeof from, kind: "file" | "folder", detach?: UUID) {
     if (from === to) return;
-    const plan = movePlan({ from, to, kind });
+    const plan = movePlan({ from, to, kind, detach });
     const entry = await this.files.stat(from);
     if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The selected item changed");
     const caseChange = atOrBelow(to, from) && atOrBelow(from, to);
@@ -295,7 +296,7 @@ export class ForestStore {
     await this.moveRecords(forest);
     const childFolders = await this.childNotes.planFolderMoves(forest, from, to, kind);
     await this.files.write(moveJournal, json({ ...plan, childFolders: childFolders.length ? childFolders : undefined }));
-    await this.recoverMove();
+    if (await this.recoverMove() === false) throw new Error("That destination is occupied");
   }
 
   planEntryDeletion(value: unknown, kind: "file" | "folder"): Promise<EntryDeletionPreview> {
@@ -448,11 +449,19 @@ export class ForestStore {
     });
   }
 
-  private async commitParentChange({ forest, chat, reference }: Awaited<ReturnType<ForestStore["parentChangePlan"]>>) {
-    const next = { ...chat, reference };
-    if (reference) delete next.folder;
-    await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
-    await this.chatIndex.updated(forest, next);
+  private async commitParentChange({ forest, chat, image, resource, reference, relocation }:
+    Awaited<ReturnType<ForestStore["parentChangePlan"]>>) {
+    if (chat) {
+      const next = { ...chat, reference, folder: reference ? undefined : chat.folder };
+      await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
+      await this.chatIndex.updated(forest, next);
+    } else if (resource) {
+      if (relocation) await this.relocateEntry(resource.relativePath, relocation, "file", resource.resourceId);
+      else await writeResourceMetadata(this.files, { ...resource, parent: reference?.parent, anchor: reference?.anchor });
+    } else if (image) {
+      const next = { ...image, parent: reference?.parent, anchor: reference?.anchor };
+      await writeImageRecord(this.files, next.storage === "managed" ? { ...next, explorerVisible: true } : next);
+    }
   }
 
   private async recoverRegionParentChange() {
@@ -475,13 +484,11 @@ export class ForestStore {
   private async parentChangePlan(change: ParentChange, recoveringRegion = false) {
     const node = parseForestNodeRef(change.node);
     const parent = change.parent === null ? null : parseForestNodeRef(change.parent);
-    if (node.kind !== "chat") throw new Error("This parent change is unavailable");
     const workspace = await this.collectWorkspace();
     const { forest } = workspace;
     const chats = await this.chatIndex.list(forest, workspace.warnings);
-    if (!chats.some(chat => chat.id === node.id)) throw new Error("The conversation is unavailable");
-    const chat = await this.readChat(node.id);
-    if (chat.turns.some(({ attempt }) => attempt.status === "queued" || attempt.status === "running")) {
+    const chat = node.kind === "chat" && chats.some(chat => chat.id === node.id) ? await this.readChat(node.id) : undefined;
+    if (chat?.turns.some(({ attempt }) => attempt.status === "queued" || attempt.status === "running")) {
       throw new Error("Cancel the queued or running attempt before changing the Parent.");
     }
 
@@ -499,6 +506,40 @@ export class ForestStore {
     for (const item of workspace.images) nodes.set(item.id, {
       kind: "image", reference: item.parent && { parent: item.parent, anchor: item.anchor }, path: item.relativePath,
     });
+
+    let image = node.kind === "image" ? workspace.images.find(item => item.id === node.id) : undefined;
+    if (node.kind === "image" && !image) {
+      try {
+        const managed = await readImageRecord(this.files, node.id);
+        if (managed.storage === "managed") {
+          await readManagedScreenshot(this.files, managed.id);
+          image = managed;
+          nodes.set(image.id, { kind: "image", reference: image.parent && { parent: image.parent, anchor: image.anchor },
+            path: image.relativePath });
+        }
+      } catch (error) { if (!missing(error)) throw error; }
+    }
+    const resource = forest.resources.find(item => item.resourceId === node.id && item.kind === node.kind && available.has(node.id));
+    const source = nodes.get(node.id);
+    if ((!chat && !resource && !image) || source?.kind !== node.kind) throw new Error("The selected Forest Node is unavailable.");
+    let relocation: ForestRelativePath | undefined;
+    const managed = resource?.kind === "markdown" && workspace.notes.some(note => note.id === node.id);
+    if (!parent && managed) {
+      if (typeof change.destinationFolder !== "string") throw new Error("Choose a folder for the detached Markdown Document.");
+      const folder = change.destinationFolder === "" ? "" : explorerPath(change.destinationFolder);
+      if (folder && (!workspace.folders.includes(folder) || folder.split("/").some(part => part.startsWith("_")))) {
+        throw new Error("Choose an Explorer-visible destination folder.");
+      }
+      const destination = explorerPath(posix.join(folder, posix.basename(resource.relativePath)));
+      if (destination === resource.relativePath) throw new Error("Choose a different destination folder.");
+      if (await this.entryExists(destination) || forest.resources.some(file => !file.deleted &&
+          atOrBelow(file.relativePath, destination) && atOrBelow(destination, file.relativePath))) {
+        throw new Error("That destination is occupied");
+      }
+      relocation = destination;
+    } else if (change.destinationFolder !== undefined) {
+      throw new Error("Only detached app-managed Markdown Documents can select a folder.");
+    }
 
     const ancestors = new Set<string>();
     const ancestry: unknown[] = [];
@@ -522,8 +563,9 @@ export class ForestStore {
       capture = { anchor, bytes: Buffer.from(change.capture) };
     } else if (change.capture !== undefined) throw new Error("A capture requires a region Anchor.");
     const captureRevision = capture && createHash("sha256").update(capture.bytes).digest("hex");
-    const version = createHash("sha256").update(json([forest.id, node, chat.reference, reference, ancestry, captureRevision])).digest("hex");
-    return { forest, chat, reference, capture, version };
+    const version = createHash("sha256").update(json([forest.id, node, source, resource?.revision ?? image?.revision,
+      reference, relocation, ancestry, captureRevision])).digest("hex");
+    return { forest, chat, image, resource, reference, capture, version, relocation };
   }
 
   private async parentChangeAnchor(parent: ForestNodeRef | null, value: PassageAnchorV1, recoveringRegion: boolean) {
@@ -593,8 +635,17 @@ export class ForestStore {
         plan.from, plan.to, plan.kind);
     }
     catch (error) { if (missing(error)) return; throw error; }
-    const { from, to, kind } = plan;
-    if (await this.entryExists(from)) {
+    const { from, to, kind, detach } = plan;
+    if (detach) {
+      const current = (await this.manifest()).resources.find(file => file.resourceId === detach && !file.deleted);
+      if (current?.kind !== "markdown" || (current.relativePath !== from && current.relativePath !== to)) {
+        throw new Error("The pending detached Markdown Document changed");
+      }
+      if (!await this.files.relocateDetachedFile(from, to)) {
+        await this.files.remove(moveJournal);
+        return false;
+      }
+    } else if (await this.entryExists(from)) {
       const entry = await this.files.stat(from);
       if (kind === "folder" ? !entry.isDirectory() : !entry.isFile()) throw new Error("The pending move source changed");
       await this.files.move(from, to);
@@ -630,6 +681,11 @@ export class ForestStore {
       }
     }
     await this.childNotes.refreshAfterMove(forest, relocate, resolve);
+    if (detach) {
+      const resource = forest.resources.find(file => file.resourceId === detach)!;
+      resource.parent = resource.anchor = undefined;
+      await writeResourceMetadata(this.files, resource, true);
+    }
     await this.writeManifest(forest);
     if (this.readyForRecovery) await this.chatIndex.list(forest);
     await this.files.remove(moveJournal);
@@ -749,11 +805,15 @@ export class ForestStore {
       await rebuildResourceIndexes(this.files, forest.resources.filter(resource => available.has(resource.resourceId)));
       const notes = await this.childNotes.list(forest, warnings);
       const anchors = await this.gather(".meta/anchors", standaloneAnchor, warnings);
-      const images = await reconcileUserImages(this.files, foundImages, warnings);
+      const images = [...await reconcileUserImages(this.files, foundImages, warnings), ...await explorerManagedImages(this.files)];
       return { forest, notes, anchors, warnings, availableResourceIds, folders, otherFiles, images };
   }
 
   async readImage(id: string) {
+    const record = await readImageRecord(this.files, parseUuid(id));
+    if (record.storage === "managed" && (record.explorerVisible === true || record.parent)) {
+      return { bytes: new Uint8Array(await readManagedScreenshot(this.files, id)), mediaType: record.mediaType };
+    }
     const { bytes, mediaType } = await readUserImage(this.files, id);
     return { bytes, mediaType };
   }
@@ -761,6 +821,11 @@ export class ForestStore {
   async readResource(id: string) {
     const resource = (await this.manifest()).resources.find(item => item.resourceId === parseUuid(id));
     if (!resource) {
+      const image = await readImageRecord(this.files, parseUuid(id));
+      if (image.storage === "managed" && (image.explorerVisible || image.parent)) {
+        const source = parseImageSource({ kind: "image", resourceId: image.id, relativePath: image.relativePath });
+        return { content: await readManagedScreenshot(this.files, id), resource: { ...source, revision: image.revision } };
+      }
       const { record, bytes } = await readUserImage(this.files, id);
       return { content: bytes, resource: { kind: "image", resourceId: record.id, relativePath: record.relativePath, revision: record.revision } as const };
     }

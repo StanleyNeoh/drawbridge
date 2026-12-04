@@ -244,6 +244,7 @@ export interface ParentChange {
   parent: ForestNodeRef | null;
   anchor?: PassageAnchorV1;
   capture?: Uint8Array;
+  destinationFolder?: string;
 }
 
 export interface ParentChangePreview {

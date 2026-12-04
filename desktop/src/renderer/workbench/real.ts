@@ -4,6 +4,7 @@ import "./workbench.css";
 import { chatTitle, createConversation, type ForestSession, type ForestWorkbenchApi } from "../chat/conversation";
 import { showModelCalls } from "../chat/model-calls";
 import type { ChatSummary } from "../../shared/chat-summary";
+import { parseImageSource } from "../../shared/image-records";
 import { button, element, iconButton, labelIconButton } from "./elements";
 import type { PanelContent } from "./panels";
 import { createReader, type ReaderState, type ReaderMark } from "../reader/reader";
@@ -265,10 +266,21 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     }, entryDeleteAction(target));
     else if (target.kind === "file") {
       const id = target.id;
-      if (id && (session.availableResourceIds.includes(id) || image(id))) items.push({ label: "Open file", run: () => activateFromExplorer(() => open(id)) });
+      const imageFile = id ? image(id) : undefined;
+      const source = id ? resource(id) ?? imageFile : undefined;
+      if (id && source && (session.availableResourceIds.includes(id) || imageFile)) {
+        items.push({ label: "Open file", run: () => activateFromExplorer(() => open(id)) },
+          { label: "Change parent", run: () => openParentChange({ kind: source.kind, id: parseUuid(id) }) });
+      }
       if (target.anchor && !target.note) {
         const anchor = target.anchor;
         items.push({ label: "Jump to anchor", run: () => activateFromExplorer(() => { void jump(anchor); }) });
+      } else if (!target.note && source?.parent) {
+        const parent = source.parent;
+        items.push({ label: "Open parent", run: () => activateFromExplorer(() => {
+          if (valid(parent.id)) open(parent.id);
+          else report("The parent is unavailable.");
+        }) });
       }
       if (target.note) {
         const note = target.note;
@@ -277,7 +289,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           items.push({ label: "Rename file", run: () => nameExplorerItem(destination, "file", target.path) });
         }
         items.push(...removalActions({ kind: "note", id: note.id }, explorer));
-      } else if (!id || session.availableResourceIds.includes(id) || image(id)) {
+      } else if (!id || session.availableResourceIds.includes(id) || imageFile?.storage === "user") {
         items.push({ label: "Rename file", run: () => nameExplorerItem(destination, "file", target.path) },
           entryDeleteAction(target));
       }
@@ -386,7 +398,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   report("");
 
   function resource(id: string) { return session.forest.resources.find(entry => entry.resourceId === id); }
-  function image(id: string) { return session.images?.find(entry => entry.id === id && entry.storage === "user"); }
+  function image(id: string) { return session.images?.find(entry => entry.id === id); }
   function chat(id: string) { return summaries.get(id); }
   function readConversation(id: string, force = false) {
     const view = conversations.get(id);
@@ -980,10 +992,10 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
 
   function imageRegionAnchor(id: string, region: ImageRegion, revision: ImageRegionAnchorV1["revision"]): ImageRegionAnchorV1 {
     const record = image(id);
-    if (!record || record.storage !== "user") throw new Error("Image storage is unavailable.");
+    if (!record) throw new Error("Image storage is unavailable.");
     if (record.revision !== revision) throw new Error("The image changed. Select its region again.");
     return { version: 1, kind: "image-region",
-      source: { kind: "image", resourceId: record.id, relativePath: record.relativePath },
+      source: parseImageSource({ kind: "image", resourceId: record.id, relativePath: record.relativePath }),
       revision, region, screenshotId: parseUuid(crypto.randomUUID()) };
   }
   async function captureImage(id: string, region: ImageRegion, capture: Blob, revision: ImageRegionAnchorV1["revision"]): Promise<ImageRegionAnchorV1> {
@@ -1007,12 +1019,14 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       }, {
         canUseParentAnchor: () => choosingAnchorIn(id),
         async useParentAnchor(region, capture, revision) { await useParentAnchor(imageRegionAnchor(id, region, revision), capture); },
-        async note(region, body, capture, revision) { await savePassage(await captureImage(id, region, capture, revision), body); },
-        async explain(region, question, capture, revision) { await explain({ kind: "source", anchor: await captureImage(id, region, capture, revision) }, question); },
-        recognize: host.runMedia ? async (region, capture, revision) => {
-          const anchor = await captureImage(id, region, capture, revision);
-          media?.show({ kind: "ocr", screenshotId: anchor.screenshotId });
-        } : undefined,
+        ...(imageFile.storage === "user" ? {
+          async note(region, body, capture, revision) { await savePassage(await captureImage(id, region, capture, revision), body); },
+          async explain(region, question, capture, revision) { await explain({ kind: "source", anchor: await captureImage(id, region, capture, revision) }, question); },
+          recognize: host.runMedia ? async (region, capture, revision) => {
+            const anchor = await captureImage(id, region, capture, revision);
+            media?.show({ kind: "ocr", screenshotId: anchor.screenshotId });
+          } : undefined,
+        } : {}),
       });
       if (preview) imagePanels.set(id, preview);
       const content: PanelContent = file && file.kind !== "image" ? resourceViews[file.kind](file) : preview || makeConversation(id);

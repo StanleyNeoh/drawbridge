@@ -11,7 +11,7 @@ export function missing(error: unknown) {
 export class ForestFiles {
   constructor(readonly root: string) {}
 
-  private async resolvePath(name: string, allowMissingLeaf = false) {
+  private async resolvePath(name: string, allowMissingLeaf = false, allowMoveLink = false) {
     const path = resolve(this.root, name);
     const suffix = relative(this.root, path);
     const parts = suffix.split(sep);
@@ -25,7 +25,8 @@ export class ForestFiles {
         if (allowMissingLeaf && current === path && missing(error)) return path;
         throw error;
       }
-      if (stat.isSymbolicLink() || (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1))
+      if (stat.isSymbolicLink() || (!stat.isDirectory() &&
+          (!stat.isFile() || stat.nlink !== 1 && !(allowMoveLink && current === path && stat.nlink === 2)))
         || relative(current, await realpath(current)) !== "") throw new Error("Linked forest path refused");
     }
     return path;
@@ -61,6 +62,34 @@ export class ForestFiles {
       if (!original || existing.dev !== original.dev || existing.ino !== original.ino) throw new Error("That destination is occupied");
     } catch (error) { if (!missing(error)) throw error; }
     await rename(source, destination);
+  }
+
+  async relocateDetachedFile(from: string, to: string) {
+    // A journaled hard link claims the destination atomically. If interrupted before
+    // unlinking, replay recognizes the exact same entry rather than claiming an occupied name.
+    const source = await this.resolvePath(from, true, true);
+    const destination = await this.resolvePath(to, true, true);
+    async function stat(path: string) {
+      try { return await lstat(path, { bigint: true }); }
+      catch (error) { if (missing(error)) return undefined; throw error; }
+    }
+    const original = await stat(source);
+    const existing = await stat(destination);
+    if (!original) {
+      if (!existing?.isFile() || existing.nlink !== 1n) throw new Error("The pending move destination changed");
+      return true;
+    }
+    if (!original.isFile()) throw new Error("The pending move source changed");
+    if (existing) {
+      if (original.dev !== existing.dev || original.ino !== existing.ino) return false;
+      if (original.nlink !== 2n || existing.nlink !== 2n) throw new Error("The pending move source changed");
+    } else {
+      if (original.nlink !== 1n) throw new Error("The pending move source changed");
+      try { await link(source, destination); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
+    }
+    await unlink(source);
+    return true;
   }
 
   async read(name: string) {

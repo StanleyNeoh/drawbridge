@@ -35,6 +35,14 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   let capture = initialCapture;
   if (anchor) select.value = referenceAt(anchor).parent.id;
   field.append(select);
+  const managed = node.kind === "markdown" ? session().notes?.find(note => note.id === node.id && note.relativePath) : undefined;
+  const folderField = element("label", "wb-detail-field", "Folder for detached document");
+  const folder = element("select");
+  folder.add(new Option("Forest root folder", ""));
+  for (const path of session().folders ?? []) {
+    if (path.split("/").every(part => !part.startsWith("_"))) folder.add(new Option(path, path));
+  }
+  folderField.append(folder);
   const selection = element("p");
   const regionPreview = element("img", "wb-parent-region-preview");
   regionPreview.alt = "Selected region";
@@ -50,28 +58,32 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   error.setAttribute("role", "alert");
   let pending: { change: ParentChange; version: string } | undefined;
   const preview = button("Preview destination", async () => {
-    const change = { node, parent: candidates.get(select.value) ?? null, ...(anchor && { anchor }), ...(capture && { capture }) };
+    const parent = candidates.get(select.value) ?? null;
+    const change = { node, parent, ...(anchor && { anchor }), ...(capture && { capture }),
+      ...(!parent && managed ? { destinationFolder: folder.value } : {}) };
     reset();
-    select.disabled = preview.disabled = choose.disabled = true;
+    select.disabled = folder.disabled = preview.disabled = choose.disabled = true;
     try {
       const { version } = await host.previewParentChange(change);
       pending = { change, version };
-      status.textContent = change.parent ? "Parent: " + select.selectedOptions[0].text : "This node will become a Root Node.";
+      status.textContent = change.parent ? "Parent: " + select.selectedOptions[0].text
+        : "This node will become a Root Node." + (managed ? " Document location: " +
+          [folder.value, managed.relativePath?.split("/").at(-1)].filter(Boolean).join("/") : "");
       confirm.disabled = false;
     } catch (reason) { showError(reason); }
-    finally { select.disabled = preview.disabled = false; updateSelection(); }
+    finally { select.disabled = folder.disabled = preview.disabled = false; updateSelection(); }
   });
   const confirm = button("Confirm change", async () => {
     if (!pending) return;
     const { change, version } = pending;
-    select.disabled = preview.disabled = choose.disabled = confirm.disabled = cancel.disabled = true;
+    select.disabled = folder.disabled = preview.disabled = choose.disabled = confirm.disabled = cancel.disabled = true;
     try {
       await host.confirmParentChange(change, version);
       dialog.close();
     } catch (reason) {
       reset();
       showError(reason);
-      select.disabled = preview.disabled = cancel.disabled = false;
+      select.disabled = folder.disabled = preview.disabled = cancel.disabled = false;
       updateSelection();
       return;
     }
@@ -96,6 +108,7 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
     pending = undefined;
     status.textContent = error.textContent = "";
     confirm.disabled = true;
+    folderField.hidden = !managed || !!select.value;
   }
   function showError(reason: unknown) {
     error.textContent = (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': Error: /, "");
@@ -106,10 +119,11 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
     reset();
     updateSelection();
   });
+  folder.addEventListener("change", reset);
   dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
   const actions = element("footer", "wb-dialog-actions");
   actions.append(cancel, choose, preview, confirm);
-  dialog.append(field, selection, regionPreview, status, error, actions);
+  dialog.append(field, folderField, selection, regionPreview, status, error, actions);
   reset();
   updateSelection();
   dialog.showModal();

@@ -27,7 +27,7 @@ interface ImageMetadata extends Partial<ForestReference> {
 }
 
 export type ImageRecord = ImageMetadata & (
-  | { storage: "managed"; relativePath: ReturnType<typeof managedImagePath>; mediaType: "image/png" }
+  | { storage: "managed"; relativePath: ReturnType<typeof managedImagePath>; mediaType: "image/png"; explorerVisible?: true }
   | { storage: "user"; relativePath: ForestRelativePath; mediaType: string; available?: boolean; deleted?: true }
 );
 
