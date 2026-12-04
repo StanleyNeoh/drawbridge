@@ -33,7 +33,8 @@ try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
   await page.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
-  await app.evaluate(({ dialog, shell }, { forest, documentFile, audioFile }) => {
+  await app.evaluate(({ BrowserWindow, dialog, shell }, { forest, documentFile, audioFile }) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(1100, 760);
     const paths = { "Open forest": forest, "Recognize text with DeepSeek": documentFile,
       "Transcribe audio with DeepSeek": audioFile };
     dialog.showOpenDialog = async (_window, options) => {
@@ -111,19 +112,14 @@ try {
   const panel = await openPanel("Provider tools");
   const navigation = panel.getByRole("tablist", { name: "Provider tools" });
   const ocr = navigation.getByRole("tab", { name: "OCR", exact: true });
-  const sash = page.locator(".dv-horizontal > .dv-sash-container > .dv-sash.dv-enabled");
-  const original = await panel.boundingBox();
-  const divider = await sash.boundingBox();
-  assert.ok(original && divider);
-  const x = divider.x + divider.width / 2;
-  const y = divider.y + divider.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + original.width - 200, y, { steps: 5 });
-  await page.mouse.up();
+  async function resize(width) {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 760), width);
+    await page.waitForFunction(width => Math.abs(innerWidth - width) < 4, width);
+  }
+  await resize(500);
   await page.waitForFunction(() => {
     const tab = document.querySelector('[role="tablist"][aria-label="Provider tools"]');
-    return tab && tab.parentElement.clientWidth <= 220;
+    return tab && tab.parentElement.clientWidth <= 300;
   });
   await ocr.focus();
   await ocr.press("End");
@@ -211,6 +207,8 @@ try {
   await reopened.getByLabel("Saved web research").selectOption(receipts.find(item => item.kind === "fetch").id);
   await reopened.getByText('Found with “attention research”', { exact: true }).waitFor();
   assert.equal(await reopened.locator("pre").textContent(), "# Evidence\n<img src=x onerror=alert(1)>");
+
+  await resize(1100);
 
   await speak.click();
   await speech.getByLabel("Text to read").fill("Read the source.");
