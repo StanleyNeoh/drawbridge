@@ -4,7 +4,7 @@ import {
   type ChatParentV1, type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
   type PassageAnchorV1, type TreeRecordV1,
 } from "../shared/forest-contracts";
-import { validateToolPreferences, type PdfPageRange } from "../shared/nodes";
+import { validateToolPreferences, type PdfAnchorContext } from "../shared/nodes";
 import { isConversationContextMode } from "../shared/nodes/conversation";
 import { parseImageSource } from "../shared/image-records";
 
@@ -22,12 +22,20 @@ function versioned(value: unknown): asserts value is Record<string, unknown> {
   parseUuid(value.id);
 }
 
-export function pdfPageRange(value: unknown): PdfPageRange {
+export function pdfAnchorContext(value: unknown): PdfAnchorContext {
   object(value);
-  const { kind, from, to } = value;
-  check(kind === "pdf" && typeof from === "number" && Number.isSafeInteger(from) && from > 0 &&
-    typeof to === "number" && Number.isSafeInteger(to) && to >= from);
-  return { kind, from, to };
+  const { kind, mode, before, after } = value;
+  check(kind === "pdf");
+  if (mode === "all-pages") return { kind, mode };
+  check(mode === "page-window" && typeof before === "number" && Number.isSafeInteger(before) && before >= 0 &&
+    typeof after === "number" && Number.isSafeInteger(after) && after >= 0);
+  return { kind, mode, before, after };
+}
+
+function checkPdfSourceContext(value: unknown) {
+  object(value);
+  if (value.mode === undefined && "from" in value && "to" in value) return;
+  pdfAnchorContext(value);
 }
 
 function settings(value: unknown, partial = false) {
@@ -43,6 +51,12 @@ function settings(value: unknown, partial = false) {
     check(!partial && isConversationContextMode(value.conversationContextMode));
   }
   if ("toolPreferences" in value) {
+    object(value.toolPreferences);
+    for (const preferences of Object.values(value.toolPreferences)) {
+      object(preferences);
+      delete preferences.web_search;
+      delete preferences.create_cheatsheet;
+    }
     validateToolPreferences(value.toolPreferences);
   }
   if ("sourceContext" in value) {
@@ -51,7 +65,7 @@ function settings(value: unknown, partial = false) {
     const context = value.sourceContext;
     switch (context.kind) {
       case "pdf":
-        pdfPageRange(context);
+        checkPdfSourceContext(context);
         break;
       case "markdown":
         check(context.mode === "whole-file");
@@ -120,7 +134,7 @@ export function manifest(input: unknown): { record: ForestManifestV1; migrated: 
     parseDocumentRevision(resource.revision);
     if (resource.sourceContext !== undefined) {
       check(ref.kind === "pdf");
-      pdfPageRange(resource.sourceContext);
+      checkPdfSourceContext(resource.sourceContext);
     }
     const path = process.platform === "win32" ? ref.relativePath.toLowerCase() : ref.relativePath;
     const identity = ref.kind === "pdf" ? path + "\0" + resource.revision : path;
@@ -218,11 +232,16 @@ export function chat(value: unknown): StoredChat {
     object(value.reference);
     const parent = parseForestNodeRef(value.reference.parent);
     check(parent.id !== value.id && value.folder === undefined);
+    if (value.parentHistoryThrough !== undefined) check(parent.kind === "chat" && value.reference.anchor === undefined);
     if (value.reference.anchor !== undefined) {
       const location = anchor(value.reference.anchor);
       check("source" in location ? parent.id === location.source.resourceId && parent.kind === location.source.kind
         : parent.id === location.chatId && parent.kind === "chat");
     }
+  }
+  if (value.parentHistoryThrough !== undefined) {
+    check(value.reference !== undefined);
+    if (value.parentHistoryThrough !== null) parseUuid(value.parentHistoryThrough);
   }
   check(Array.isArray(value.turns));
   for (const turn of value.turns) {
@@ -250,6 +269,7 @@ export function chat(value: unknown): StoredChat {
     if (attempt.status === "completed") {
       message(attempt.answer);
       if (attempt.cheatsheet !== undefined) check(parseResourceRef(attempt.cheatsheet).kind === "markdown");
+      if (attempt.markdownFile !== undefined) check(parseResourceRef(attempt.markdownFile).kind === "markdown");
     }
     else if (attempt.status === "failed") check(typeof attempt.code === "string" &&
       ["invalid-key", "timeout", "rate-limit", "content-filter", "unavailable"].includes(attempt.code));

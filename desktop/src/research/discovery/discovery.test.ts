@@ -52,7 +52,7 @@ test("nested branch cheatsheets, derived search, map edges and library folders s
     await entered.promise;
     await cancellable.cancel(canceled.attemptId);
     response.resolve({ status: "completed", answer: { text: "", citations: [], research: {
-      answerMarkdown: "", localCitations: [], toolCalls: [{ name: "create_cheatsheet", title: "Late sheet", markdown: "Late response." }],
+      answerMarkdown: "", localCitations: [], toolCalls: [{ name: "create_markdown_file", title: "Late sheet", markdown: "Late response." }],
     } } });
     while (cancellable.activeCount) await delay(10);
     assert.equal((await store.readChat(nested.id)).turns.at(-1)!.attempt.status, "canceled");

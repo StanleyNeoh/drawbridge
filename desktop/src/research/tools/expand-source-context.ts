@@ -1,5 +1,4 @@
 import { nodeDefinitions } from "../../shared/nodes";
-import { allowsPdfPages } from "../../shared/nodes/pdf";
 import type { ChatRecordV1 } from "../../shared/forest-contracts";
 import type { ResearchToolCall } from "../prompts/research-reply";
 import { eligible, maximumContextItems, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
@@ -21,10 +20,6 @@ export async function expandContext(store: ResearchStore, research: ResearchResu
   if (!tree || !file || parent?.id !== file.resourceId || parent.kind !== file.kind ||
     !eligible(file, policy(forest.settings, tree)) || unit !== nodeDefinitions[file.kind].sourceContext.expansionUnit) {
     research.history.skipped.push(label + " (source or revision unavailable)");
-    return;
-  }
-  if (!allowsPdfPages(file.sourceContext, from, to)) {
-    research.history.skipped.push(label + " (outside source scope)");
     return;
   }
   try {

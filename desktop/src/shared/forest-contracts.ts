@@ -1,4 +1,4 @@
-import type { ConversationContextMode, ConversationSourceContext, NodeSourceContext, PdfPageRange, ToolPreferences } from "./nodes";
+import type { ConversationContextMode, ConversationSourceContext, NodeSourceContext, PdfAnchorContext, PdfPageRange, ToolPreferences } from "./nodes";
 
 declare const uuidBrand: unique symbol;
 declare const pathBrand: unique symbol;
@@ -60,7 +60,7 @@ export function parseResourceRef(value: unknown): ResourceRef {
 export interface ResourceRecord extends ResourceRef, Partial<ForestReference> {
   revision: DocumentRevision;
   title?: string;
-  sourceContext?: PdfPageRange;
+  sourceContext?: PdfAnchorContext | PdfPageRange;
   // Keep the identity of an explicitly deleted source for saved research.
   deleted?: true;
 }
@@ -157,6 +157,8 @@ export type ChatParentV1 =
   | { kind: "source"; anchor: SourceAnchorV1 }
   | { kind: "branch"; anchor: ChatTextAnchorV1 };
 
+export type ChatDraft = ChatParentV1 | { kind: "unanchored-branch"; chatId: UUID };
+
 export type AttemptStatus = "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
 export type ProviderFailure = "timeout" | "invalid-key" | "rate-limit" | "content-filter" | "unavailable";
 
@@ -217,7 +219,7 @@ export interface ChatRequestSnapshot {
 
 export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; requests?: ChatRequestSnapshot[]; statusMessage?: string } & (
   | { status: "queued" | "running" }
-  | { status: "completed"; finishedAt: string; answer: ChatMessage; cheatsheet?: ResourceRef }
+  | { status: "completed"; finishedAt: string; answer: ChatMessage; cheatsheet?: ResourceRef; markdownFile?: ResourceRef }
   | { status: "failed"; finishedAt: string; code: ProviderFailure }
   | { status: "canceled" | "interrupted"; finishedAt: string }
 );
@@ -227,6 +229,8 @@ export interface ChatRecordV1 {
   id: UUID;
   treeId: UUID;
   reference?: ForestReference;
+  // A completed Parent answer bounds inherited history. Null records a Parent with no completed Turn.
+  parentHistoryThrough?: UUID | null;
   sourceContext?: ConversationSourceContext;
   label?: string;
   labelOrigin?: "pending" | "manual" | "generated";
@@ -318,7 +322,7 @@ export interface TreeRecordV1 {
   id: UUID;
   title: string;
   root: ResourceRef | { kind: "chat"; chatId: UUID };
-  overrides: Partial<ForestSettings> & { sourceContext?: NodeSourceContext };
+  overrides: Partial<ForestSettings> & { sourceContext?: NodeSourceContext | PdfPageRange };
   carriedApproval?: Extract<SearchApproval, { kind: "tree" }>;
 }
 

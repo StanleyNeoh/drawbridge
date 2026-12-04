@@ -51,8 +51,7 @@ const sourceRetrieval = {
 export async function retrieve(store: ResearchStore, result: ResearchResult, file: ResourceRecord, original: SourceAnchorV1 | undefined,
   limit: ContextLimit, question: string, signal: AbortSignal, pages?: PageWindow, sourcePage = 0, expansion?: ResearchSourceExpansion, root?: EffectiveSourceContext) {
   signal.throwIfAborted();
-  const wholePdfRoot = file.kind === "pdf" && root?.kind === "pdf" && "mode" in root &&
-    root.mode === "all-pages" && !expansion;
+  const pdfAnchorContext = file.kind === "pdf" && root?.kind === "pdf" && !expansion;
   const nextId = () => "source-" + (result.payload.length + 1);
   function add(anchor: SourceAnchorV1, lines?: [number, number], readable?: string, modelText?: string, heading?: string) {
     if (!("text" in anchor)) return;
@@ -60,7 +59,7 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
       item.anchor.source.resourceId === anchor.source.resourceId && item.anchor.revision === anchor.revision &&
       item.anchor.text.from <= anchor.text.from && item.anchor.text.to >= anchor.text.to &&
       (item.anchor.kind === "pdf-text" ? anchor.kind === "pdf-text" && item.anchor.pageIndex === anchor.pageIndex : anchor.kind === "markdown-text"))) return;
-    if (!wholePdfRoot && result.payload.length >= maximumContextItems) {
+    if (!pdfAnchorContext && result.payload.length >= maximumContextItems) {
       result.history.skipped.push(`${file.relativePath} ${anchor.kind === "pdf-text" ? "p. " + (anchor.pageIndex + 1) : "lines " + lines?.join("–")} (context limit reached)`);
       return;
     }

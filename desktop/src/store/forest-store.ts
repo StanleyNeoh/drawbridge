@@ -4,7 +4,7 @@ import { extname, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
-  type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
+  type ChatAttemptV1, type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
   type TreeRecordV1, type MarkdownAnchorV1, type DeletionTarget, type ForestNodeRef, type ForestReference, type ForestRelativePath, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
 import { formatMarkdownAnchorLink, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath } from "../shared/markdown-anchors";
@@ -27,7 +27,7 @@ import { deleteUserImagesAt, imageFilename, imageResources, observeUserImage, re
 import { discardInterruptedScreenshot, explorerManagedImages, hasImageStorage, prepareManagedImages, readImageRecord, readManagedScreenshot,
   saveManagedScreenshot, writeImageRecord } from "./managed-images";
 import { ChildNotes, childFolderMoves, noteParent } from "./child-notes";
-import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfPageRange } from "../shared/nodes";
+import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfAnchorContext } from "../shared/nodes";
 
 const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
@@ -37,7 +37,9 @@ const regionParentJournal = ".meta/change-region-parent.pending.json";
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
 // Retain the journal path and file record format for pending deletions from older versions.
 const entryDeletionJournal = ".meta/delete-file.pending.json";
-type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage; finishedAt: string };
+type MarkdownOutput = { title: string; evidence: NonNullable<ChatAttemptV1["evidence"]>; conversationTitle?: string };
+type CheatsheetPublication = { version: 1; chatId: UUID; attemptId: UUID; file: ResourceRecord; content: string; answer: ChatMessage;
+  finishedAt: string; output?: MarkdownOutput };
 export type MarkdownAnchorPublication = { anchor: MarkdownAnchorV1 & { redirectPath: string }; text: string; destination: string };
 const pending = new Map<string, Promise<unknown>>();
 const json = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
@@ -188,7 +190,7 @@ export class ForestStore {
       if (tree.root.kind === "pdf" && context.kind === "pdf") {
         const file = pdfs.get(tree.root.resourceId);
         if (!file) continue;
-        file.sourceContext ??= context;
+        if ("mode" in context) file.sourceContext ??= context;
       } else if (tree.root.kind === "chat" && context.kind === "chat") {
         const chat = await this.readChat(tree.root.chatId).catch(() => undefined);
         if (!chat) continue;
@@ -231,13 +233,13 @@ export class ForestStore {
     });
   }
 
-  updatePdfSourceContext(id: string, range: PdfPageRange | null, revision?: string) {
+  updatePdfSourceContext(id: string, context: PdfAnchorContext | null, revision?: string) {
     return this.serial(async () => {
       const forest = await this.manifest();
       const resource = forest.resources.find(record => record.resourceId === parseUuid(id));
       if (!resource || resource.deleted || resource.kind !== "pdf") throw new Error("PDF document is unavailable.");
-      if (range && revision !== resource.revision) throw new Error("The PDF changed. Reopen the range settings.");
-      const sourceContext = range === null ? undefined : records.pdfPageRange(range);
+      if (context && revision !== resource.revision) throw new Error("The PDF changed. Reopen its Anchor Context settings.");
+      const sourceContext = context === null ? undefined : records.pdfAnchorContext(context);
       await writeResourceMetadata(this.files, { ...resource, sourceContext });
     });
   }
@@ -975,17 +977,43 @@ export class ForestStore {
   }
 
   publishCheatsheet(chatId: UUID, attemptId: UUID, path: string, content: string, answer: ChatMessage) {
+    return this.publishMarkdown(chatId, attemptId, path, content, answer);
+  }
+
+  publishMarkdownFile(chatId: UUID, attemptId: UUID, content: string, answer: ChatMessage, output: MarkdownOutput) {
+    return this.publishMarkdown(chatId, attemptId, undefined, content, answer, output);
+  }
+
+  private publishMarkdown(chatId: UUID, attemptId: UUID, requestedPath: string | undefined, content: string, answer: ChatMessage,
+    output?: MarkdownOutput) {
     return this.serial(async () => {
       const chat = await this.readChat(chatId);
-      if (chat.turns.at(-1)?.attempt.id !== attemptId || chat.turns.at(-1)?.attempt.status !== "running") throw new Error("The cheatsheet request is no longer active");
-      const file = this.newMarkdown(await this.manifest(), path, content);
+      if (!chat.turns.some(turn => turn.attempt.id === attemptId && turn.attempt.status === "running")) {
+        throw new Error("The Markdown request is no longer active");
+      }
+      const forest = await this.manifest();
+      const path = requestedPath ?? await this.availableMarkdownPath(forest, output!.title);
+      const file = { ...this.newMarkdown(forest, path, content), parent: { kind: "chat" as const, id: chatId },
+        ...(output && { title: output.title }) };
       if (await this.entryExists(path)) throw new Error("A file already uses this filename");
       const parent = path.split("/").slice(0, -1).join("/");
       if (parent && !(await this.files.stat(parent)).isDirectory()) throw new Error("The destination folder is unavailable");
-      const plan: CheatsheetPublication = { version: 1, chatId, attemptId, file, content, answer, finishedAt: new Date().toISOString() };
+      const plan: CheatsheetPublication = { version: 1, chatId, attemptId, file, content, answer,
+        finishedAt: new Date().toISOString(), output };
       await this.files.write(cheatsheetJournal, json(plan));
       await this.recoverCheatsheet();
     });
+  }
+
+  private async availableMarkdownPath(forest: ForestManifestV1, title: string) {
+    const name = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim()
+      .replace(/\.(md|markdown)$/i, "").slice(0, 100).replace(/[. ]+$/, "");
+    let stem = name || "Untitled";
+    try { parseForestRelativePath(stem + ".md"); } catch { stem = "Document " + stem; }
+    let base = stem + ".md";
+    for (let suffix = 2; forest.resources.some(file => !file.deleted && file.relativePath.toLowerCase() === base.toLowerCase()) ||
+      await this.entryExists(base); suffix++) base = stem + " (" + suffix + ").md";
+    return base;
   }
 
   private async recoverCheatsheet() {
@@ -999,10 +1027,16 @@ export class ForestStore {
     const attemptId = parseUuid(plan.attemptId);
     const index = chat.turns.findIndex(turn => turn.attempt.id === attemptId);
     const turn = chat.turns[index];
-    if (!turn || (turn.attempt.status !== "running" && !(turn.attempt.status === "completed" && turn.attempt.cheatsheet?.resourceId === reference.resourceId))) {
-      throw new Error("The pending cheatsheet no longer matches its conversation");
+    if (!turn || (turn.attempt.status !== "running" && !(turn.attempt.status === "completed" &&
+      (turn.attempt.markdownFile ?? turn.attempt.cheatsheet)?.resourceId === reference.resourceId))) {
+      throw new Error("The pending Markdown file no longer matches its Conversation");
     }
-    chat.turns[index] = { ...turn, attempt: { ...turn.attempt, status: "completed", finishedAt: plan.finishedAt, answer: plan.answer, cheatsheet: reference } };
+    const saved = plan.output ? { markdownFile: reference, evidence: plan.output.evidence } : { cheatsheet: reference };
+    chat.turns[index] = { ...turn, attempt: { ...turn.attempt, status: "completed", finishedAt: plan.finishedAt, answer: plan.answer, ...saved } };
+    if (plan.output && chat.labelOrigin === "pending") {
+      chat.label = plan.output.conversationTitle;
+      chat.labelOrigin = chat.label ? "generated" : undefined;
+    }
     records.chat(chat);
     const forest = await this.manifest();
     const existing = forest.resources.find(file => file.resourceId === reference.resourceId);
@@ -1022,7 +1056,9 @@ export class ForestStore {
         throw writeError;
       }
     }
-    if (!existing) forest.resources.push({ ...reference, revision: plan.file.revision });
+    if (!existing) forest.resources.push({ ...reference, revision: plan.file.revision,
+      ...(plan.file.parent && { parent: { kind: "chat", id: chat.id } }),
+      ...(plan.output && { title: plan.output.title }) });
     await this.writeManifest(forest);
     await this.files.write(`${chatDirectory}/${chat.id}.json`, json(chat));
     if (this.readyForRecovery) await this.chatIndex.updated(forest, chat);
@@ -1129,6 +1165,9 @@ export class ForestStore {
       if (current && (!isDeepStrictEqual(result.reference?.parent, savedReference?.parent) ||
           !isDeepStrictEqual(result.reference?.anchor, savedReference?.anchor))) {
         throw new Error("A Conversation's Parent and Anchor are fixed at creation.");
+      }
+      if (current && result.parentHistoryThrough !== current.parentHistoryThrough) {
+        throw new Error("A Conversation's inherited Parent history is fixed at creation.");
       }
       await this.files.write(`${chatDirectory}/${parseUuid(id)}.json`, json(result));
       await this.chatIndex.updated(forest, result);

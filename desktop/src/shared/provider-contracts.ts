@@ -14,7 +14,7 @@ export interface ProviderMessage {
 
 export type ProviderEvidence = { id: string } & (
   | { kind: "text"; text: string; location?: { kind: "pdf"; page: number } | { kind: "markdown"; lines: [number, number]; heading?: string } }
-  | { kind: "image"; mimeType: "image/png"; page?: number; bytes: Uint8Array }
+  | { kind: "image"; mimeType: "image/png"; page?: number; bytes: Uint8Array; focus?: boolean }
 );
 
 export type HostedContinuation = { items: Record<string, unknown>[] } & (

@@ -6,7 +6,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from "re
 import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui";
 import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, ForestNodeRef, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
-import type { ConversationContextMode, PdfPageRange } from "../../shared/nodes";
+import type { ConversationContextMode, PdfAnchorContext } from "../../shared/nodes";
 import { conversationContextLabels, isConversationContextMode } from "../../shared/nodes/conversation";
 import type { ImageRecord } from "../../shared/image-records";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
@@ -69,7 +69,7 @@ export interface ForestWorkbenchApi {
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
   resolveNodePath(path: string): Promise<ForestNodeRef | undefined>;
   resolveMarkdownRedirect(path: string): Promise<{ path: string; node?: ForestNodeRef }[]>;
-  setPdfSourceContext(id: string, range: PdfPageRange | null): Promise<void>;
+  setPdfSourceContext(id: string, context: PdfAnchorContext | null): Promise<void>;
   setConversationSourceContext(id: string, mode: ConversationContextMode | null): Promise<void>;
   readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;
   ask(resourceId: string | null, question: string, chatId?: string, scope?: ResearchScope, modelFileId?: string): Promise<{ chatId: string; attemptId: string }>;
@@ -222,10 +222,13 @@ function ConversationReplyDetails() {
   }
 
   if (!turn || !attempt) return null;
+  const savedFile = attempt.status === "completed" ? attempt.markdownFile ?? attempt.cheatsheet : undefined;
   return <>
-    {attempt.status === "completed" && attempt.cheatsheet ? <div className="wb-cheatsheet-result">
-      <span>{attempt.cheatsheet.relativePath.split("/").at(-1)}</span>
-      <button type="button" className="wb-source-link" onClick={() => options.open(attempt.cheatsheet!.resourceId)}>Open cheat sheet</button>
+    {savedFile ? <div className="wb-cheatsheet-result">
+      <span>{savedFile.relativePath.split("/").at(-1)}</span>
+      <button type="button" className="wb-source-link" onClick={() => options.open(savedFile.resourceId)}>
+        {attempt.status === "completed" && attempt.markdownFile ? "Open Markdown document" : "Open cheat sheet"}
+      </button>
     </div> : null}
     {answer ? branches.map(({ chat, unread }) => {
       const anchor = chat.reference?.anchor;

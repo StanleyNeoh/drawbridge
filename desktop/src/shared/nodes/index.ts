@@ -5,7 +5,7 @@ import { pdf } from "./pdf";
 import type { NodeDefinition, NodeKind, ToolPreferences } from "./types";
 import type { ToolName } from "../tools";
 
-export type { ConversationContextMode, ConversationSourceContext, EffectiveSourceContext, NodeKind, NodeSourceContext, PdfPageRange,
+export type { ConversationContextMode, ConversationSourceContext, EffectiveSourceContext, NodeKind, NodeSourceContext, PdfAnchorContext, PdfPageRange,
   ToolPreferences } from "./types";
 
 export const nodeDefinitions = { chat: conversation, markdown, pdf, image } satisfies Record<NodeKind, NodeDefinition>;
@@ -28,7 +28,8 @@ export function validateToolPreferences(value: unknown): asserts value is ToolPr
   for (const [kind, tools] of Object.entries(value)) {
     if (!isNodeKind(kind) || !tools || typeof tools !== "object" || Array.isArray(tools)) throw new Error("Invalid tool preferences");
     for (const [name, enabled] of Object.entries(tools)) {
-      if (!supportsTool(kind, name) || typeof enabled !== "boolean") throw new Error("Invalid tool preference");
+      const legacyPdfExpansion = kind === "pdf" && name === "expand_source_context";
+      if ((!legacyPdfExpansion && !supportsTool(kind, name)) || typeof enabled !== "boolean") throw new Error("Invalid tool preference");
     }
   }
 }

@@ -5,7 +5,7 @@ import { toolDefinitions, type ToolName } from "../../shared/tools";
 import type { ForestSession } from "../chat/conversation";
 import { element, iconButton, setButtonIcon } from "../workbench/elements";
 
-type SourceSettings = Pick<ForestSettings, "pageWindow" | "conversationContextMode">;
+type SourceSettings = Pick<ForestSettings, "conversationContextMode">;
 
 export function mountNodeSettings(appearance: HTMLElement, host: Pick<Window["drawbridge"], "researchSettings">,
   openToolDocumentation: (name: ToolName) => void) {
@@ -81,8 +81,9 @@ export function mountNodeSettings(appearance: HTMLElement, host: Pick<Window["dr
 function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (id: string, patch: SourceSettings) => Promise<void>,
   activeSession: () => string | undefined) {
   section.append(element("h3", undefined, "Source Context"));
-  if (kind === "markdown" || kind === "image") {
-    section.append(element("p", undefined, kind === "markdown" ? "Whole document" : "Selected region"));
+  if (kind !== "chat") {
+    const context = { pdf: "Set Anchor Context in each PDF's reader.", markdown: "Whole document", image: "Selected region" };
+    section.append(element("p", undefined, context[kind]));
     return;
   }
   const form = element("form", "node-source-context");
@@ -94,7 +95,7 @@ function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (id: str
     field.append(caption, input);
     form.append(field);
   }
-  const fields = kind === "pdf" ? pdfContextFields(label) : conversationContextFields(label);
+  const fields = conversationContextFields(label);
   const button = element("button", "app-icon");
   button.type = "submit";
   button.setAttribute("aria-label", "Save source context");
@@ -130,41 +131,6 @@ function mountSourceContext(section: HTMLElement, kind: NodeKind, save: (id: str
     fields.display(settings);
     setSaving(false);
     status.value = "";
-  };
-}
-
-function pdfContextFields(label: (text: string, input: HTMLElement) => void) {
-  const all = element("input");
-  all.type = "checkbox";
-  const before = element("input"), after = element("input");
-  label("All pages", all);
-  for (const [text, input] of [["Pages before", before], ["Pages after", after]] as const) {
-    input.type = "number";
-    input.min = "0";
-    input.max = String(Number.MAX_SAFE_INTEGER);
-    input.required = true;
-    label(text, input);
-  }
-  function syncPages() { before.disabled = after.disabled = all.checked || all.disabled; }
-  all.addEventListener("change", syncPages);
-  function pageCount(input: HTMLInputElement) {
-    const count = input.valueAsNumber;
-    return Number.isSafeInteger(count) && count >= 0 ? count : 0;
-  }
-  return {
-    read(): SourceSettings {
-      return { pageWindow: { before: pageCount(before), after: pageCount(after), ...(all.checked ? { allPages: true } : {}) } };
-    },
-    display({ pageWindow }: SourceSettings) {
-      all.checked = pageWindow?.allPages ?? false;
-      before.value = String(pageWindow?.before ?? 0);
-      after.value = String(pageWindow?.after ?? 0);
-      syncPages();
-    },
-    setSaving(saving: boolean) {
-      all.disabled = saving;
-      syncPages();
-    },
   };
 }
 

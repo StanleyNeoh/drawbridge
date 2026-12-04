@@ -178,7 +178,7 @@ try {
   }
   await closeDesktopPanel(rawResponse);
   const { panel: docs } = await openDesktopPanel(app, () => control(page, "Documentation").click(), "Documentation");
-  await control(docs, "Create cheat sheet").click();
+  await control(docs, "Create Markdown file").click();
   await control(docs, "Raw JSON").click();
   assert.match(await docs.locator(".wb-verbatim").textContent(), /"properties"/);
   await control(docs, "Structured JSON").click();

@@ -248,7 +248,7 @@ test("node prompts carry effective scope and omit disabled tools across provider
   const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-node-prompts-"));
   const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "test" };
   const expansion = { answerMarkdown: "", localCitations: [], toolCalls: [
-    { name: "expand_source_context", sourceId: "source-1", range: { unit: "page", from: 2, to: 2 } },
+    { name: "request_anchor_context", range: { from: 2, to: 2 } },
   ] };
   let reply: unknown = { answerMarkdown: "Answer.", localCitations: [], toolCalls: [] };
   let wire: { messages: Array<{ role: string; content: string }> };
@@ -265,14 +265,17 @@ test("node prompts carry effective scope and omit disabled tools across provider
       messages: [{ role: "user", text: "Explain this." }],
       evidence: [],
       research: { kind: context.kind, source: nodeDefinitions[context.kind].sourceContext.resolve(context, undefined),
-        tools: enabledTools(context.kind, context.kind === "pdf" ? { pdf: { expand_source_context: false } } : undefined) },
+        tools: enabledTools(context.kind, context.kind === "pdf" ? { pdf: { request_anchor_context: false } } : undefined) },
     });
-    const pdf = requestFor({ kind: "pdf", from: 2, to: 3 });
+    const pdf = requestFor({ kind: "pdf", mode: "page-window", before: 2, after: 3 });
     expect(await settings.provider.answer(pdf, signal)).toMatchObject({ status: "completed" });
-    expect(wire!.messages[0].content).toContain("pages 2 through 3, inclusive");
-    expect(wire!.messages[0].content).not.toContain("expand_source_context");
+    expect(wire!.messages[0].content).toContain("up to 2 page(s) before and 3 page(s) after");
+    expect(wire!.messages[0].content).not.toContain("request_anchor_context");
     reply = expansion;
     expect(await settings.provider.answer(pdf, signal)).toEqual({ status: "failed", code: "unavailable" });
+    const enabledPdf = { ...pdf, research: { ...pdf.research!, tools: enabledTools("pdf") } };
+    expect(await settings.provider.answer(enabledPdf, signal)).toMatchObject({ status: "completed" });
+    expect(wire!.messages[0].content).toContain("request_anchor_context");
     const markdown = requestFor({ kind: "markdown", mode: "whole-file" });
     expect(await settings.provider.answerHosted!(markdown, signal)).toMatchObject({ status: "completed" });
     expect(wire!.messages[0].content).toContain("Markdown document as source context");
