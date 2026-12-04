@@ -86,6 +86,7 @@ function callPayload(sessionId?: string, wire = false) {
 
   let current: ModelCallSummary | undefined;
   let fallback: ModelCall | undefined;
+  let loaded: ModelCall | undefined;
   let live = false;
   let payload: Payload = "Request";
   let loadKey: string | undefined;
@@ -100,7 +101,7 @@ function callPayload(sessionId?: string, wire = false) {
     content.hidden = !current;
     request.setAttribute("aria-pressed", String(payload === "Request"));
     response.setAttribute("aria-pressed", String(payload === "Response"));
-    request.disabled = fallback ? !fallback.snapshot : !live;
+    request.disabled = loaded?.request ? false : fallback ? !fallback.snapshot : !live;
     response.disabled = !current?.hasResponse && !(wire && (current?.status === "failed" || current?.status === "canceled"));
     const nextKey = current && JSON.stringify([current.id, payload, live, current.hasResponse, current.status, current.finishedAt]);
     if (nextKey === loadKey) return;
@@ -114,12 +115,13 @@ function callPayload(sessionId?: string, wire = false) {
     const nextPayloadKey = JSON.stringify([current.id, payload]);
     if (payloadKey !== nextPayloadKey) viewer.render(<p className="wb-model-status">Loading call…</p>);
     payloadKey = nextPayloadKey;
-    void (live ? host.readModelCall(current.id, sessionId, current.scope) : Promise.resolve(undefined)).then(record => {
+    const recordUpdate = loaded || !live ? Promise.resolve(loaded) : host.readModelCall(current.id, sessionId, current.scope);
+    void recordUpdate.then(record => {
       if (token !== version) return;
       const call = record ?? fallback;
       const snapshot = call?.snapshot;
       const text = snapshot?.response ?? call?.savedText;
-      const data = call?.savedText === undefined && text !== undefined ? parseJson(text) : undefined;
+      const data = !call?.request && call?.savedText === undefined && text !== undefined ? parseJson(text) : undefined;
       const summary = call?.usage ?? (snapshot?.provider === "deepseek" ? deepSeekUsage(data) : undefined);
       if (wire && call) {
         for (const [label, value] of [
@@ -169,9 +171,10 @@ function callPayload(sessionId?: string, wire = false) {
     });
   }
 
-  return { content, rounds, update(call?: ModelCallSummary, saved?: ModelCall, inHistory = false, next?: Payload) {
+  return { content, rounds, update(call?: ModelCallSummary, saved?: ModelCall, inHistory = false, next?: Payload, record?: ModelCall) {
     current = call;
     fallback = saved;
+    loaded = record;
     live = inHistory;
     if (next) payload = next;
     render();
@@ -193,7 +196,8 @@ function openDetail(workspace: HTMLElement, call: ModelCallSummary, relativeTo: 
   const host = window.drawbridge;
   const payload = callPayload(sessionId, true);
   let closed = false;
-  let inHistory = !fallback;
+  let inHistory = call !== fallback;
+  let refreshVersion = 0;
   const docked = workbenchPanel(workspace, {
     title: "Provider traffic details", placement: "right", relativeTo,
     onClose() {
@@ -208,18 +212,19 @@ function openDetail(workspace: HTMLElement, call: ModelCallSummary, relativeTo: 
   unavailable.hidden = true;
   docked.content.append(payload.content, unavailable);
   const release = host.onModelCallsChanged(() => void refresh());
-  const initial = fallback ?? call;
-  payload.update(initial, fallback, true);
+  payload.update(fallback, fallback);
+  void refresh();
   async function refresh() {
+    const version = ++refreshVersion;
     try {
       const record = await host.readModelCall(call.id, sessionId, call.scope);
-      if (closed) return;
+      if (closed || version !== refreshVersion) return;
       if (!record && inHistory) { docked.close(); return; }
       inHistory ||= Boolean(record);
       unavailable.hidden = Boolean(record || fallback);
-      payload.update(record ?? fallback, fallback, Boolean(record));
+      payload.update(record ?? fallback, fallback, Boolean(record), undefined, record);
     } catch {
-      if (!closed) unavailable.hidden = false;
+      if (!closed && version === refreshVersion) unavailable.hidden = false;
     }
   }
   return { panel: docked, scope: call.scope };

@@ -89,8 +89,8 @@ export function modelSettings(
     const active = AbortSignal.any([signal, key.signal, AbortSignal.timeout(180_000)]);
     const feature = request.kind === "ocr" ? "OCR" : request.kind === "transcribe" ? "Transcription" : "Text to speech";
     if (request.kind === "speak" && request.mode === "stream") {
-      return history.speechSocket({ root, feature }, key.key, active, events =>
-        runDeepSeekMedia(transport, key.key, active, request, source, { connect: connectSpeech, events }));
+      return history.speechSocket({ root, feature }, key.key, active, (events, signal) =>
+        runDeepSeekMedia(transport, key.key, signal, request, source, { connect: connectSpeech, events }));
     }
     const binaryResponse = request.kind === "speak" ? { filename: "speech.wav", mediaType: "audio/wav" } : undefined;
     return history.request(transport, { root, feature, binaryResponse }, undefined, ({ transport }) =>

@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { modelSettings } from "../src/host/model";
@@ -20,11 +20,14 @@ test("Conversation traffic keeps the originating Forest and complete credential-
     const history = new ModelCallHistory(undefined, dir);
     const host = modelSettings(dir, new MockProvider(), storage, async () => Response.json({
       choices: [{ finish_reason: "stop", message: { content: '{"answerMarkdown":"A region.","localCitations":[],"toolCalls":[]}' } }],
-      usage: { total_tokens: 42 }, fixture: key,
+      usage: { total_tokens: 42 }, fixture: key, nested: { access_token: "echoed-provider-token" },
     }, { headers: { "x-request-id": "provider-fixture", "set-cookie": `session=${key}` } }), history);
     host.configure("deepseek-flash", key);
     let id: string | undefined;
-    const reply = await host.provider.answer(request, new AbortController().signal, async snapshot => { id = snapshot.callId; },
+    const reply = await host.provider.answer(request, new AbortController().signal, async snapshot => {
+      id = snapshot.callId;
+      if (snapshot.response) expect(JSON.parse(snapshot.response).nested).toEqual({ access_token: "[redacted]" });
+    },
       { id: "conversation-id", label: "A Conversation" }, dir);
     expect(reply.status).toBe("completed");
     expect(id).toBeTruthy();
@@ -34,7 +37,7 @@ test("Conversation traffic keeps the originating Forest and complete credential-
     const record = await reopened.read(id!, dir);
     expect(record).toMatchObject({ providerRequestId: "provider-fixture", usage: { totalTokens: 42 } });
     expect(JSON.stringify(record)).toContain("data:image/png;base64,AQID");
-    expect(JSON.stringify(record)).not.toMatch(/fixture-credential|authorization|set-cookie/i);
+    expect(JSON.stringify(record)).not.toMatch(/fixture-credential|echoed-provider-token|authorization|set-cookie/i);
     await reopened.clear(dir);
     expect(await new ModelCallHistory(undefined, dir).list(dir)).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -46,7 +49,8 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
   const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "test-secret" };
   const controller = new AbortController();
   const reading = Promise.withResolvers<void>();
-  const partial = 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n';
+  const partial = 'data: {"id":"provider-partial","choices":[{"delta":{"content":"partial"}}],"usage":{"total_tokens":12},"meta":{"secret":"other-credential"}}\n\n';
+  const fragment = 'data: {"\\u0063redential":"partial-credential';
   const request: ChatProviderRequest = { messages: [{ role: "user", text: "Inspect this." }], evidence: [] };
   let mode = "stream";
   try {
@@ -54,7 +58,7 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
       if (mode === "error") return Response.json({ error: "Unavailable" }, { status: 503 });
       const body = new ReadableStream({
         start(stream) {
-          stream.enqueue(new TextEncoder().encode(partial));
+          stream.enqueue(new TextEncoder().encode(partial + fragment));
           reading.resolve();
         },
       });
@@ -72,7 +76,9 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
     const [failed] = await host.history.list(other);
     expect(canceled.status).toBe("canceled");
     expect(await host.history.read(canceled.id, dir)).toMatchObject({
-      response: { status: 200, body: { kind: "text", text: partial }, partial: true },
+      providerRequestId: "provider-partial", usage: { totalTokens: 12 },
+      response: { status: 200, partial: true, body: { kind: "text",
+        text: partial.replace("other-credential", "[redacted]") + "data: [redacted incomplete JSON]" } },
     });
     expect(failed.status).toBe("failed");
     expect(await host.history.read(failed.id, other)).toMatchObject({ response: { status: 503, body: { kind: "json", data: { error: "Unavailable" } } } });
@@ -80,6 +86,126 @@ test("Conversation traffic retains HTTP failures and partial canceled responses 
     rmSync(dir, { recursive: true, force: true });
     rmSync(other, { recursive: true, force: true });
   }
+});
+
+test("stream capture respects both terminal protocols and retains safe metadata on a stream error", async () => {
+  const history = new ModelCallHistory();
+  const signal = new AbortController().signal;
+  const request = { messages: [{ role: "user", text: "Trace the provider reply." }], evidence: [] } satisfies ChatProviderRequest;
+  const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "wire-key" };
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-stream-"));
+  const first = 'data: {"id":"provider-chat","usage":{"total_tokens":8}}\r\n\r\n';
+  const answer = '{"answerMarkdown":"Answer.","localCitations":[],"toolCalls":[]}';
+  const chat = first + `data: ${JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
+  const responses = `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: {
+    id: "provider-responses", status: "completed", api_key: "provider-credential", usage: { total_tokens: 11 },
+    output: [{ type: "message", role: "assistant", content: [{ type: "output_text",
+      text: 'Answer.\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' }] }],
+  } })}\n\n`;
+  const failed = first + 'data: {"error":{"\\u0070assword":"frame-credential"}}\n\n';
+  let data = chat;
+  try {
+    const host = modelSettings(dir, new MockProvider(), storage, async () => new Response(data, {
+      headers: { "content-type": "text/event-stream" },
+    }), history);
+    host.configure("deepseek-flash", "wire-key");
+    async function record() { return history.read((await history.list())[0].id); }
+    expect(await host.provider.answer(request, signal)).toMatchObject({ status: "completed" });
+    expect(await record()).toMatchObject({ providerRequestId: "provider-chat", usage: { totalTokens: 8 },
+      response: { body: { kind: "text", text: chat } } });
+    expect((await record())?.response?.partial).toBeUndefined();
+    await history.clear();
+    data = failed;
+    expect(await host.provider.answer(request, signal)).toMatchObject({ status: "failed" });
+    expect(await record()).toMatchObject({ providerRequestId: "provider-chat", usage: { totalTokens: 8 },
+      response: { partial: true, body: { kind: "text", text: first + 'data: {"error":{"password":"[redacted]"}}\n\n' } } });
+    await history.clear();
+    data = responses;
+    host.configure("deepseek-v4-pro", "wire-key");
+    expect(await host.provider.answerHosted!(request, signal)).toMatchObject({ status: "completed" });
+    const completed = await record();
+    expect(completed).toMatchObject({ providerRequestId: "provider-responses", usage: { totalTokens: 11 } });
+    expect(completed?.response?.partial).toBeUndefined();
+    expect(JSON.stringify(completed)).not.toContain("provider-credential");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("traffic bounds error and unconsumed bodies while keeping larger consumed successes", async () => {
+  const history = new ModelCallHistory();
+  const origin = { feature: "Provider Store" };
+  const endpoint = "https://api.deepseek.com/files";
+  const content = "a".repeat(384 * 1024);
+  for (const [status, consume] of [[503, true], [200, false], [200, true]] as const) {
+    let canceled = false;
+    let received = "";
+    await history.clear();
+    await history.request(async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode(content)); if (consume) controller.close(); },
+      cancel() { canceled = true; },
+    }), { status, headers: { "content-type": "text/plain" } }), origin, undefined, async ({ transport }) => {
+      const reply = await transport(endpoint, {});
+      if (consume) received = await reply.text();
+    });
+    const [summary] = await history.list();
+    const record = await history.read(summary.id);
+    const full = status === 200 && consume;
+    const captured = full ? content : content.slice(0, 256 * 1024);
+    expect(record?.response?.body).toEqual({ kind: "text", text: captured });
+    expect(record?.response?.partial).toBe(full ? undefined : true);
+    expect(received).toEqual(consume ? content : "");
+    expect(canceled).toBe(!consume);
+  }
+  await history.clear();
+  const aborted = Promise.withResolvers<void>();
+  await history.request(async () => new Response(new ReadableStream({ cancel: () => aborted.resolve() }), { status: 503 }),
+    origin, undefined, ({ transport }) => transport(endpoint, {}));
+  await aborted.promise;
+  const [stalled] = await history.list();
+  expect((await history.read(stalled.id))?.response?.partial).toBe(true);
+});
+
+test("traffic upgrades split histories from the latest record even if its summary is missing or stale", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-traffic-upgrade-"));
+  const directory = path.join(dir, "provider-traffic");
+  try {
+    mkdirSync(directory);
+    const history = new ModelCallHistory(undefined, dir);
+    for (const [id, startedAt] of [["one", 2], ["two", 1]] as const) {
+      writeFileSync(path.join(directory, `${id}.record.json`), JSON.stringify({ id, startedAt, feature: "Provider Store",
+        hasResponse: true, status: "completed", response: { headers: {}, body: { kind: "text", text: "payload" } } }));
+    }
+    writeFileSync(path.join(directory, "one.summary.json"), JSON.stringify({ id: "one", startedAt: 2, status: "running", hasResponse: false }));
+    const expected = ["one", "two"].map(id => ({ id, status: "completed", hasResponse: true }));
+    expect(await history.list()).toMatchObject(expected);
+    expect(readdirSync(directory).sort()).toEqual(["one.call.json", "two.call.json"]);
+    const restarted = new ModelCallHistory(undefined, dir);
+    expect(await restarted.list()).toMatchObject(expected);
+    expect(await restarted.read("one")).toMatchObject({ response: { body: { kind: "text", text: "payload" } } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("shutdown aborts Store and account requests and waits for their cancellation records", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-traffic-shutdown-"));
+  const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "fixture-key" };
+  try {
+    const history = new ModelCallHistory(undefined, dir);
+    const pendingSignals: AbortSignal[] = [];
+    const host = modelSettings(dir, new MockProvider(), storage, async (_url, init) => {
+      pendingSignals.push(init.signal!);
+      return new Promise(() => {});
+    }, history);
+    host.configure("deepseek-flash", "fixture-key");
+    const calls = Promise.allSettled([host.files.list(host.filesAccount().revision, {}, dir), host.accountDetails()]);
+    expect(history.activeCount).toBe(3);
+    await history.cancelAll();
+    expect(history.activeCount).toBe(0);
+    expect(pendingSignals).toHaveLength(3);
+    expect(pendingSignals.every(signal => signal.aborted)).toBe(true);
+    expect((await calls).map(call => call.status)).toEqual(["rejected", "rejected"]);
+    const restarted = new ModelCallHistory(undefined, dir);
+    expect(await restarted.list(dir)).toMatchObject([{ feature: "Provider Store", status: "canceled" }]);
+    expect(await restarted.list()).toMatchObject(Array(2).fill({ feature: "Provider account", status: "canceled" }));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("clearing traffic while a multipart request is being captured keeps the cleared history empty", async () => {

@@ -118,7 +118,7 @@ export class ForestFiles {
     return true;
   }
 
-  async read(name: string) {
+  private async readWith<T>(name: string, read: (file: Awaited<ReturnType<typeof open>>) => Promise<T>) {
     const path = await this.resolvePath(name);
     const file = await open(path, "r");
     try {
@@ -127,8 +127,24 @@ export class ForestFiles {
       if (!actual.isFile() || actual.nlink !== 1n || actual.dev !== expected.dev || actual.ino !== expected.ino) {
         throw new Error("Forest file changed during open");
       }
-      return await file.readFile();
+      return await read(file);
     } finally { await file.close(); }
+  }
+
+  read(name: string) { return this.readWith(name, file => file.readFile()); }
+
+  readFirstLine(name: string) {
+    return this.readWith(name, async file => {
+      const chunks: Buffer[] = [];
+      for (;;) {
+        const buffer = Buffer.alloc(4096);
+        const { bytesRead } = await file.read(buffer);
+        const chunk = buffer.subarray(0, bytesRead);
+        const newline = chunk.indexOf(10);
+        chunks.push(newline < 0 ? chunk : chunk.subarray(0, newline));
+        if (!bytesRead || newline >= 0) return Buffer.concat(chunks).toString("utf8");
+      }
+    });
   }
 
   async write(name: string, data: string | Uint8Array, options: { createOnly?: boolean; beforeCommit?: () => Promise<void> } = {}) {
