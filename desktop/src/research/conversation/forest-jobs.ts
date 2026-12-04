@@ -222,7 +222,7 @@ export class ForestJobs {
     try {
       const running = await this.transition(job, attempt => ({ ...attempt, status: "running" }));
       if (!running.turns.some(turn => turn.attempt.id === job.attemptId && turn.attempt.status === "running")) return;
-      const { request, messages, research } = await this.requestFor(chat, job);
+      const { request, messages, research, file } = await this.requestFor(chat, job);
       if (job.nativeTitle && running.labelOrigin === "pending") request.includeTitle = true;
       if (job.controller.signal.aborted) return;
       job.controller.signal.throwIfAborted();
@@ -285,10 +285,11 @@ export class ForestJobs {
       }
       let markdownFile: ResourceRef | undefined;
       if (ocr) {
-        if (!request.evidence.some(item => item.kind === "image")) throw new ImageOcrFailure("The source Image is unavailable.");
-        markdownFile = await saveImageOcr(this.store, this.recognizeImage, ocr, chat.reference, job.controller.signal, () => {
-          job.committing = true;
-        });
+        if (!file || !request.evidence.some(item => item.kind === "image")) throw new ImageOcrFailure("The source Image is unavailable.");
+        markdownFile = await saveImageOcr(this.store, this.recognizeImage, ocr,
+          { reference: chat.reference, revision: file.revision }, job.controller.signal, () => {
+            job.committing = true;
+          });
       }
       await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(), ...(markdownFile && { markdownFile }),
         evidence: research.history, answer: response }), reply.answer.title);
@@ -397,7 +398,7 @@ export class ForestJobs {
       messages, evidence: research.payload,
       research: { kind, source, tools: enabledTools(kind, manifest.settings.toolPreferences) },
     };
-    return { request, messages: refs, research };
+    return { request, messages: refs, research, file };
   }
 }
 

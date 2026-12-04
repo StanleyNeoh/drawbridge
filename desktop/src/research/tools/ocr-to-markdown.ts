@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  parseResourceRef, parseUuid, type ForestReference, type ImageRegionAnchorV1, type NoteRecordV1, type ResourceRecord,
+  parseResourceRef, parseUuid, type DocumentRevision, type ForestReference, type ImageRegionAnchorV1, type NoteRecordV1, type ResourceRecord,
 } from "../../shared/forest-contracts";
 import { ocrToMarkdown } from "../../shared/tools/ocr-to-markdown";
 import type { ResearchToolCall } from "../prompts/research-reply";
@@ -17,9 +17,11 @@ export interface ImageOcrStore {
 export class ImageOcrFailure extends Error {}
 
 export async function saveImageOcr(store: ImageOcrStore, recognize: RecognizeImage | undefined,
-  call: Extract<ResearchToolCall, { name: typeof ocrToMarkdown.name }>, reference: ForestReference | undefined,
+  call: Extract<ResearchToolCall, { name: typeof ocrToMarkdown.name }>,
+  source: { reference?: ForestReference; revision: DocumentRevision },
   signal: AbortSignal, beginCommit: () => void) {
   try {
+    const { reference, revision } = source;
     if (!recognize || reference?.parent.kind !== "image") throw new Error("Image OCR is unavailable.");
     const { parent, anchor } = reference;
     const { region: selection } = ocrToMarkdown.schema.parse(call);
@@ -27,8 +29,9 @@ export async function saveImageOcr(store: ImageOcrStore, recognize: RecognizeIma
     if (selection === "anchor" && !selectionAnchor) throw new Error("Select an Image region or request OCR of the whole Image.");
     const region = selection === "anchor" ? selectionAnchor!.region : selection;
     const { resource, content } = await store.readResource(parent.id);
-    if (resource.kind !== "image" || typeof content === "string" ||
-      (selectionAnchor && selectionAnchor.revision !== resource.revision)) throw new Error("The source Image changed.");
+    if (resource.kind !== "image" || typeof content === "string" || revision !== resource.revision) {
+      throw new Error("The source Image changed.");
+    }
     const title = resource.relativePath.split("/").at(-1)!.replace(/\.[^.]+$/, "") + " OCR";
     const bytes = await (region ? cropImagePng(content, region, signal) : imagePng(content, signal));
     const body = await recognize(bytes, region ? "selected-region.png" : "source-image.png", signal);

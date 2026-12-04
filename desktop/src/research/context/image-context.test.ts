@@ -74,8 +74,8 @@ test("Image Conversations receive the entire Image with a red boundary only when
 
     const whole = requests[0].evidence[0];
     const marked = requests[1].evidence[0];
-    expect(whole?.kind).toBe("image");
-    expect(marked?.kind).toBe("image");
+    expect(whole).toMatchObject({ kind: "image", focus: false });
+    expect(marked).toMatchObject({ kind: "image", focus: true });
     if (whole?.kind !== "image" || marked?.kind !== "image") throw new Error("Missing Image context");
     const unmarked = await imagePixels(whole.bytes);
     const focused = await imagePixels(marked.bytes);
@@ -132,12 +132,14 @@ test("OCR from an Image Conversation saves a Markdown branch of the Image and pr
     expect(ocrInputs[1].pixel(0, 0)).toEqual([254, 220, 186, 255]);
 
     const reopened = await ForestStore.open(root);
+    const forest = await reopened.explorerSnapshot();
     for (const [receipt, body, expectedRegion] of [
       [whole, "## Whole Image\n\nAll recognized text.", undefined],
       [partial, "## Region\n\nRecognized text from the selection.", region],
     ] as const) {
       const attempt = (await reopened.readChat(receipt.chatId)).turns[0].attempt;
       if (attempt.status !== "completed" || !attempt.markdownFile) throw new Error("OCR Markdown was not saved");
+      expect(forest.links[diagram.resourceId]).toContainEqual(expect.objectContaining({ id: attempt.markdownFile.resourceId }));
       const saved = await reopened.readResource(attempt.markdownFile.resourceId);
       if (saved.resource.kind !== "markdown") throw new Error("OCR output was not a Markdown Document");
       expect(saved.content).toBe(body);

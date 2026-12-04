@@ -9,7 +9,7 @@ export async function retrieveImage({ result, content, original, signal }: Sourc
   const bytes = await imagePng(content, signal, anchor?.region);
   const id = "source-" + (result.payload.length + 1);
   if (anchor) result.history.sources.push({ id, kind: "local", anchor });
-  result.payload.push({ id, kind: "image", mimeType: "image/png", bytes });
+  result.payload.push({ id, kind: "image", mimeType: "image/png", bytes, focus: !!anchor });
 }
 
 export async function imagePng(bytes: Uint8Array, signal: AbortSignal, focus?: ImageRegionAnchorV1["region"]) {
