@@ -124,8 +124,16 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.modelFilesFixture.deletes), ["file-api-second"]);
 
   await search.fill("");
-  await button(list, "Upload file").click();
+  const uploadButton = button(list, "Upload file");
+  const beforeUpload = await panelGroup(list).boundingBox();
+  await uploadButton.press("Enter");
   const uploadDialog = list.getByRole("dialog", { name: "Upload file" });
+  assert.equal(await uploadDialog.getByLabel("Upload purpose").evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await panelGroup(list).boundingBox(), beforeUpload);
+  await page.keyboard.press("Escape");
+  await uploadDialog.waitFor({ state: "detached" });
+  assert.equal(await uploadButton.evaluate(node => node === document.activeElement), true);
+  await uploadButton.click();
   await uploadDialog.getByLabel("Upload purpose").selectOption("text_recognition");
   await uploadDialog.getByLabel("File expiration").selectOption("3600");
   await button(uploadDialog, "Choose file").click();
@@ -148,7 +156,7 @@ try {
   await list.getByText(/^1 provider files?$/).waitFor();
   assert.equal(await list.getByRole("cell", { name: "Notes.md", exact: true }).count(), 0);
   assert.equal(await list.getByRole("cell", { name: "Draft.pdf", exact: true }).count(), 0);
-  console.log("Model files covered credential state, cursor pages, account-wide search, docked metadata, confirmed deletion, multipart upload, and credential changes during listing.");
+  console.log("Provider Store covered credentials, account details, cursor pages, search, docked metadata, confirmed deletion, multipart upload, and upload overlay geometry and focus.");
 } finally {
   await app?.close();
   const resolved = await realpath(scratch);

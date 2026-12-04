@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate } from "./selected-passage.mjs";
-import { dockDesktopPanel, openDesktopPanel } from "./workbench-panels.mjs";
+import { openDockedPanel } from "./workbench-panels.mjs";
 
 const executablePath = createRequire(import.meta.url)("electron");
 const desktop = path.resolve(import.meta.dirname, "..");
@@ -307,8 +307,7 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await tab(page, "This selected line").waitFor();
   await button(page, "Jump to anchor").click();
   await tab(page, pdf).and(page.locator('[aria-selected="true"]')).waitFor();
-  const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
-  await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
+  await openDockedPanel(page, () => button(page, "Documentation").click(), "Documentation");
   const source = await tab(page, "Documentation").boundingBox();
   const target = await group(tab(page, pdf)).locator(".dv-void-container").boundingBox();
   const start = { x: source.x + source.width / 2, y: source.y + source.height / 2 };

@@ -38,6 +38,7 @@ const iconPaths: Record<string, string> = {
   "arrow-down": "M12 4v16m-7-7 7 7 7-7",
   previous: "M15 5l-7 7 7 7",
   next: "M9 5l7 7-7 7",
+  "chevron-down": "M5 9l7 7 7-7",
   more: "M5 12h.01 M12 12h.01 M19 12h.01",
   download: "M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5",
   upload: "M12 16V4m-5 5 5-5 5 5 M4 16v5h16v-5",
