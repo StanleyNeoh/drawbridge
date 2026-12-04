@@ -453,7 +453,7 @@ try {
   const copiedSession = await getForest();
   await button(explorer, "Redirect.md").click();
   const copiedRedirectPane = page.getByRole("tabpanel", { name: "Redirect.md", exact: true });
-  const copiedLink = copiedRedirectPane.getByRole("link", { name: "A passage with a branch. Further", exact: true });
+  const copiedLink = copiedRedirectPane.getByRole("link", { name: "A revised passage. Further", exact: true });
   if (!await copiedLink.count()) await button(copiedRedirectPane, "Preview").click();
   await copiedLink.press("Enter");
   await chooser.getByText(missingPath + " · Unavailable", { exact: true }).waitFor();
