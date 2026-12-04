@@ -7,7 +7,6 @@ import { element, setButtonIcon } from "./workbench/elements";
 import { mountHeaderMenu } from "./views";
 import { closeModelCalls, showModelCalls } from "./chat/model-calls";
 import { showModelFiles } from "./model-files";
-import { closeWebResearch, showWebResearch } from "./web-research";
 import type { ModelFilesApi } from "../shared/model-files";
 import type { WebResearchApi } from "../shared/web-research";
 import type { DeepSeekAccountDetails } from "../shared/model-account";
@@ -97,7 +96,6 @@ homeDockBody.append(homeRail, homeViewport);
 homeWorkbench.append(homeDockBody);
 const example = document.querySelector<HTMLButtonElement>("#example")!;
 let workbench: ReturnType<typeof mountForestWorkbench> | undefined;
-let forestSession: string | undefined;
 let workspaceOpening: Promise<void> | undefined;
 const openForest = document.querySelector<HTMLButtonElement>("#open-forest")!;
 const chooseFolder = document.querySelector<HTMLButtonElement>("#choose-folder")!;
@@ -143,15 +141,13 @@ setButtonIcon(documentationButton, "info");
 documentationButton.addEventListener("click", () => showDocumentation());
 views.register({ label: "Documentation", show: () => showDocumentation() });
 views.register({ label: "Model files", show: () => showWorkbenchTool(showModelFiles) });
-views.register({ label: "Document and speech tools", available: () => !!workbench && !workbenchPanel.hidden,
-  show: () => workbench?.showMediaTools() });
-views.register({
-  label: "Web research",
-  available: () => !!forestSession && !workbenchPanel.hidden,
-  show: () => showWorkbenchTool((owner, inForest) => {
-    if (inForest && forestSession) showWebResearch(owner, forestSession);
-  }),
-});
+const forestIsVisible = () => !!workbench && !workbenchPanel.hidden;
+for (const [label, page] of [["Provider tools", undefined], ["Document and speech tools", "ocr"],
+  ["Web research", "web"]] as const) {
+  views.register({ label, available: forestIsVisible,
+    show: () => showWorkbenchTool((_owner, inForest) => { if (inForest) workbench?.showProviderTools(page); }),
+  });
+}
 const settings = mountSettings(host, showDocumentation);
 async function showWorkbenchTool(show: (owner: HTMLElement, inForest: boolean) => void) {
   if (workspaceOpening) await workspaceOpening;
@@ -179,7 +175,6 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
     if (!session) return;
     const id = session.sessionId;
     workbench?.dispose();
-    forestSession = id;
     workbenchPanel.replaceChildren();
     closeHomeWindows();
     settings.setSession(session);
@@ -248,7 +243,7 @@ home.addEventListener("click", () => {
   if (workspace) {
     closeDocumentation(workspace);
     closeModelCalls(workspace);
-    closeWebResearch(workspace);
+    workbench?.closeProviderTools();
   }
   settings.close();
   workbenchPanel.hidden = openForest.hidden = true;

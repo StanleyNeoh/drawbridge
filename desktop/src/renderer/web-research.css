@@ -3,7 +3,6 @@
   align-content: start;
   justify-items: start;
   gap: 0.75rem;
-  overflow: auto;
   overflow-wrap: anywhere;
 }
 
@@ -20,6 +19,7 @@
 
 .wb-web-forms form {
   display: flex;
+  flex-wrap: wrap;
   align-items: end;
   gap: 0.5rem;
 }
