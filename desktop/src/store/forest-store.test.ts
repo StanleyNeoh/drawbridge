@@ -1122,3 +1122,77 @@ test("Markdown writes reject stale revisions; creation preserves occupied and mi
   await assert.rejects(store.createMarkdown(source.relativePath, "Clobber"));
   await assert.rejects(store.createMarkdown("../outside.md", "Escape"));
 });
+test("moving and removing a file-backed Markdown Anchor updates its portable redirects", async () => {
+  const { root } = await temporary(false);
+  let store = await ForestStore.open(root);
+  const first = await store.createMarkdown("First.md", "Original passage.");
+  const second = await store.createMarkdown("Second.md", "New passage.");
+  const child = await store.createMarkdown("Branch.md", "Branch body.");
+  const node = { kind: "markdown", id: child.resourceId } as const;
+  async function attach(source: typeof first, quote: string, interruptRedirect?: string) {
+    const change = { node, parent: { kind: "markdown", id: source.resourceId }, anchor: {
+      version: 1, kind: "markdown-text", source: { kind: "markdown", resourceId: source.resourceId, relativePath: source.relativePath },
+      revision: source.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" },
+    } } as const;
+    const { version } = await store.previewParentChange(change);
+    if (interruptRedirect) {
+      const write = ForestFiles.prototype.write;
+      ForestFiles.prototype.write = function (path, ...args) {
+        if (this.root === root && path === interruptRedirect) throw new Error("Interrupted old redirect update");
+        return write.call(this, path, ...args);
+      };
+      try {
+        await assert.rejects(store.confirmParentChange(change, version), /Interrupted old redirect update/);
+      } finally { ForestFiles.prototype.write = write; }
+      store = await ForestStore.open(root);
+    } else await store.confirmParentChange(change, version);
+    const branch = (await store.readResource(child.resourceId)).resource;
+    assert.equal(branch.kind, "markdown");
+    const saved = branch.anchor;
+    assert.ok(saved?.kind === "markdown-text" && saved.redirectPath);
+    assert.equal((await store.readResource(source.resourceId)).content, `[[${saved.redirectPath}|${quote}]]`);
+    return saved.redirectPath;
+  }
+  const firstPath = await attach(first, "Original passage.");
+  const destination = ".meta/markdown/" + child.resourceId + ".json";
+  assert.deepEqual(await store.resolveMarkdownRedirect(firstPath), [{ path: destination, node }]);
+  const secondPath = await attach(second, "New passage.", firstPath);
+  assert.deepEqual(await store.resolveMarkdownRedirect(firstPath), []);
+  assert.deepEqual(await store.resolveMarkdownRedirect(secondPath), [{ path: destination, node }]);
+  const remove = { node, parent: { kind: "markdown", id: second.resourceId } } as const;
+  await store.confirmParentChange(remove, (await store.previewParentChange(remove)).version);
+  const reopened = await ForestStore.open(root);
+  assert.deepEqual(await reopened.resolveMarkdownRedirect(secondPath), []);
+  const branch = (await reopened.readResource(child.resourceId)).resource;
+  assert.equal(branch.kind, "markdown");
+  assert.deepEqual(branch.parent, remove.parent);
+  assert.equal(branch.anchor, undefined);
+});
+
+test("a file-backed branch can approve a larger span on its existing Markdown redirect", async () => {
+  const { root } = await temporary(false);
+  const store = await ForestStore.open(root);
+  const source = await store.createMarkdown("Parent.md", "Before chosen after.");
+  const child = await store.createMarkdown("Branch.md", "Branch body.");
+  const node = { kind: "markdown", id: child.resourceId } as const;
+  const parent = { kind: "markdown", id: source.resourceId } as const;
+  const anchor = { version: 1, kind: "markdown-text", source: { kind: "markdown", resourceId: source.resourceId, relativePath: source.relativePath },
+    revision: source.revision, text: { from: 7, to: 13, quote: "chosen", prefix: "", suffix: "" } } as const;
+  const original = { node, parent, anchor };
+  await store.confirmParentChange(original, (await store.previewParentChange(original)).version);
+  const linked = await store.readResource(source.resourceId);
+  assert.equal(typeof linked.content, "string");
+  const link = /\[\[(\.meta\/redirects\/[^|]+)\|chosen\]\]/.exec(linked.content as string);
+  assert.ok(link);
+  const text = String(linked.content);
+  const from = text.indexOf("|chosen") + 1;
+  const to = text.indexOf(" after.") + " after".length;
+  const shift = { node, parent, anchor: { ...anchor, revision: linked.resource.revision,
+    text: { from, to, quote: text.slice(from, to), visibleQuote: "chosen after", prefix: "", suffix: "" } } };
+  const preview = await store.previewParentChange(shift);
+  assert.equal(preview.markdownLabel, "chosen after");
+  assert.equal((await store.readResource(source.resourceId)).content, linked.content);
+  await store.confirmParentChange(shift, preview.version);
+  assert.equal((await store.readResource(source.resourceId)).content, `Before [[${link[1]}|chosen after]].`);
+  assert.deepEqual(await store.resolveMarkdownRedirect(link[1]), [{ path: `.meta/markdown/${child.resourceId}.json`, node }]);
+});

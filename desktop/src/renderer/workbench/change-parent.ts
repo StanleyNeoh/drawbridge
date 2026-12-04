@@ -55,6 +55,7 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   }
   const status = element("p");
   status.setAttribute("role", "status");
+  const proposedSpan = element("p");
   const error = element("p");
   error.setAttribute("role", "alert");
   let pending: { change: ParentChange; version: string } | undefined;
@@ -65,11 +66,13 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
     reset();
     select.disabled = folder.disabled = preview.disabled = choose.disabled = true;
     try {
-      const { version } = await host.previewParentChange(change);
+      const { version, markdownLabel } = await host.previewParentChange(change);
       pending = { change, version };
       status.textContent = change.parent ? "Parent: " + select.selectedOptions[0].text
         : "This node will become a Root Node." + (managed ? " Document location: " +
           [folder.value, managed.relativePath?.split("/").at(-1)].filter(Boolean).join("/") : "");
+      proposedSpan.hidden = markdownLabel === undefined;
+      if (markdownLabel !== undefined) proposedSpan.textContent = "The Markdown Anchor will cover “" + markdownLabel + "”.";
       confirm.disabled = false;
     } catch (reason) { showError(reason); }
     finally { select.disabled = folder.disabled = preview.disabled = false; updateSelection(); }
@@ -108,6 +111,7 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   function reset() {
     pending = undefined;
     status.textContent = error.textContent = "";
+    proposedSpan.hidden = true;
     confirm.disabled = true;
     folderField.hidden = !managed || !!select.value;
   }
@@ -124,7 +128,7 @@ export function changeParentDialog(root: HTMLElement, node: ForestNodeRef, sessi
   dialog.addEventListener("cancel", event => { if (cancel.disabled) event.preventDefault(); });
   const actions = element("footer", "wb-dialog-actions");
   actions.append(cancel, choose, preview, confirm);
-  dialog.append(field, folderField, selection, regionPreview, status, error, actions);
+  dialog.append(field, folderField, selection, regionPreview, status, proposedSpan, error, actions);
   reset();
   updateSelection();
   dialog.showModal();
