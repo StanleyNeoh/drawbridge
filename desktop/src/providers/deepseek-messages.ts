@@ -3,10 +3,10 @@ import { parseResearchResponse, researchFollowUp, researchInstructions } from ".
 import type { DeepSeekTransport } from "./deepseek";
 import { latestReminder, serverEvents } from "./deepseek-sse";
 import { messagesResearchAnswer } from "./deepseek-web";
-import { webSearch } from "../shared/tools/web-search";
+import { flashSearchTools } from "./deepseek-web";
 
 const endpoint = "anthropic/v1/messages" as const;
-const hostedTools = webSearch.configurations["deepseek-flash"].tools.map(({ type }) => ({ type, name: type }));
+const hostedTools = flashSearchTools.map(({ type }) => ({ type, name: type }));
 type Block = Record<string, unknown>;
 type Delta = { type?: string; text?: string; thinking?: string; signature?: string; citation?: Block; stop_reason?: string; title?: string };
 type OutputEvent = {

@@ -53,6 +53,17 @@ function requestId(body: unknown) {
   }
 }
 
+function responseFilename(headers: Headers) {
+  const disposition = headers.get("content-disposition") ?? "";
+  const encoded = /(?:^|;)\s*filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  const fallback = /(?:^|;)\s*filename=(?:"([^"]*)"|([^;]+))/i.exec(disposition);
+  let name = fallback?.[1] ?? fallback?.[2];
+  if (encoded) {
+    try { name = decodeURIComponent(encoded); } catch { /* Keep the plain filename. */ }
+  }
+  return name?.trim().split(/[\\/]/).at(-1);
+}
+
 async function responseBody(response: Response, signal: AbortSignal | null | undefined,
   redact: (value: string) => string): Promise<{ body?: TrafficBody; partial?: boolean }> {
   const reader = response.body?.getReader();
@@ -78,13 +89,24 @@ async function responseBody(response: Response, signal: AbortSignal | null | und
   const textual = /^(?:text\/)|json|xml|x-www-form-urlencoded/i.test(mediaType);
   const body = bytes.length || !partial
     ? textual ? textBody(bytes.toString("utf8"), mediaType, redact)
-      : binary(bytes, mediaType || "application/octet-stream", redact)
+      : binary(bytes, mediaType || "application/octet-stream", redact, responseFilename(response.headers))
     : undefined;
   return { body, ...(partial && { partial: true }) };
 }
 
+function withAbort<T>(pending: Promise<T>, signal: AbortSignal | null | undefined) {
+  if (!signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    const clean = () => signal.removeEventListener("abort", abort);
+    pending.then(value => { clean(); resolve(value); }, error => { clean(); reject(error); });
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
 export function captureExchange(call: ModelCall, url: string, init: RequestInit, transport: DeepSeekTransport,
-  start: () => Promise<void>) {
+  start: (record: ModelCall) => Promise<void>) {
   const headers = new Headers(init.headers);
   const address = new URL(url);
   const secrets = [...Array.from(headers).filter(([name]) => privateField.test(name)).flatMap(([, value]) => {
@@ -97,29 +119,33 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
   address.username = address.password = "";
   const redact = trafficRedactor(secrets.flatMap(secret => [secret, encodeURIComponent(secret), Buffer.from(secret, "utf8").toString("latin1")]));
   const mediaType = headers.get("content-type") ?? "application/octet-stream";
-  call.endpoint = address.pathname.slice(1);
+  call.endpoint = redact(address.pathname.slice(1));
+  const persisted = requestBody(init.body, mediaType, redact).catch(() => {
+    console.warn("Could not copy Provider request payload");
+    return undefined;
+  }).then(body => {
+    call.request = { method: init.method ?? "GET", url: redact(address.toString()), headers: safeHeaders(headers, redact), body };
+    if (body?.kind === "json" && body.data && typeof body.data === "object" && "model" in body.data &&
+      typeof body.data.model === "string") call.model = body.data.model;
+    return start({ ...call, status: "running" });
+  }).catch(() => console.warn("Could not start Provider traffic record"));
   let receive: Promise<unknown> | undefined;
 
   const response = (async () => {
     try {
-      const body = await requestBody(init.body, mediaType, redact);
-      call.request = { method: init.method ?? "GET", url: redact(address.toString()), headers: safeHeaders(headers, redact), body };
-      if (body?.kind === "json" && body.data && typeof body.data === "object" && "model" in body.data &&
-          typeof body.data.model === "string") call.model = body.data.model;
-      await start().catch(() => console.warn("Could not start Provider traffic record"));
-      const reply = await transport(url, init);
+      const reply = await withAbort(transport(url, init), init.signal);
       call.hasResponse = true;
       call.providerRequestId = reply.headers.get("x-request-id") ?? reply.headers.get("request-id") ?? undefined;
       if (call.providerRequestId) call.providerRequestId = redact(call.providerRequestId);
       call.response = { status: reply.status, headers: safeHeaders(reply.headers, redact) };
       call.status = reply.ok ? "completed" : "failed";
-      receive = responseBody(reply.clone(), init.signal, redact).then(data => {
+      receive = (async () => responseBody(reply.clone(), init.signal, redact))().then(data => {
         Object.assign(call.response!, data);
         if (data.partial && call.status === "completed") call.status = "failed";
         if (data.body?.kind !== "json") return;
         call.providerRequestId ??= requestId(data.body.data);
         call.usage = deepSeekUsage(data.body.data);
-      });
+      }).catch(() => console.warn("Could not copy Provider response payload"));
       return reply;
     } catch (error) {
       call.status = init.signal?.aborted ? "canceled" : "failed";
@@ -127,8 +153,8 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
       throw error;
     }
   })();
-  const done = response.then(() => receive, () => undefined).finally(() => {
-    if (init.signal?.aborted && init.signal.reason?.name !== "TimeoutError") call.status = "canceled";
+  const done = Promise.all([persisted, response.then(() => receive, () => undefined)]).finally(() => {
+    if (init.signal?.aborted) call.status = init.signal.reason?.name === "TimeoutError" ? "failed" : "canceled";
     call.finishedAt = Date.now();
   });
   return { response, done };

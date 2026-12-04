@@ -1,0 +1,68 @@
+.wb-provider-tools {
+  container-type: inline-size;
+  padding: 0;
+}
+
+.wb-provider-tools-layout {
+  display: grid;
+  grid-template-columns: minmax(7.5rem, 30%) minmax(0, 1fr);
+  min-height: 100%;
+  align-items: start;
+}
+
+.wb-provider-tools-nav {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+}
+
+.wb-provider-tools-nav button {
+  text-align: start;
+}
+
+.wb-provider-tools-nav [aria-selected="true"] {
+  background: var(--wb-selected);
+  border-color: var(--accent);
+}
+
+.wb-provider-tool-page, .wb-provider-tool-fields {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.wb-provider-tool-page {
+  align-content: start;
+  padding: 8px;
+}
+
+.wb-provider-tool-page :is(button, input, select, textarea, audio) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wb-provider-tools button {
+  overflow-wrap: anywhere;
+}
+
+.wb-provider-tools :is(button, select, textarea, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.wb-provider-tool-page :is(p, output):empty {
+  display: none;
+}
+
+@container (max-width: 300px) {
+  .wb-provider-tools-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wb-provider-tools-nav {
+    position: static;
+  }
+}

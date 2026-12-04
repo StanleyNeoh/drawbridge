@@ -1,15 +1,13 @@
 import type { WebResearchRecord, WebResearchRequest } from "../shared/web-research";
 import { button, element } from "./workbench/elements";
-import { workbenchPanel } from "./workbench/workbench-panel";
 import "./web-research.css";
 
-const panels = new WeakMap<HTMLElement, ReturnType<typeof createWebResearch>>();
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const reason = (error: unknown) => error instanceof Error ? error.message : "Web research is unavailable.";
 
-function createWebResearch(owner: HTMLElement, session: string) {
+export function mountWebResearch(page: HTMLElement, session: string) {
   const host = window.drawbridge;
-  const panel = workbenchPanel(owner, { title: "Web research", className: "wb-web-research", placement: "right", onClose: dispose });
+  page.classList.add("wb-web-research");
   const query = element("input");
   query.required = true;
   const url = element("input");
@@ -29,7 +27,7 @@ function createWebResearch(owner: HTMLElement, session: string) {
   const forms = element("div", "wb-web-forms");
   forms.append(form("Search query", query, search, () => ({ kind: "search", query: query.value })),
     form("Page URL", url, fetch, () => ({ kind: "fetch", url: url.value })));
-  panel.content.append(explanation, forms, cancel, label("Saved web research", history), status, result);
+  page.append(explanation, forms, cancel, label("Saved web research", history), status, result);
 
   let pending: string | undefined;
   let closed = false;
@@ -70,7 +68,6 @@ function createWebResearch(owner: HTMLElement, session: string) {
     closed = true;
     cancelRequest("");
     accountChanged();
-    panels.delete(owner);
   }
 
   async function refreshHistory(selected?: string) {
@@ -155,16 +152,5 @@ function createWebResearch(owner: HTMLElement, session: string) {
     } catch (error) { if (!closed && ticket === selection) status.textContent = reason(error); }
   });
   void refreshHistory().catch(error => { if (!closed) status.textContent = reason(error); });
-  return panel;
+  return { dispose };
 }
-
-export function showWebResearch(owner: HTMLElement, session: string) {
-  let panel = panels.get(owner);
-  if (!panel) {
-    panel = createWebResearch(owner, session);
-    panels.set(owner, panel);
-  }
-  panel.show();
-}
-
-export function closeWebResearch(owner: HTMLElement) { panels.get(owner)?.close(); }

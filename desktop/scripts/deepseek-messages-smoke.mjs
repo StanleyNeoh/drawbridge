@@ -20,7 +20,7 @@ const forest = path.join(scratch, "forest");
 const profile = path.join(scratch, "profile");
 const source = "https://example.com/analysis";
 const image = "https://example.com/figure.png";
-const title = "Hosted Messages research";
+const title = "Hosted Flash research";
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 let app;
@@ -79,38 +79,26 @@ try {
   await app.evaluate(({ dialog }, fixture) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture.forest] });
     const conclusion = "The fixture supports the conclusion.";
-    const events = [
-      { type: "content_block_start", index: 0, content_block: { type: "server_tool_use", id: "query",
-        name: "deepseek_web_search", input: { action: "search", queries: ["original search query"] } } },
-      { type: "content_block_start", index: 1, content_block: { type: "web_search_tool_result", tool_use_id: "query",
-        content: [{ type: "web_search_result", url: fixture.source, title: "Search match" }] } },
-      { type: "content_block_start", index: 2, content_block: { type: "server_tool_use", id: "page",
-        name: "deepseek_read_url", input: { action: "read_link", url: fixture.source } } },
-      { type: "content_block_start", index: 3, content_block: { type: "web_fetch_tool_result", tool_use_id: "page",
-        signature: "fixture-signature", content: { type: "web_fetch_result", url: fixture.source,
-          content: { type: "document", title: "Fixture page" } } } },
-      { type: "content_block_start", index: 4, content_block: { type: "text", text: conclusion } },
-      { type: "content_block_delta", index: 4, delta: { type: "citations_delta", citation: {
-        type: "web_search_result_location", url: fixture.source, cited_text: conclusion, title: "Fixture page",
-      } } },
-      { type: "content_block_start", index: 5, content_block: { type: "text",
-        text: '\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' } },
-      { type: "content_block_start", index: 6, content_block: { type: "server_tool_use", id: "visual",
-        kind: "deep_image_search", name: "deepseek_web_search", input: { action: "search", queries: [] } } },
-      { type: "content_block_start", index: 7, content_block: { type: "web_search_tool_result", tool_use_id: "visual",
-        content: [
-          { type: "web_search_result", url: fixture.source, image_url: fixture.image, title: "Matching figure" },
-          { type: "web_search_result", url: fixture.source, image_url: "file:///unavailable.png", title: "Invalid image address" },
-        ] } },
-      { type: "message_delta", delta: { stop_reason: "end_turn", title: fixture.title } },
-      { type: "message_stop" },
-    ];
+    const search = { type: "web_search_call", status: "completed", action: { type: "search", query: "original search query" } };
+    const read = { type: "web_search_call", status: "completed",
+      action: { type: "open_page", url: fixture.source }, page: { url: fixture.source, title: "Fixture page" } };
+    const images = { type: "web_search_call", status: "completed", kind: "deep_image_search",
+      action: { type: "search", query: "images" }, sources: [
+        { url: fixture.source, image_url: fixture.image, title: "Matching figure" },
+        { url: fixture.source, image_url: "file:///unavailable.png", title: "Invalid image address" },
+      ] };
     globalThis.fetch = async (url, init) => {
-      if (url !== "https://api.deepseek.com/anthropic/v1/messages") throw new Error("Unexpected provider route");
-      if (new Headers(init.headers).get("x-api-key") !== "synthetic-messages-key") throw new Error("Unexpected model credential");
+      if (url !== "https://api.deepseek.com/chat/completions") throw new Error("Unexpected provider route");
+      if (new Headers(init.headers).get("authorization") !== "Bearer synthetic-messages-key")
+        throw new Error("Unexpected model credential");
       globalThis.messagesWire = JSON.parse(init.body);
-      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""),
-        { headers: { "content-type": "text/event-stream" } });
+      return Response.json({ choices: [{ finish_reason: "stop", message: {
+        content: conclusion + '\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>',
+        title: fixture.title, server_tool_calls: [{ calls: [search, read, images] }],
+        annotations: [{ type: "url_citation", url_citation: {
+          url: fixture.source, title: "Fixture page", start_index: 0, end_index: conclusion.length,
+        } }],
+      } }] });
     };
   }, { forest, source, image, title });
   await page.locator("#choose-folder").click();
@@ -119,7 +107,6 @@ try {
   await button(page, "Chat model").click();
   await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("Model", { exact: true }).selectOption("deepseek-flash");
-  await page.getByLabel("DeepSeek protocol").selectOption("messages");
   await page.getByLabel("DeepSeek API key").fill("synthetic-messages-key");
   await button(page, "Save model").click();
   await page.getByText("DeepSeek Flash is active.", { exact: true }).waitFor();
@@ -131,8 +118,8 @@ try {
   await verifyEvidence(page);
   const wire = await app.evaluate(() => globalThis.messagesWire);
   assert.deepEqual(wire.tools, [
-    { type: "deepseek_web_search", name: "deepseek_web_search" },
-    { type: "deepseek_read_url", name: "deepseek_read_url" },
+    { type: "deepseek_web_search" },
+    { type: "deepseek_read_url" },
   ]);
   assert.equal(wire.stream, true);
   await closeFixture();
@@ -140,7 +127,7 @@ try {
   await page.locator("#resume-forest").click();
   await button(page.getByRole("navigation", { name: "Research forest" }), title).click();
   await verifyEvidence(page);
-  console.log("Messages hosted web and image search activity, page activity, source navigation, and saved evidence passed native Electron checks.");
+  console.log("Flash hosted web and image search activity, page activity, source navigation, and saved evidence passed native Electron checks.");
 } finally {
   await closeFixture();
   const resolved = await realpath(scratch);

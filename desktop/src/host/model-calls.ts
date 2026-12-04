@@ -195,7 +195,7 @@ export class ModelCallHistory {
       result = await run({ inspect, transport: (url, init) => {
         const call = current = next;
         next = this.entry(origin, "deepseek");
-        const exchange = captureExchange(call, url, init, transport, () => store.start(call));
+        const exchange = captureExchange(call, url, init, transport, record => store.start(record));
         captures.push({ call, done: exchange.done });
         return exchange.response;
       } });
@@ -214,7 +214,7 @@ export class ModelCallHistory {
         if (call.snapshot?.response) {
           try { call.usage = deepSeekUsage(JSON.parse(call.snapshot.response)); } catch { /* An unstructured response has no usage. */ }
         }
-        await store.finish(call);
+        await store.finish(call).catch(() => console.warn("Could not finish Provider traffic record"));
       }));
     }
   }
@@ -225,7 +225,7 @@ export class ModelCallHistory {
     try {
       const result = await run(async (snapshot, received) => {
         const saved = { ...snapshot, callId: call.id, calledAt: call.startedAt };
-        if (!call.snapshot) await store.start({ ...call, snapshot: saved });
+        if (!call.snapshot) await store.start({ ...call, snapshot: saved }).catch(() => console.warn("Could not start local traffic record"));
         call.snapshot = saved;
         call.hasResponse = saved.response !== undefined;
         await save?.(saved, received);
@@ -238,7 +238,7 @@ export class ModelCallHistory {
       throw error;
     } finally {
       call.finishedAt = Date.now();
-      await store.finish(call);
+      await store.finish(call).catch(() => console.warn("Could not finish local traffic record"));
     }
   }
 }

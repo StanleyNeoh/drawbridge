@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld("drawbridge", {
   },
   getModel: () => ipcRenderer.invoke("forest:get-model"),
   complete: (session, ...args) => ipcRenderer.invoke("forest:complete", session, ...args),
-  setModel: (...args) => ipcRenderer.invoke("forest:set-model", ...args),
+  setModel: (model, key) => ipcRenderer.invoke("forest:set-model", model, key),
   clearModelKey: provider => ipcRenderer.invoke("forest:clear-model-key", provider),
   chooseForest: () => ipcRenderer.invoke("forest:choose"),
   openExample: () => ipcRenderer.invoke("forest:example"),

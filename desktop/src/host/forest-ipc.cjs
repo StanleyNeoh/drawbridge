@@ -255,7 +255,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   bound("cancel-proposal", (current, requestId) => current.proposals.get(requestId)?.abort());
   bound("ask", async (current, id, question, chatId, scope, modelFileId) => {
-    const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId);
+    const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId, current.root);
     return current.jobs.ask(id, question, chatId, scope, file);
   });
   bound("research-settings", async (current, tree, patch, revoke) => {
