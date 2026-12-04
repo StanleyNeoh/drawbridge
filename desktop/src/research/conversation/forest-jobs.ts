@@ -14,7 +14,6 @@ import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheat
 import { enabledTools, nodeDefinitions } from "../../shared/nodes";
 import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
-import { webSearch } from "../../shared/tools/web-search";
 import { expandContext } from "../tools/expand-source-context";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
 import { conversation, conversationContext } from "../nodes/conversation";
@@ -54,7 +53,8 @@ const cleanTitle = (title: string | undefined) => title?.trim().replace(/\s+/g, 
 export class ForestJobs {
   private readonly active = new Map<UUID, Job>();
   private readonly labels = new Map<UUID, { controller: AbortController; done: Promise<void> }>();
-  constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider()) {}
+  constructor(private readonly store: JobStore, private readonly provider: ModelProvider = new MockProvider(),
+    private readonly root?: string) {}
 
   async ask(resourceOrTarget: string | null | Target, question: string, chatId?: string, scope?: ResearchScope,
     modelFile?: import("../../shared/model-files").ModelFileReference) {
@@ -146,7 +146,8 @@ export class ForestJobs {
     const done = (async () => {
       let generated: string | undefined;
       try {
-        const reply = await generate.call(this.provider, chat.turns[0].question.text, controller.signal, { id: chat.id, label: chatTitle(chat) });
+        const reply = await generate.call(this.provider, chat.turns[0].question.text, controller.signal,
+          { id: chat.id, label: chatTitle(chat) }, this.root);
         generated = cleanTitle(reply);
       } catch { /* The saved first question already supplies a label. */ }
       await this.store.updateChat(chat.id, old => {
@@ -226,7 +227,7 @@ export class ForestJobs {
         if (!request.research.tools.includes(createCheatsheet.name)) throw new Error("Create cheat sheet is disabled in Settings.");
         request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
       }
-      const answer = (!cheatsheet && request.research.tools.includes(webSearch.name) && this.provider.answerHosted) || this.provider.answer;
+      const answer = (!cheatsheet && this.provider.answerHosted) || this.provider.answer;
       const reply = await this.answerWithContext(answer, request, research, job, running, inspect);
       if (cheatsheet && reply.status === "completed") {
         const calls = reply.answer.research?.toolCalls;
@@ -241,7 +242,7 @@ export class ForestJobs {
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
       const local = reply.status === "completed" && reply.answer.research
         ? await resolveLocalCitations(reply.answer.text, reply.answer.research.localCitations, research.history.sources, messages,
-          clarify && (input => clarify(input, job.controller.signal, inspect, { id: chat.id, label: chatTitle(running) })), async anchor => {
+          clarify && (input => clarify(input, job.controller.signal, inspect, { id: chat.id, label: chatTitle(running) }, this.root)), async anchor => {
             job.controller.signal.throwIfAborted();
             const id = anchor.source.resourceId;
             let revision = checkedRevisions.get(id);
@@ -286,7 +287,7 @@ export class ForestJobs {
         ...(round > 0 && { includeTitle: false }),
         ...(research.history.skipped.length ? { contextStatus: research.history.skipped } : {}),
         ...(hostedHistory.length ? { hostedHistory } : {}),
-      }, signal, inspect, origin);
+      }, signal, inspect, origin, this.root);
       if (reply.status !== "completed") return reply;
       if (!round) title = reply.answer.title;
       if (reply.answer.web) {

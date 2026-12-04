@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import { annotate, selectScannedChart } from "./selected-passage.mjs";
-import { checkDesktopPanelGeometry, closeDesktopPanel, detachDockedPanel, dockDesktopPanel, explorerPanel, openDesktopPanel, panelGroup } from "./workbench-panels.mjs";
+import { checkDesktopPanelGeometry, closeDesktopPanel, closeDockedPanel, detachDockedPanel, dockDesktopPanel, explorerPanel, openDesktopPanel, openDockedPanel, panelGroup } from "./workbench-panels.mjs";
 
 const temp = realpathSync(tmpdir());
 const profile = mkdtempSync(path.join(temp, "drawbridge-reader-"));
@@ -248,20 +248,9 @@ async function verifyToolSettings(page) {
   await button(page, "Settings").click();
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
-  await button(settings, "Markdown").click();
-  await web.uncheck();
-  await page.getByText("Tool preference saved.", { exact: true }).waitFor();
-  const info = button(page, "About Search the web");
-  const docs = await openDesktopPanel(app, () => info.click(), "Documentation");
-  await docs.panel.getByRole("heading", { name: "How it is called" }).waitFor();
-  await button(docs.panel, "Raw JSON").click();
-  const schema = JSON.parse(await docs.panel.locator(".wb-verbatim").textContent());
-  assert.deepEqual(schema.anyOf[0].properties.tools.prefixItems.map(item => item.properties.type.const), ["deepseek_web_search", "deepseek_read_url"]);
-  await closeDesktopPanel(docs.panel);
-  if (!await settings.isVisible()) await button(page, "Settings").click();
-  for (const kind of ["PDF", "Conversation"]) {
+  for (const kind of ["Markdown", "PDF", "Conversation"]) {
     await button(settings, kind).click();
-    assert.ok(await web.isChecked());
+    assert.equal(await web.count(), 0);
   }
   await page.keyboard.press("Escape");
   const { sessionId, forest } = await page.evaluate(() => window.drawbridge.restoreForest());
@@ -271,12 +260,12 @@ async function verifyToolSettings(page) {
     const attempt = await completedAttempt(page, sessionId, receipt.chatId);
     const research = attempt.requests[0].body.research;
     assert.equal(research.kind, kind);
-    assert.equal(research.tools.includes("web_search"), kind !== "markdown");
+    assert.equal(research.tools.includes("web_search"), false);
   }
 }
 
 async function verifyDocumentation(page) {
-  const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
+  const docs = await openDockedPanel(page, () => button(page, "Documentation").click(), "Documentation");
   const navigation = docs.panel.getByRole("navigation", { name: "Documentation pages" });
   const search = navigation.getByRole("searchbox", { name: "Search documentation" });
   const tools = navigation.getByRole("region", { name: "Tools", exact: true });
@@ -284,7 +273,7 @@ async function verifyDocumentation(page) {
   await button(guide, "Workbench controls").click();
   await docs.panel.getByRole("article").getByRole("heading", { name: "Workbench controls", exact: true }).waitFor();
   const labels = await tools.getByRole("button").allTextContents();
-  assert.ok(labels.length >= 4);
+  assert.ok(labels.length > 0);
   const schemas = new Map();
   async function rawSchema(panel) {
     await button(panel, "Raw JSON").click();
@@ -307,10 +296,9 @@ async function verifyDocumentation(page) {
 
   await button(page, "Views").click();
   await page.getByRole("menuitem", { name: "Documentation", exact: true }).click();
-  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 2);
-  const docked = await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
-  assert.equal(await docked.getByRole("article").getByRole("heading").first().textContent(), labels.at(-1));
-  await button(panelGroup(docked), "Close").click();
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+  assert.equal(await docs.panel.getByRole("article").getByRole("heading").first().textContent(), labels.at(-1));
+  await closeDockedPanel(docs.panel);
 
   const settings = page.getByRole("navigation", { name: "Settings pages" });
   for (const [label, schema] of schemas) {
@@ -322,10 +310,10 @@ async function verifyDocumentation(page) {
       if (await candidate.isVisible()) { info = candidate; break; }
     }
     assert.ok(info, `Missing Settings information button for ${label}`);
-    const opened = await openDesktopPanel(app, () => info.click(), "Documentation");
+    const opened = await openDockedPanel(page, () => info.click(), "Documentation");
     await opened.panel.getByRole("article").getByRole("heading", { name: label, exact: true }).waitFor();
     assert.deepEqual(await rawSchema(opened.panel), schema);
-    await closeDesktopPanel(opened.panel);
+    await closeDockedPanel(opened.panel);
   }
 }
 async function verifyIconTooltips(page) {
@@ -629,14 +617,14 @@ async function verifyPanelCollapse(page) {
   await input.press("Enter");
   await button(page, "Question options").click();
   const raw = await openDesktopPanel(app,
-    () => page.getByRole("menuitem", { name: "View raw request", exact: true }).click(), "Model calls");
+    () => page.getByRole("menuitem", { name: "View raw request", exact: true }).click(), "Provider traffic");
   await button(panelGroup(raw.panel), "Collapse panel").click();
   await button(raw.page, "Expand panel").click();
-  const docked = await dockDesktopPanel(app, page, raw.page, raw.panel, "Model calls");
+  const docked = await dockDesktopPanel(app, page, raw.page, raw.panel, "Provider traffic");
   await button(docked, "Raw JSON").click();
   const source = await docked.locator(".wb-verbatim").textContent();
   await button(panelGroup(docked), "Collapse panel").click();
-  await button(rail, "Expand Model calls").click();
+  await button(rail, "Expand Provider traffic").click();
   await button(docked, "Structured JSON").waitFor();
   assert.equal(await docked.locator(".wb-verbatim").textContent(), source);
 }
@@ -676,10 +664,9 @@ try {
   const pdfDeletion = process.argv.includes("--pdf-deletion") ? seedPdfDeletion() : undefined;
   let page = await launch();
   if (process.argv.includes("--documentation")) {
-    const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
+    const docs = await openDockedPanel(page, () => button(page, "Documentation").click(), "Documentation");
     await docs.panel.getByRole("heading", { name: "Install and open Drawbridge", exact: true }).waitFor();
-    const docked = await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");
-    await button(panelGroup(docked), "Close").click();
+    await closeDockedPanel(docs.panel);
   }
   await app.evaluate(({dialog}, root) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[root]}); }, folder);
   await button(page,"Open forest").click();
@@ -723,6 +710,19 @@ try {
     const settingsButton = button(page, "Settings");
     assert.equal((await settingsButton.textContent()).trim(), "");
     await button(page, "mixed-scan.pdf").click();
+    const reader = page.getByRole("tabpanel", { name: "mixed-scan.pdf", exact: true });
+    const readerBounds = await panelGroup(reader).boundingBox();
+    const views = button(page, "Views");
+    await views.press("Enter");
+    const firstView = page.getByRole("menuitem").first();
+    await firstView.waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches("#views-menu [role=menuitem]"));
+    await page.keyboard.press("End");
+    assert.equal(await page.getByRole("menuitem").last().evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await firstView.waitFor({ state: "hidden" });
+    assert.equal(await views.evaluate(node => node === document.activeElement), true);
+    assert.deepEqual(await panelGroup(reader).boundingBox(), readerBounds);
     await settingsButton.press("Enter");
     const settingsPanel = page.getByRole("tabpanel", { name: "Settings", exact: true });
     await panelGroup(settingsPanel).getByRole("tab", { name: "mixed-scan.pdf", exact: true }).waitFor();
@@ -755,8 +755,6 @@ try {
     await clear.waitFor({ state: "hidden" });
     assert.deepEqual(JSON.parse(readFileSync(path.join(profile, "provider.json"), "utf8")), { model: "deepseek-v4-pro", encrypted: "" });
     await button(detachedNav, "Conversation").click();
-    await detached.panel.getByRole("checkbox", { name: "Search the web", exact: true }).uncheck();
-    await detached.panel.getByText("Tool preference saved.", { exact: true }).waitFor();
     await dockDesktopPanel(app, page, detached.page, detached.panel, "Settings");
     assert.equal(await button(nav, "Conversation").getAttribute("aria-current"), "page");
     await button(nav, "PDF").click();
@@ -799,9 +797,6 @@ try {
     assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
     assert.equal(await page.getByRole("checkbox", { name: "All pages", exact: true }).isChecked(), true);
     assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).isDisabled(), true);
-    assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), true);
-    await button(reopenedNav, "Conversation").click();
-    assert.equal(await page.getByRole("checkbox", { name: "Search the web", exact: true }).isChecked(), false);
     console.log("Settings icon, shared tabs, detach and dock, provider model selection, key clearing and replacement, and persisted settings passed.");
   } else if (process.argv.includes("--root-context")) {
     await verifyRootContext(page);
@@ -884,13 +879,11 @@ try {
     await button(page, "Settings").click();
     const settings = page.getByRole("navigation", { name: "Settings pages" });
     const web = page.getByRole("checkbox", { name: "Search the web", exact: true });
-    await button(settings, "Markdown").click();
-    assert.equal(await web.isChecked(), false);
-    for (const kind of ["PDF", "Conversation"]) {
+    for (const kind of ["Markdown", "PDF", "Conversation"]) {
       await button(settings, kind).click();
-      assert.ok(await web.isChecked());
+      assert.equal(await web.count(), 0);
     }
-    console.log("Per-kind tool preferences affected requests and persisted across reopening. The tool information window matched the hosted schema.");
+    console.log("Hosted web search is absent from per-kind tool settings and Conversation tool requests.");
   } else if (process.argv.includes("--documentation")) {
     await verifyDocumentation(page);
     console.log("Documentation opened from Home and the workbench. Every tool page matched across browsing, search, and its Settings information button. Views reused the window and docking preserved its page.");

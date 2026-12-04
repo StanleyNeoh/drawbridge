@@ -5,6 +5,19 @@ const control = (panel, name) => panelGroup(panel).getByRole("button", { name, e
 export const explorerPanel = page => page.getByRole("complementary", { name: "Explorer", exact: true });
 const namedPanel = (page, title) => title === "File Explorer" ? explorerPanel(page) : page.getByRole("tabpanel", { name: title, exact: true });
 
+export async function openDockedPanel(page, trigger, title) {
+  await trigger();
+  const panel = namedPanel(page, title);
+  await panel.waitFor();
+  await panelGroup(panel).getByRole("tab", { name: title, exact: true }).waitFor();
+  return { page, panel };
+}
+
+export async function closeDockedPanel(panel) {
+  await panel.locator(".wb-tool-panel").press("Escape");
+  await panel.waitFor({ state: "detached" });
+}
+
 export async function openDesktopPanel(app, trigger, title) {
   const [page] = await Promise.all([app.waitForEvent("window", { timeout: 10000 }), trigger()]);
   await page.waitForURL("drawbridge://app/popout.html");

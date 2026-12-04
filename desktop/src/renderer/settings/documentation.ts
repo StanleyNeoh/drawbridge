@@ -42,7 +42,7 @@ const toolPages: Page[] = (Object.keys(toolDefinitions) as ToolName[]).map(name 
 
 function mountDocumentation(workspace: HTMLElement) {
   let releasePage: (() => void) | void;
-  const panel = workbenchPanel(workspace, { title: "Documentation", className: "wb-documentation",
+  const panel = workbenchPanel(workspace, { title: "Documentation", className: "wb-documentation", placement: "right",
     onClose: () => { releasePage?.(); windows.delete(workspace); } });
   const frame = element("div", "wb-documentation-frame");
   const navigation = element("nav", "wb-documentation-navigation");

@@ -9,7 +9,7 @@ import { button, element, iconButton, labelIconButton } from "./elements";
 import type { PanelContent } from "./panels";
 import { createReader, type ReaderState, type ReaderMark } from "../reader/reader";
 import { createImagePanel, type ImageRegion } from "../reader/image";
-import { mediaTools } from "../reader/media-tools";
+import { providerTools, type ProviderToolPage } from "../provider-tools";
 import { anchorKey, anchoredFileEntries, renameConversation, confirmRemoval, makeDialog, removalList, showAnnotations } from "./annotations";
 import { drawForestTree, explorerMoves, type ExplorerTarget } from "./forest-explorer";
 import { contextKey, contextMenu, contextPoint, type ContextAction } from "./context-menu";
@@ -703,7 +703,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       recognize: host.runMedia ? selected => {
         if (selected.anchor.kind !== "pdf-region") return;
         const screenshotId = selected.anchor.screenshotId;
-        void storeCapture(selected).then(() => media?.show({ kind: "ocr", screenshotId })).catch(error => report(String(error)));
+        void storeCapture(selected).then(() => {
+          if (!disposed) tools?.show("ocr", { kind: "ocr", screenshotId });
+        }).catch(error => report(String(error)));
       } : undefined,
       marks() {
         const entries: ReaderMark[] = [];
@@ -913,7 +915,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       summary: conversation, chat: transcripts.get(id), open, related,
       openSource: anchor => { void jump(anchor); },
       openedAt,
-      openModelCalls: selection => showModelCalls(workspace, selection),
+      openModelCalls: selection => showModelCalls(workspace, selection, undefined, session.sessionId),
       branch: host.askTarget ? anchor => openDraft({kind:"branch", anchor}) : undefined,
       explain: host.askTarget ? (anchor,question) => explain({kind:"branch",anchor},question) : undefined,
       note: savePassage,
@@ -1031,7 +1033,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           async explain(region, question, capture, revision) { await explain({ kind: "source", anchor: await captureImage(id, region, capture, revision) }, question); },
           recognize: host.runMedia ? async (region, capture, revision) => {
             const anchor = await captureImage(id, region, capture, revision);
-            media?.show({ kind: "ocr", screenshotId: anchor.screenshotId });
+            if (!disposed) tools?.show("ocr", { kind: "ocr", screenshotId: anchor.screenshotId });
           } : undefined,
         } : {}),
       });
@@ -1130,12 +1132,13 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     schedule();
   }
   const initialized = restore();
-  const media = host.runMedia && host.cancelMedia && host.saveMediaMarkdown && mediaTools(workspace, {
+  const tools = host.runMedia && host.cancelMedia && host.saveMediaMarkdown ? providerTools(workspace, initial.sessionId, {
     run: host.runMedia,
     cancel: host.cancelMedia,
     async save(path, text) { await host.saveMediaMarkdown!(path, text); await update(); },
-  });
-  return { showExplorer, showMediaTools: () => { if (media) media.show(); }, initialized, async flush() {
+  }) : undefined;
+  return { showExplorer, showProviderTools: (page?: ProviderToolPage) => tools?.show(page),
+    closeProviderTools: () => tools?.close(), initialized, async flush() {
     await Promise.all(pendingWrites);
     if (unsaved.size) throw new Error("Markdown could not be saved. Keep a copy of your draft before closing.");
     await saveQueue;

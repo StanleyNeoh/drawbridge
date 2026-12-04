@@ -4,7 +4,6 @@ import type { ChatProviderRequest } from "../../shared/provider-contracts";
 import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
 import type { ToolName } from "../../shared/tools";
-import { webSearch } from "../../shared/tools/web-search";
 
 const nonempty = z.string().regex(/\S/);
 const evidenceSchema = z.union([
@@ -12,7 +11,7 @@ const evidenceSchema = z.union([
   z.strictObject({ messageRef: nonempty, quote: nonempty }),
 ]);
 const localCitationSchema = z.strictObject({ answerQuote: nonempty, evidence: z.array(evidenceSchema).min(1) });
-const defaultTools = [expandSourceContext.name, createCheatsheet.name, webSearch.name] as const;
+const defaultTools = [expandSourceContext.name, createCheatsheet.name] as const;
 
 function structuredSchema(tools: readonly ToolName[]) {
   const toolSchema = z.union([
@@ -119,7 +118,8 @@ function hostedEnding(tools: readonly ToolName[]) {
     ? expandSourceContext.instructions + " For this reply, return only a <drawbridge> block with expansion calls and an empty localCitations array."
     : "";
   return [
-    webSearch.instructions, expansion,
+    "Use hosted web search when it helps answer the question. Attach native web citations to the claims they support. Include a short source quote or section heading when you can identify it precisely.",
+    expansion,
     `When answering, write the final Markdown followed by a <drawbridge> block on a new line.
 Set toolCalls to an empty array. Include localCitations for claims supported by local evidence,
 or use an empty array. Keep native web citations in the Markdown.`,

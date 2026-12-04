@@ -19,7 +19,7 @@ function preview(value: string) {
 }
 
 function openViewer(trigger: HTMLElement, title: string, render: React.ReactNode) {
-  const panel = workbenchPanel(trigger, { title, onClose: () => viewer.unmount() });
+  const panel = workbenchPanel(trigger, { title, placement: "right", onClose: () => viewer.unmount() });
   const content = element("div");
   const viewer = createRoot(content);
   panel.content.append(content);
@@ -63,7 +63,6 @@ function PrettyText({ text }: { text: string }) {
         const link = button(excerpt, () => openViewer(link, "JSON viewer", <JsonViewer data={value} source={source} />), "wb-raw-inspect");
         link.setAttribute("aria-label", caption);
         link.setAttribute("aria-description", excerpt);
-        link.setAttribute("aria-haspopup", "dialog");
         content.append(node.data.slice(start, match.index), link);
         start = match.index + match[0].length;
       }

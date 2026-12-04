@@ -14,3 +14,5 @@
 .wb-model-payload-controls { margin-block-end: 4px; }
 .wb-model-payload-controls [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .wb-model-status { margin: 8px 4px; }
+.wb-model-usage dd { overflow-wrap: anywhere; }
+.wb-traffic-id { display: block; max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

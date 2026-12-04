@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { _electron } from "playwright-core";
 import { annotate, selectScannedChart } from "./selected-passage.mjs";
-import { openDesktopPanel } from "./workbench-panels.mjs";
+import { openDockedPanel } from "./workbench-panels.mjs";
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -122,7 +122,7 @@ try {
   let returned = false;
   if (await citation.count()) {
     if (await citation.getAttribute("aria-haspopup") === "dialog") {
-      const { panel: evidence } = await openDesktopPanel(app, () => citation.click(), "Citation evidence");
+      const { panel: evidence } = await openDockedPanel(page, () => citation.click(), "Citation evidence");
       await evidence.getByRole("button", { name: source, exact: true }).first().click();
     } else await citation.click();
     returned = await page.locator(".wb-region-pulsing:visible").first().waitFor({timeout:5000}).then(()=>true,()=>false);

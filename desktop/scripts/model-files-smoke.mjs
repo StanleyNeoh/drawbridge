@@ -44,6 +44,12 @@ try {
     };
     globalThis.fetch = async (href, init) => {
       const url = new URL(href);
+      if (url.pathname === "/user/balance") return Response.json({ is_available: true, balance_infos: [
+        { currency: "USD", total_balance: "2.00", granted_balance: "0.00", topped_up_balance: "2.00" },
+      ] });
+      if (url.pathname === "/models") return Response.json({ object: "list", data: [
+        { id: "deepseek-flash", object: "model", name: "DeepSeek Flash" },
+      ] });
       if (url.origin !== "https://api.deepseek.com" || !url.pathname.startsWith("/files")) {
         throw new Error("Unexpected network request in model files fixture");
       }
@@ -85,45 +91,59 @@ try {
   }, upload);
 
   await button(page, "Views").click();
-  await page.getByRole("menuitem", { name: "Model files", exact: true }).click();
-  const list = page.getByRole("tabpanel", { name: "Model files", exact: true });
-  await list.getByText("Set a DeepSeek API key in Settings to manage model files.").waitFor();
+  await page.getByRole("menuitem", { name: "Provider Store", exact: true }).click();
+  const list = page.getByRole("tabpanel", { name: "Provider Store", exact: true });
+  await list.getByText("Set a DeepSeek API key in Settings to manage provider files.").waitFor();
   await page.evaluate(() => window.drawbridge.setModel("mock", "fixture-first"));
-  await list.getByText("2 model files", { exact: true }).waitFor();
+  await list.getByText("2 provider files", { exact: true }).waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.modelFilesFixture.lists), [null, "file-api-first"]);
+  await button(list, "DeepSeek account").click();
+  await list.getByText("Account available · USD 2.00").waitFor();
+  await list.getByText("DeepSeek Flash", { exact: true }).waitFor();
+  await button(list, "DeepSeek account").click();
 
-  const search = list.getByRole("searchbox", { name: "Search model files" });
+  const search = list.getByRole("searchbox", { name: "Search provider files" });
   await search.fill("Diagram");
   await list.getByRole("cell", { name: "Diagram.png", exact: true }).waitFor();
   assert.equal(await list.getByRole("cell", { name: "Notes.md", exact: true }).count(), 0);
-  await button(list, "View details for Diagram.png").press("Enter");
+  await button(list, "Diagram.png").press("Enter");
   const detail = page.getByRole("tabpanel", { name: "Diagram.png", exact: true });
   await detail.getByText("640 bytes", { exact: true }).waitFor();
   const listBox = await panelGroup(list).boundingBox();
   const detailBox = await panelGroup(detail).boundingBox();
   assert.ok(detailBox.x >= listBox.x + listBox.width - 2);
   await button(detail, "Delete file").click();
-  const confirmation = detail.getByRole("dialog", { name: "Delete model file" });
+  const confirmation = detail.getByRole("dialog", { name: "Delete provider file" });
   await confirmation.getByText("Delete Diagram.png from DeepSeek? File ID: file-api-second").waitFor();
   await button(confirmation, "Cancel").click();
   assert.deepEqual(await app.evaluate(() => globalThis.modelFilesFixture.deletes), []);
   await button(detail, "Delete file").click();
   await button(confirmation, "Delete file").click();
   await detail.waitFor({ state: "detached" });
-  await list.getByText(/^1 model files?$/).waitFor();
+  await list.getByText(/^1 provider files?$/).waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.modelFilesFixture.deletes), ["file-api-second"]);
 
   await search.fill("");
-  await list.getByLabel("Upload purpose").selectOption("text_recognition");
-  await list.getByLabel("File expiration").selectOption("3600");
-  await button(list, "Upload file").click();
+  const uploadButton = button(list, "Upload file");
+  const beforeUpload = await panelGroup(list).boundingBox();
+  await uploadButton.press("Enter");
+  const uploadDialog = list.getByRole("dialog", { name: "Upload file" });
+  assert.equal(await uploadDialog.getByLabel("Upload purpose").evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await panelGroup(list).boundingBox(), beforeUpload);
+  await page.keyboard.press("Escape");
+  await uploadDialog.waitFor({ state: "detached" });
+  assert.equal(await uploadButton.evaluate(node => node === document.activeElement), true);
+  await uploadButton.click();
+  await uploadDialog.getByLabel("Upload purpose").selectOption("text_recognition");
+  await uploadDialog.getByLabel("File expiration").selectOption("3600");
+  await button(uploadDialog, "Choose file").click();
   await list.getByRole("cell", { name: "Draft.pdf", exact: true }).waitFor();
   assert.deepEqual(await app.evaluate(() => globalThis.modelFilesFixture.uploads), [{
     keys: ["purpose", "expires_after[anchor]", "expires_after[seconds]", "file"],
     filename: "Draft.pdf", text: uploadBytes, purpose: "text_recognition", expires: "3600",
   }]);
 
-  await button(list, "View details for Draft.pdf").click();
+  await button(list, "Draft.pdf").click();
   const oldDetail = page.getByRole("tabpanel", { name: "Draft.pdf", exact: true });
   await oldDetail.waitFor();
   await app.evaluate(() => { globalThis.modelFilesFixture.hold = true; });
@@ -133,10 +153,10 @@ try {
   await oldDetail.waitFor({ state: "detached" });
   await list.getByRole("cell", { name: "New account.md", exact: true }).waitFor();
   await app.evaluate(() => globalThis.modelFilesFixture.release());
-  await list.getByText(/^1 model files?$/).waitFor();
+  await list.getByText(/^1 provider files?$/).waitFor();
   assert.equal(await list.getByRole("cell", { name: "Notes.md", exact: true }).count(), 0);
   assert.equal(await list.getByRole("cell", { name: "Draft.pdf", exact: true }).count(), 0);
-  console.log("Model files covered credential state, cursor pages, account-wide search, docked metadata, confirmed deletion, multipart upload, and credential changes during listing.");
+  console.log("Provider Store covered credentials, account details, cursor pages, search, docked metadata, confirmed deletion, multipart upload, and upload overlay geometry and focus.");
 } finally {
   await app?.close();
   const resolved = await realpath(scratch);
