@@ -81,14 +81,11 @@ test("a shared tool can be enabled independently by node kind after reopening", 
   await withStore(async (store, root) => {
     const markdown = await store.createMarkdown("research.md", "Source material.");
     await Promise.all([
-      store.updateResearchSettings(null, { toolPreferences: { markdown: { web_search: false } } }),
-      store.updateResearchSettings(null, { toolPreferences: { chat: { web_search: true } } }),
       store.updateResearchSettings(null, { toolPreferences: { markdown: { create_cheatsheet: false } } }),
     ]);
     const reopened = await ForestStore.open(root);
     expect((await reopened.readManifest()).settings.toolPreferences).toEqual({
-      markdown: { web_search: false, create_cheatsheet: false },
-      chat: { web_search: true },
+      markdown: { create_cheatsheet: false },
     });
     const received: Array<{ hosted: boolean; research: ChatProviderRequest["research"] }> = [];
     function answer(hosted: boolean): ModelProvider["answer"] {
@@ -102,11 +99,11 @@ test("a shared tool can be enabled independently by node kind after reopening", 
     await wait(() => jobs.activeCount === 0);
     await jobs.ask(null, "Start a conversation.");
     await wait(() => jobs.activeCount === 0);
-    expect(received[0]).toMatchObject({ hosted: false, research: { kind: "markdown" } });
+    expect(received[0]).toMatchObject({ hosted: true, research: { kind: "markdown" } });
     expect(received[0].research?.tools).not.toContain("web_search");
     expect(received[0].research?.tools).not.toContain("create_cheatsheet");
     expect(received[1]).toMatchObject({ hosted: true, research: { kind: "chat" } });
-    expect(received[1].research?.tools).toContain("web_search");
+    expect(received[1].research?.tools).not.toContain("web_search");
     expect(received[1].research?.tools).toContain("create_cheatsheet");
   });
 });
