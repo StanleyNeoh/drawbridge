@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { modelSettings } from "../src/host/model";
 import { readDeepSeekAccount } from "../src/providers/deepseek-account";
+import { MockProvider } from "../src/providers/mock-provider";
 
 test("loads model capabilities and balances from the expected DeepSeek endpoints", async () => {
   const requests: string[] = [];
@@ -31,4 +36,30 @@ test("aborted credentials and malformed provider payloads cannot supply account 
   }, "test-key", credential.signal)).rejects.toThrow("credential changed");
   await expect(readDeepSeekAccount(async () => Response.json({}), "test-key", new AbortController().signal))
     .rejects.toThrow("invalid account details");
+});
+
+test("records balance and catalog independently when one account response is invalid", async () => {
+  const forest = await mkdtemp(path.join(tmpdir(), "drawbridge-account-traffic-"));
+  try {
+    const settings = modelSettings(forest, new MockProvider(), {
+      isEncryptionAvailable: () => true,
+      encryptString: key => Buffer.from(key),
+      decryptString: encrypted => encrypted.toString(),
+    }, async url => url.endsWith("/models") ? Response.json({ unexpected: true }) :
+      Response.json({ is_available: true, balance_infos: [] }, { headers: { "x-request-id": "balance-request" } }));
+    settings.configure("mock", "fixture-key");
+    await expect(settings.accountDetails(forest)).rejects.toThrow("invalid account details");
+    const calls = await settings.history.list(forest);
+    expect(calls.map(call => [call.endpoint, call.feature, call.scope, call.status]).sort()).toEqual([
+      ["models", "Provider account", "forest", "failed"],
+      ["user/balance", "Provider account", "forest", "completed"],
+    ]);
+    const balance = calls.find(call => call.endpoint === "user/balance")!;
+    expect(await settings.history.read(balance.id, forest)).toMatchObject({
+      providerRequestId: "balance-request", response: { body: { kind: "json", data: { is_available: true, balance_infos: [] } } },
+    });
+    expect(await settings.history.list()).toEqual([]);
+  } finally {
+    await rm(forest, { recursive: true, force: true });
+  }
 });

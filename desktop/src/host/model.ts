@@ -13,7 +13,7 @@ import type { ChatProviderRequest, MarkdownProviderRequest, ModelProvider } from
 import { isModelId, type ModelId, type ModelStatus } from "../shared/model-catalog";
 import type { ModelCallConversation } from "../shared/model-calls";
 import type { ModelFilesAccount } from "../shared/model-files";
-import { ModelCallHistory } from "./model-calls";
+import { ModelCallHistory, type TrafficOrigin } from "./model-calls";
 
 interface StoredModelSettings { model: ModelId; encrypted: string }
 interface CredentialStorage {
@@ -55,11 +55,25 @@ export function modelSettings(
     } catch { /* The stored credential can be unavailable to this Windows user. */ }
     throw new Error("Could not unlock the DeepSeek API key. Re-enter it in Settings.");
   }
-  const files = deepSeekFiles(transport, credential);
+  function fileRequest<T>(origin: TrafficOrigin, run: (files: ReturnType<typeof deepSeekFiles>) => Promise<T>) {
+    return history.request(transport, origin, undefined, ({ transport }) => run(deepSeekFiles(transport, credential)));
+  }
+  const storeOrigin = (root?: string): TrafficOrigin => ({ root, feature: "Provider Store", initiator: "Provider Store" });
+  const files = {
+    list: (revision: unknown, query?: unknown, root?: string) => fileRequest(storeOrigin(root), files => files.list(revision, query)),
+    read: (revision: unknown, id: unknown, root?: string) => fileRequest(storeOrigin(root), files => files.read(revision, id)),
+    upload: (revision: unknown, options: unknown, chooseFile: () => Promise<string | undefined>, root?: string) =>
+      fileRequest(storeOrigin(root), files => files.upload(revision, options, chooseFile)),
+    remove: (revision: unknown, id: unknown, root?: string) => fileRequest(storeOrigin(root), files => files.remove(revision, id)),
+    listForAttachment: (revision: unknown, query: unknown, root: string) =>
+      fileRequest({ root, feature: "Conversation attachment", initiator: "Conversation file picker" }, files => files.list(revision, query)),
+  };
   const webResearch = deepSeekWebResearch(transport, credential);
-  function accountDetails() {
+  function accountDetails(root?: string) {
     const { key, signal } = credential(credentialRevision);
-    return readDeepSeekAccount(transport, key, signal);
+    return readDeepSeekAccount(transport, key, signal, request =>
+      history.request(transport, { root, feature: "Provider account", initiator: "Provider Store" }, undefined,
+        ({ transport }) => request(transport)));
   }
   function media(revision: unknown, request: MediaRequest, signal: AbortSignal, source?: Parameters<typeof runDeepSeekMedia>[4]) {
     const key = credential(revision);

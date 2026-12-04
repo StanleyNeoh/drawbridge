@@ -47,10 +47,13 @@ async function requestBody(body: RequestInit["body"], mediaType: string, redact:
 
 function requestId(body: unknown) {
   if (!body || typeof body !== "object") return;
-  for (const name of ["request_id", "requestId", "id"]) {
-    const id = (body as Record<string, unknown>)[name];
+  const fields = body as Record<string, unknown>;
+  for (const name of ["request_id", "requestId"]) {
+    const id = fields[name];
     if (typeof id === "string" && id) return id;
   }
+  if (fields.object === "file" || fields.type === "file" || fields.type === "file_deleted") return;
+  if (typeof fields.id === "string" && fields.id) return fields.id;
 }
 
 function responseFilename(headers: Headers) {

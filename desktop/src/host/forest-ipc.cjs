@@ -154,7 +154,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
   handle("set-model", updateModel(model.configure));
   handle("clear-model-key", updateModel(model.clearKey));
   handle("model-files-account", model.filesAccount);
-  handle("deepseek-account-details", model.accountDetails);
+  handle("deepseek-account-details", sessionId => model.accountDetails(trafficRoot(sessionId)));
   const mediaKey = (forest, id) => {
     if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Invalid media request");
     return forest.sessionId + ":" + id;
@@ -190,15 +190,19 @@ function registerForestHandlers(profile, getWindow, trusted) {
   });
   bound("cancel-deepseek-media", (current, id) => mediaJobs.get(mediaKey(current, id))?.abort());
   bound("save-media-markdown", (current, path, text) => current.store.createMarkdown(path, text));
-  handle("model-files", model.files.list);
-  handle("model-file", model.files.read);
-  handle("delete-model-file", model.files.remove);
-  handle("upload-model-file", (revision, options) => model.files.upload(revision, options, async () => {
-    const choice = await dialog.showOpenDialog(getWindow(), {
-      title: "Upload a file to DeepSeek", buttonLabel: "Upload", properties: ["openFile"],
-    });
-    return choice.canceled ? undefined : choice.filePaths[0];
-  }));
+  handle("model-files", (revision, query, sessionId) => model.files.list(revision, query, trafficRoot(sessionId)));
+  bound("conversation-model-files", (current, revision, query) => model.files.listForAttachment(revision, query, current.root));
+  handle("model-file", (revision, id, sessionId) => model.files.read(revision, id, trafficRoot(sessionId)));
+  handle("delete-model-file", (revision, id, sessionId) => model.files.remove(revision, id, trafficRoot(sessionId)));
+  handle("upload-model-file", (revision, options, sessionId) => {
+    const root = trafficRoot(sessionId);
+    return model.files.upload(revision, options, async () => {
+      const choice = await dialog.showOpenDialog(getWindow(), {
+        title: "Upload a file to DeepSeek", buttonLabel: "Upload", properties: ["openFile"],
+      });
+      return choice.canceled ? undefined : choice.filePaths[0];
+    }, root);
+  });
   bound("complete", (current, prefix, suffix) => model.complete(prefix, suffix, current.root));
   bound("resource", (current, id) => current.store.readResource(id));
   bound("image", (current, id) => current.store.readImage(id));

@@ -12,7 +12,7 @@ contextBridge.exposeInMainWorld("drawbridge", {
   readModelCall: (id, sessionId, scope) => ipcRenderer.invoke("forest:model-call", id, sessionId, scope),
   clearModelCalls: (scope, sessionId) => ipcRenderer.invoke("forest:clear-model-calls", scope, sessionId),
   getModelFilesAccount: () => ipcRenderer.invoke("forest:model-files-account"),
-  getDeepSeekAccountDetails: () => ipcRenderer.invoke("forest:deepseek-account-details"),
+  getDeepSeekAccountDetails: sessionId => ipcRenderer.invoke("forest:deepseek-account-details", sessionId),
   runDeepSeekMedia: (session, id, request) => ipcRenderer.invoke("forest:deepseek-media", session, id, request),
   cancelDeepSeekMedia: (session, id) => ipcRenderer.invoke("forest:cancel-deepseek-media", session, id),
   saveMediaMarkdown: (session, path, text) => ipcRenderer.invoke("forest:save-media-markdown", session, path, text),
@@ -21,10 +21,11 @@ contextBridge.exposeInMainWorld("drawbridge", {
     ipcRenderer.on("model-files:account-changed", notify);
     return () => ipcRenderer.removeListener("model-files:account-changed", notify);
   },
-  listModelFiles: (revision, query) => ipcRenderer.invoke("forest:model-files", revision, query),
-  readModelFile: (revision, id) => ipcRenderer.invoke("forest:model-file", revision, id),
-  uploadModelFile: (revision, options) => ipcRenderer.invoke("forest:upload-model-file", revision, options),
-  deleteModelFile: (revision, id) => ipcRenderer.invoke("forest:delete-model-file", revision, id),
+  listModelFiles: (revision, query, sessionId) => ipcRenderer.invoke("forest:model-files", revision, query, sessionId),
+  listConversationModelFiles: (sessionId, revision, query) => ipcRenderer.invoke("forest:conversation-model-files", sessionId, revision, query),
+  readModelFile: (revision, id, sessionId) => ipcRenderer.invoke("forest:model-file", revision, id, sessionId),
+  uploadModelFile: (revision, options, sessionId) => ipcRenderer.invoke("forest:upload-model-file", revision, options, sessionId),
+  deleteModelFile: (revision, id, sessionId) => ipcRenderer.invoke("forest:delete-model-file", revision, id, sessionId),
   onModelCallsChanged: listener => {
     const notify = () => listener();
     ipcRenderer.on("model-calls:changed", notify);

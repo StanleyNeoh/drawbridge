@@ -19,7 +19,7 @@ const formatTime = (seconds?: number) => seconds === undefined ? "Never" : day.f
 const formatSize = (bytes: number) => number.format(bytes) + " bytes";
 const message = (error: unknown) => error instanceof Error ? error.message : "DeepSeek Files is unavailable.";
 
-function createModelFiles(owner: HTMLElement) {
+function createModelFiles(owner: HTMLElement, sessionId?: string) {
   const host = window.drawbridge;
   const details = new Map<string, ReturnType<typeof workbenchPanel>>();
   const panel = workbenchPanel(owner, { title: "Provider Store", className: "wb-model-files", placement: "right", onClose: dispose });
@@ -108,7 +108,7 @@ function createModelFiles(owner: HTMLElement) {
     accountStatus.textContent = "Loading DeepSeek account…";
     accountModels.replaceChildren();
     try {
-      const details = await host.getDeepSeekAccountDetails();
+      const details = await host.getDeepSeekAccountDetails(sessionId);
       if (disposed || request !== accountGeneration) return;
       const balances = details.balances.map(balance => `${balance.currency} ${balance.total}`).join(", ");
       accountStatus.textContent = [details.available ? "Account available" : "Account balance unavailable", balances]
@@ -142,7 +142,7 @@ function createModelFiles(owner: HTMLElement) {
       const result = new Map<string, ModelFile>();
       let after: string | undefined;
       do {
-        const page = await host.listModelFiles(nextAccount.revision, { after, limit: 100, order: "desc" });
+        const page = await host.listModelFiles(nextAccount.revision, { after, limit: 100, order: "desc" }, sessionId);
         if (disposed || request !== generation) return;
         for (const file of page.files) result.set(file.id, file);
         files = [...result.values()];
@@ -187,7 +187,7 @@ function createModelFiles(owner: HTMLElement) {
       const file = await host.uploadModelFile(revision, {
         purpose: purpose.value as ModelFilePurpose,
         expiresAfterSeconds: Number(expiry.value) || undefined,
-      });
+      }, sessionId);
       if (!disposed && account?.revision === revision) {
         if (file) await load();
         else render("Upload canceled.");
@@ -229,7 +229,7 @@ function createModelFiles(owner: HTMLElement) {
     }
     describe(file);
     notice.textContent = "Refreshing metadata…";
-    void host.readModelFile(revision, file.id).then(current => {
+    void host.readModelFile(revision, file.id, sessionId).then(current => {
       if (active()) { describe(current); notice.textContent = ""; }
     }).catch(error => {
       if (active()) { notice.textContent = message(error); remove.disabled = true; }
@@ -243,7 +243,7 @@ function createModelFiles(owner: HTMLElement) {
       const confirm = button("Delete file", () => {
         confirm.disabled = true;
         cancel.disabled = true;
-        void host.deleteModelFile(revision, file.id).then(async () => {
+        void host.deleteModelFile(revision, file.id, sessionId).then(async () => {
           if (active()) {
             dialog.close();
             detail.close();
@@ -272,11 +272,15 @@ function createModelFiles(owner: HTMLElement) {
     views.delete(owner);
   }
   render();
-  return { show() { panel.show(); if (!generation) void load(); } };
+  return { show() { panel.show(); if (!generation) void load(); }, close: () => panel.close() };
 }
 
-export function showProviderStore(owner: HTMLElement) {
-  const view = views.get(owner) ?? createModelFiles(owner);
+export function showProviderStore(owner: HTMLElement, sessionId?: string) {
+  const view = views.get(owner) ?? createModelFiles(owner, sessionId);
   views.set(owner, view);
   view.show();
+}
+
+export function closeProviderStore(owner: HTMLElement) {
+  views.get(owner)?.close();
 }

@@ -6,7 +6,7 @@ import { mountWorkbenchDock } from "./workbench/workbench-panel";
 import { element, setButtonIcon } from "./workbench/elements";
 import { mountHeaderMenu } from "./views";
 import { closeModelCalls, showModelCalls } from "./chat/model-calls";
-import { showProviderStore } from "./model-files";
+import { closeProviderStore, showProviderStore } from "./model-files";
 import type { ModelFilesApi } from "../shared/model-files";
 import type { WebResearchApi } from "../shared/web-research";
 import type { DeepSeekAccountDetails } from "../shared/model-account";
@@ -28,7 +28,7 @@ declare global {
       clearModelCalls(scope: NonNullable<ModelCallSummary["scope"]>, sessionId?: string): Promise<void>;
       onModelCallsChanged(listener: () => void): () => void;
       getModel(): Promise<ModelStatus>;
-      getDeepSeekAccountDetails(): Promise<DeepSeekAccountDetails>;
+      getDeepSeekAccountDetails(sessionId?: string): Promise<DeepSeekAccountDetails>;
       complete: Scoped<ForestApi["complete"]>;
       setModel(model: string, key: string): Promise<ModelStatus>;
       clearModelKey(provider: ModelProviderId): Promise<ModelStatus>;
@@ -142,7 +142,8 @@ function closeHomeWindows() {
 setButtonIcon(documentationButton, "info");
 documentationButton.addEventListener("click", () => showDocumentation());
 views.register({ label: "Documentation", show: () => showDocumentation() });
-views.register({ label: "Provider Store", show: () => showWorkbenchTool(showProviderStore) });
+views.register({ label: "Provider Store", show: () => showWorkbenchTool((owner, inForest) =>
+  showProviderStore(owner, inForest ? forestSession : undefined)) });
 const forestIsVisible = () => !!workbench && !workbenchPanel.hidden;
 for (const [label, page] of [["Provider tools", undefined], ["Document and speech tools", "ocr"],
   ["Web research", "web"]] as const) {
@@ -247,6 +248,7 @@ home.addEventListener("click", () => {
   if (workspace) {
     closeDocumentation(workspace);
     closeModelCalls(workspace);
+    closeProviderStore(workspace);
     workbench?.closeProviderTools();
   }
   settings.close();

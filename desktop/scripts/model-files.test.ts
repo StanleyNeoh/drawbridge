@@ -110,7 +110,7 @@ test("manages account files with cursor pages and a native-selected multipart up
     if (init.method === "DELETE") {
       return Response.json({ id: second.id, object: "file", deleted: true });
     }
-    if (endpoint.pathname === "/files/" + second.id) return Response.json(second);
+    if (endpoint.pathname === "/files/" + second.id) return Response.json(second, { headers: { "x-request-id": "metadata-request" } });
     if (endpoint.searchParams.has("after")) return list([second], second.id);
     return list([first], first.id, true);
   });
@@ -141,6 +141,20 @@ test("manages account files with cursor pages and a native-selected multipart up
       "POST /files",
       "DELETE /files/file-api-second",
     ]);
+    const calls = await settings.history.list();
+    expect(calls).toHaveLength(5);
+    expect(calls.every(call => call.scope === "app" && call.feature === "Provider Store" && call.status === "completed")).toBe(true);
+    const records = await Promise.all(calls.map(call => settings.history.read(call.id)));
+    expect(records.map(call => call?.request?.method).sort()).toEqual(["DELETE", "GET", "GET", "GET", "POST"]);
+    const upload = records.find(call => call?.request?.method === "POST");
+    const body = upload?.request?.body;
+    expect(body?.kind === "form" && body.parts.find(part => part.name === "file")?.value).toMatchObject({
+      kind: "binary", filename: second.filename, bytes: 16, base64: Buffer.from("%PDF-1.7 fixture").toString("base64"),
+    });
+    expect(upload?.providerRequestId).toBeUndefined();
+    expect(records.find(call => call?.endpoint === "files/file-api-second" && call.request?.method === "GET")?.providerRequestId)
+      .toBe("metadata-request");
+    expect(JSON.stringify(records)).not.toContain("fixture-first");
   } finally {
     await rm(profile, { recursive: true, force: true });
   }

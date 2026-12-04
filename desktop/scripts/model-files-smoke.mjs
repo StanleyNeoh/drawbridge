@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,15 +18,36 @@ if (process.versions.bun) {
 
 const temp = await realpath(tmpdir());
 const scratch = await mkdtemp(path.join(temp, "drawbridge-model-files-"));
+const profile = path.join(scratch, "profile");
+const forests = [path.join(scratch, "First Forest"), path.join(scratch, "Second Forest")];
 const upload = path.join(scratch, "Draft.pdf");
 const uploadBytes = "%PDF-1.7\n%Fixture upload\n";
 const { ELECTRON_RUN_AS_NODE, ...env } = process.env;
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+async function showView(page, title) {
+  await button(page, "Views").click();
+  await page.getByRole("menuitem", { name: title, exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: title, exact: true });
+  await panel.waitFor();
+  return panel;
+}
+async function chooseForest(page, directory, control) {
+  await app.evaluate((_electron, directory) => { globalThis.modelFilesFixture.folder = directory; }, directory);
+  await page.locator(control).click();
+  await page.waitForFunction(name => document.title.startsWith(name), path.basename(directory));
+  return (await page.evaluate(() => window.drawbridge.restoreForest())).sessionId;
+}
+async function closeApp(app) {
+  const closed = app.waitForEvent("close", { timeout: 10000 });
+  await app.evaluate(({ app }) => { setTimeout(() => app.exit(0), 50); });
+  await closed;
+}
 let app;
 try {
+  await Promise.all(forests.map(directory => mkdir(directory)));
   await writeFile(upload, uploadBytes);
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
-    "--user-data-dir=" + path.join(scratch, "profile")], env, timeout: 15000 });
+    "--user-data-dir=" + profile], env, timeout: 15000 });
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
   await page.waitForURL("drawbridge://app/index.html", { waitUntil: "domcontentloaded" });
@@ -39,7 +60,14 @@ try {
     const second = [file("new", "New account.md", 15)];
     const state = globalThis.modelFilesFixture = { lists: [], deletes: [], uploads: [], hold: false, release: null };
     dialog.showOpenDialog = async (_window, options) => {
+      if (options.title === "Open forest") return { canceled: false, filePaths: [state.folder] };
       if (options.title !== "Upload a file to DeepSeek") throw new Error("Unexpected file picker");
+      if (state.pickerOpened) {
+        await new Promise(resolve => {
+          state.releasePicker = resolve;
+          state.notifyPickerOpened();
+        });
+      }
       return { canceled: false, filePaths: [upload] };
     };
     globalThis.fetch = async (href, init) => {
@@ -90,9 +118,7 @@ try {
     };
   }, upload);
 
-  await button(page, "Views").click();
-  await page.getByRole("menuitem", { name: "Provider Store", exact: true }).click();
-  const list = page.getByRole("tabpanel", { name: "Provider Store", exact: true });
+  const list = await showView(page, "Provider Store");
   await list.getByText("Set a DeepSeek API key in Settings to manage provider files.").waitFor();
   await page.evaluate(() => window.drawbridge.setModel("mock", "fixture-first"));
   await list.getByText("2 provider files", { exact: true }).waitFor();
@@ -156,9 +182,97 @@ try {
   await list.getByText(/^1 provider files?$/).waitFor();
   assert.equal(await list.getByRole("cell", { name: "Notes.md", exact: true }).count(), 0);
   assert.equal(await list.getByRole("cell", { name: "Draft.pdf", exact: true }).count(), 0);
-  console.log("Provider Store covered credentials, account details, cursor pages, search, docked metadata, confirmed deletion, multipart upload, and upload overlay geometry and focus.");
+  const appCalls = await page.evaluate(() => window.drawbridge.listModelCalls());
+  assert.deepEqual(appCalls.filter(call => call.feature === "Provider account").map(call => call.endpoint).sort(), ["models", "user/balance"]);
+  assert.ok(appCalls.every(call => call.scope === "app"));
+  await panelGroup(list).getByRole("button", { name: "Close", exact: true }).click();
+
+  const firstSession = await chooseForest(page, forests[0], "#choose-folder");
+  const forestStore = await showView(page, "Provider Store");
+  await forestStore.getByText(/^1 provider files?$/).waitFor();
+  await app.evaluate(() => {
+    const state = globalThis.modelFilesFixture;
+    state.pickerOpened = new Promise(resolve => { state.notifyPickerOpened = resolve; });
+  });
+  await button(forestStore, "Upload file").click();
+  await button(forestStore.getByRole("dialog", { name: "Upload file" }), "Choose file").click();
+  await app.evaluate(() => globalThis.modelFilesFixture.pickerOpened);
+
+  const secondSession = await chooseForest(page, forests[1], "#open-forest");
+  await app.evaluate(() => globalThis.modelFilesFixture.releasePicker());
+  await assert.rejects(page.evaluate(async sessionId => {
+    const { revision } = await window.drawbridge.getModelFilesAccount();
+    await window.drawbridge.listModelFiles(revision, undefined, sessionId);
+  }, firstSession), /Forest is no longer active/);
+  const secondCalls = await page.evaluate(sessionId => window.drawbridge.listModelCalls(sessionId), secondSession);
+  assert.ok(secondCalls.length > 0 && secondCalls.every(call => call.scope === "app"));
+
+  await page.locator("#home").click();
+  const homeStore = await showView(page, "Provider Store");
+  await homeStore.getByText(/^2 provider files?$/).waitFor();
+  assert.ok((await page.evaluate(() => window.drawbridge.listModelCalls())).length > appCalls.length);
+  assert.ok((await page.evaluate(sessionId => window.drawbridge.listModelCalls(sessionId), secondSession))
+    .every(call => call.scope === "app"));
+  await panelGroup(homeStore).getByRole("button", { name: "Close", exact: true }).click();
+
+  const reopenedSession = await chooseForest(page, forests[0], "#choose-folder");
+  await page.waitForFunction(async sessionId => {
+    const calls = await window.drawbridge.listModelCalls(sessionId);
+    for (const call of calls) {
+      if (call.scope !== "forest" || call.status !== "completed") continue;
+      const record = await window.drawbridge.readModelCall(call.id, sessionId, "forest");
+      if (record?.request?.method === "POST") return true;
+    }
+    return false;
+  }, reopenedSession);
+  await page.evaluate(() => window.drawbridge.setModel("deepseek-flash", ""));
+  await button(page, "New chat").click();
+  await button(page, "Attach model file").click();
+  const attachmentPicker = page.getByRole("dialog", { name: "Attach model file", exact: true });
+  await attachmentPicker.getByRole("option", { name: /Draft.pdf/ }).waitFor();
+  await button(attachmentPicker, "Cancel").click();
+  const beforeRestart = await page.evaluate(sessionId => window.drawbridge.listModelCalls(sessionId), reopenedSession);
+  assert.ok(beforeRestart.some(call => call.scope === "forest" && call.initiator === "Conversation file picker" && call.status === "completed"));
+  const uploadIds = await page.evaluate(async ({ calls, sessionId }) => {
+    const records = await Promise.all(calls.filter(call => call.feature === "Provider Store").map(call =>
+      window.drawbridge.readModelCall(call.id, sessionId, call.scope)));
+    return Object.fromEntries(records.filter(record => record?.request?.method === "POST").map(record => [record.scope, record.id]));
+  }, { calls: beforeRestart, sessionId: reopenedSession });
+  assert.ok(uploadIds.forest && uploadIds.app);
+
+  await closeApp(app);
+  app = undefined;
+  app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
+    "--user-data-dir=" + profile], env, timeout: 15000 });
+  const restarted = await app.firstWindow();
+  await restarted.locator("#resume-forest").click();
+  await restarted.waitForFunction(() => document.title.startsWith("First Forest"));
+  const restartedSession = (await restarted.evaluate(() => window.drawbridge.restoreForest())).sessionId;
+  const traffic = await showView(restarted, "Provider traffic");
+  const searchTraffic = traffic.getByRole("searchbox", { name: "Search Provider traffic" });
+  for (const scope of ["app", "forest"]) {
+    await searchTraffic.fill(uploadIds[scope]);
+    const inspect = traffic.locator('[data-call-id="' + uploadIds[scope] + '"]');
+    await traffic.locator("tr", { has: inspect })
+      .getByText(scope === "app" ? "App-wide" : "Forest", { exact: true }).waitFor();
+    await inspect.click();
+  }
+  const detailTabs = restarted.getByRole("tab", { name: "Provider traffic details", exact: true });
+  assert.equal(await detailTabs.count(), 2);
+  await searchTraffic.fill("");
+  await button(traffic, "Clear Forest history").click();
+  const clear = traffic.getByRole("dialog", { name: "Clear Forest history" });
+  await button(clear, "Clear Forest history").click();
+  await restarted.waitForFunction(async sessionId =>
+    (await window.drawbridge.listModelCalls(sessionId)).every(call => call.scope === "app"), restartedSession);
+  await detailTabs.nth(1).waitFor({ state: "detached" });
+  assert.equal(await detailTabs.count(), 1);
+  assert.equal(await restarted.evaluate(({ id, sessionId }) => window.drawbridge.readModelCall(id, sessionId, "forest"),
+    { id: uploadIds.forest, sessionId: restartedSession }), undefined);
+  assert.equal(await readFile(upload, "utf8"), uploadBytes);
+  console.log("Provider Store covered account details, file management, and upload overlay focus. Provider traffic kept Home and Forest requests scoped through a Forest switch, Conversation file selection, app restart, and scoped clear.");
 } finally {
-  await app?.close();
+  if (app) await closeApp(app);
   const resolved = await realpath(scratch);
   if (path.dirname(resolved) === temp && path.basename(resolved).startsWith("drawbridge-model-files-")) {
     await rm(resolved, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
