@@ -3,6 +3,12 @@ import type { TextRange } from "./forest-contracts";
 
 export const markdownRedirectDirectory = ".meta/redirects";
 
+export interface MarkdownAnchorReview {
+  currentLabel: string;
+  label: string;
+  version: string;
+}
+
 export function parseMarkdownRedirectPath(value: unknown): string {
   const match = typeof value === "string" && /^\.meta\/redirects\/([0-9a-f-]+)\.json$/.exec(value);
   if (!match) throw new Error("Invalid Markdown Anchor redirect path");

@@ -33,7 +33,7 @@ try {
   await mkdir(path.join(forest, "figures"), { recursive: true });
   await mkdir(path.join(forest, "_hidden"), { recursive: true });
   await writeFile(path.join(forest, "Reading.md"), "# Research\n\n" + selectText + "\n");
-  await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch.\n\nAfter\n");
+  await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch. Further details.\n\nAfter\n");
   await writeFile(path.join(forest, "figures", "Chart.png"), png);
   await writeFile(path.join(forest, "_hidden", "Hidden chart.png"), png);
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
@@ -78,9 +78,10 @@ try {
   await button(navigation, "Redirect.md").click();
   const redirectPane = page.getByRole("tabpanel", { name: "Redirect.md", exact: true });
   await button(redirectPane, "Preview").click();
-  await redirectPane.getByRole("article").getByText("A passage with a branch.", { exact: true }).evaluate(paragraph => {
+  await redirectPane.getByRole("article").getByText("A passage with a branch. Further details.", { exact: true }).evaluate(paragraph => {
     const range = document.createRange();
-    range.selectNodeContents(paragraph);
+    range.setStart(paragraph.firstChild, 0);
+    range.setEnd(paragraph.firstChild, "A passage with a branch.".length);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   });
@@ -102,6 +103,54 @@ try {
   await unavailable.getByText(/Unavailable/).waitFor();
   await button(unavailable, "Close").click();
   await writeFile(redirectPath, destinations);
+
+  async function selectAnchorPassage(partial) {
+    await anchorLink.evaluate((link, partial) => {
+      const range = document.createRange();
+      range.setStart(link.firstChild, partial ? "A passage with a ".length : 0);
+      range.setEnd(partial ? link.nextSibling : link.firstChild, partial ? " Further".length : link.textContent.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }, partial);
+  }
+  const sharedNoteBody = "A second branch of the same Markdown passage.";
+  await selectAnchorPassage(false);
+  await annotate(page, "Add Markdown document", sharedNoteBody);
+  const sharedNote = (await getForest()).notes.find(note => note.body === sharedNoteBody);
+  assert.equal(sharedNote.anchor.redirectPath, redirectBranch.reference.anchor.redirectPath);
+  const sharedDestinations = await readFile(redirectPath, "utf8");
+  const missingPath = ".meta/conversation/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa.json";
+  await writeFile(redirectPath, JSON.stringify([...JSON.parse(sharedDestinations), missingPath]));
+
+  const overlapBody = "A new branch of the enlarged selection.";
+  const review = page.getByRole("dialog", { name: "Share Markdown Anchor" });
+  async function reviewOverlap() {
+    await selectAnchorPassage(true);
+    const menu = await openPassage(page);
+    await menu.getByRole("menuitem", { name: "Add Markdown document", exact: true }).click();
+    const form = page.getByRole("dialog", { name: "Selected passage" });
+    await form.getByRole("textbox").fill(overlapBody);
+    await button(form, "Add Markdown document").click();
+    await review.getByText("A passage with a branch. Further", { exact: true }).waitFor();
+  }
+  await reviewOverlap();
+  await button(review, "Cancel").click();
+  await anchorLink.waitFor();
+  assert.equal((await getForest()).notes.some(note => note.body === overlapBody), false);
+  assert.equal(JSON.parse(await readFile(redirectPath, "utf8")).length, 3);
+
+  await reviewOverlap();
+  await button(review, "Use shared span").click();
+  await review.waitFor({ state: "hidden" });
+  const enlargedLink = redirectPane.getByRole("link", { name: "A passage with a branch. Further", exact: true });
+  await enlargedLink.press("Enter");
+  const chooser = page.getByRole("dialog", { name: "Anchor destinations" });
+  await chooser.getByText(missingPath + " · Unavailable", { exact: true }).waitFor();
+  await button(chooser, redirectBranch.title + " · Conversation").waitFor();
+  const sharedName = path.posix.basename(sharedNote.relativePath);
+  await button(chooser, sharedName + " · Markdown Document").click();
+  await page.getByRole("tabpanel", { name: sharedName, exact: true }).getByText(sharedNoteBody, { exact: true }).waitFor();
+  assert.equal(JSON.parse(await readFile(redirectPath, "utf8")).length, 4);
   await verifyImage("Chart.png");
   const explorer = page.getByRole("navigation", { name: "Research forest" });
   assert.equal(await button(explorer, "Hidden chart.png").count(), 0);
