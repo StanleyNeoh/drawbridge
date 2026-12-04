@@ -6,18 +6,16 @@ import { deepSeekFiles } from "../providers/deepseek-files";
 import { readDeepSeekAccount } from "../providers/deepseek-account";
 import { runDeepSeekMedia } from "../providers/deepseek-media";
 import { deepSeekWebResearch } from "../providers/deepseek-web-research";
-import { answerDeepSeekMessages } from "../providers/deepseek-messages";
-import { clarificationPrompt } from "../research/context/citations";
 import type { MediaRequest } from "../shared/model-media";
 import { markdownEditRequest } from "../research/prompts/markdown-edit";
 import { completeDeepSeek } from "../providers/deepseek-writing";
 import type { ChatProviderRequest, MarkdownProviderRequest, ModelProvider } from "../shared/provider-contracts";
-import { isModelId, isModelProtocol, type ModelId, type ModelProtocol } from "../shared/model-catalog";
+import { isModelId, type ModelId, type ModelStatus } from "../shared/model-catalog";
 import type { ModelCallConversation } from "../shared/model-calls";
 import type { ModelFilesAccount } from "../shared/model-files";
 import { ModelCallHistory } from "./model-calls";
 
-interface StoredModelSettings { model: ModelId; encrypted: string; safetyCheck?: boolean; protocol?: ModelProtocol; clientContext?: boolean }
+interface StoredModelSettings { model: ModelId; encrypted: string }
 interface CredentialStorage {
   isEncryptionAvailable(): boolean;
   encryptString(value: string): Buffer;
@@ -33,18 +31,19 @@ export function modelSettings(
   let settings: StoredModelSettings = { model: "mock", encrypted: "" };
   let credentialRevision = 0;
   let credentialController = new AbortController();
-  const credentialChanged = "The DeepSeek credential changed. Refresh Model files and try again.";
+  const credentialChanged = "The DeepSeek credential changed. Refresh Provider Store and try again.";
   try {
-    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<StoredModelSettings> | null;
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<StoredModelSettings> & Record<string, unknown> | null;
     if (!saved || !isModelId(saved.model) || typeof saved.encrypted !== "string") throw new Error("Invalid model settings");
-    settings = { model: saved.model, encrypted: saved.encrypted, ...(saved.safetyCheck === true && { safetyCheck: true }),
-      ...(isModelProtocol(saved.protocol) && saved.protocol !== "openai" && { protocol: saved.protocol }),
-      ...(saved.clientContext === true && { clientContext: true }) };
+    settings = { model: saved.model, encrypted: saved.encrypted };
+    if ("protocol" in saved || "safetyCheck" in saved || "clientContext" in saved) {
+      try { writeSettings(settings); }
+      catch { console.warn("Could not update saved model settings"); }
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("Could not read model settings");
   }
-  const status = () => ({ model: settings.model, hasKey: Boolean(settings.encrypted), ...(settings.safetyCheck && { safetyCheck: true }),
-    ...(settings.protocol && { protocol: settings.protocol }), ...(settings.clientContext && { clientContext: true }) });
+  const status = (): ModelStatus => ({ model: settings.model, hasKey: Boolean(settings.encrypted) });
   const filesAccount = (): ModelFilesAccount => ({ hasKey: Boolean(settings.encrypted), revision: credentialRevision });
   function credential(revision: unknown) {
     if (revision !== credentialRevision) throw new Error(credentialChanged);
@@ -56,7 +55,7 @@ export function modelSettings(
     } catch { /* The stored credential can be unavailable to this Windows user. */ }
     throw new Error("Could not unlock the DeepSeek API key. Re-enter it in Settings.");
   }
-  const files = deepSeekFiles(transport, credential, () => settings.protocol === "messages");
+  const files = deepSeekFiles(transport, credential);
   const webResearch = deepSeekWebResearch(transport, credential);
   function accountDetails() {
     const { key, signal } = credential(credentialRevision);
@@ -66,10 +65,13 @@ export function modelSettings(
     const key = credential(revision);
     return runDeepSeekMedia(transport, key.key, AbortSignal.any([signal, key.signal, AbortSignal.timeout(180_000)]), request, source);
   }
-  function persist(next: StoredModelSettings) {
+  function writeSettings(next: StoredModelSettings) {
     fs.writeFileSync(file + ".tmp", JSON.stringify(next));
     fs.renameSync(file + ".tmp", file);
-    const changed = next.encrypted !== settings.encrypted || next.protocol !== settings.protocol;
+  }
+  function persist(next: StoredModelSettings) {
+    writeSettings(next);
+    const changed = next.encrypted !== settings.encrypted;
     settings = next;
     if (changed) {
       credentialRevision += 1;
@@ -78,10 +80,8 @@ export function modelSettings(
     }
     return status();
   }
-  function configure(model: unknown, key: unknown, safetyCheck: unknown = settings.safetyCheck ?? false,
-    protocol: unknown = settings.protocol ?? "openai", clientContext: unknown = settings.clientContext ?? false) {
-    if (!isModelId(model) || typeof key !== "string" || key.length > 4096 || typeof safetyCheck !== "boolean" ||
-      !isModelProtocol(protocol) || typeof clientContext !== "boolean")
+  function configure(model: unknown, key: unknown) {
+    if (!isModelId(model) || typeof key !== "string" || key.length > 4096)
       throw new Error("Invalid model configuration");
     let encrypted = settings.encrypted;
     if (key) {
@@ -90,8 +90,7 @@ export function modelSettings(
       encrypted = safeStorage.encryptString(key.trim()).toString("base64");
     }
     if (model !== "mock" && !encrypted) throw new Error("Enter your DeepSeek API key");
-    return persist({ model, encrypted, ...(safetyCheck && { safetyCheck: true }), ...(protocol !== "openai" && { protocol }),
-      ...(clientContext && { clientContext: true }) });
+    return persist({ model, encrypted });
   }
   function clearKey(provider: unknown) {
     if (provider !== "deepseek") throw new Error("Unknown provider credential");
@@ -103,13 +102,11 @@ export function modelSettings(
       error.name = "UnavailableModelFile";
       return error;
     }
-    if (settings.model !== "deepseek-flash") throw unavailable("Model files require DeepSeek Flash.");
+    if (settings.model !== "deepseek-flash") throw unavailable("Provider files require DeepSeek Flash.");
     try {
       const file = await files.read(credentialRevision, id);
       if (file.expiresAt !== undefined && file.expiresAt <= Math.floor(Date.now() / 1000)) throw new Error();
-      const visual = file.purpose === "user_data" || file.purpose === undefined;
-      const content = visual && (file.mediaType?.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(file.filename)) ? "image" as const : "document" as const;
-      return { id: file.id, filename: file.filename, ...(settings.protocol && { content }) };
+      return { id: file.id, filename: file.filename };
     } catch {
       throw unavailable("The attached DeepSeek file is unavailable. It may have expired, been deleted, or belong to another account.");
     }
@@ -134,20 +131,11 @@ export function modelSettings(
       request = { ...request, messages: request.messages.map(message => message.modelFile
         ? { ...message, modelFile: currentFiles.get(message.modelFile.id) } : message) };
     }
-    if (settings.protocol === "messages") {
-      const current = credential(credentialRevision);
-      return answerDeepSeekMessages(mode === "clarification" ? { ...request, instructions: clarificationPrompt } : request,
-        AbortSignal.any([signal, current.signal]), { key: current.key, model: settings.model,
-          structured: mode === "structured", hosted: mode === "hosted",
-          safetyCheck: settings.safetyCheck, clientContext: settings.clientContext, transport, inspect });
-    }
-    const responses = settings.protocol === "responses";
-    const current = responses ? credential(credentialRevision) : undefined;
-    return answerDeepSeek(request, current ? AbortSignal.any([signal, current.signal]) : signal, {
+    return answerDeepSeek(request, AbortSignal.any([signal, credentialController.signal]), {
       model: settings.model,
-      readKey: () => current?.key ?? safeStorage.decryptString(Buffer.from(settings.encrypted, "base64")),
+      readKey: () => credential(revision).key,
       structured: mode === "structured", hosted: mode === "hosted", clarify: mode === "clarification",
-      responses, safetyCheck: settings.safetyCheck, clientContext: settings.clientContext, inspect, transport,
+      inspect, transport,
     });
   }
   async function localCall<T>(feature: string, body: Record<string, unknown>, prompt: string, run: () => T | Promise<T>, conversation?: ModelCallConversation) {
@@ -190,7 +178,7 @@ export function modelSettings(
       return (question, signal, conversation) =>
         localCall("Conversation label", { question }, question, () => mock.generateLabel!(question, signal), conversation);
     },
-    get answerHosted() { return settings.model === "mock" || settings.protocol === "messages" && settings.model !== "deepseek-flash" ? undefined : hosted; },
+    get answerHosted() { return settings.model === "mock" ? undefined : hosted; },
     get clarifyCitations() { return settings.model === "mock" ? undefined : clarify; }, propose };
   return { status, configure, clearKey, complete, provider, history, files, filesAccount, accountDetails, attachment, media, webResearch };
 }

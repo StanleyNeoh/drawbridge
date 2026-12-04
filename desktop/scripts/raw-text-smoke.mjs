@@ -102,7 +102,7 @@ try {
       if (url !== "https://api.deepseek.com/chat/completions") throw new Error("Unexpected native smoke request");
       const request = JSON.parse(options.body);
       globalThis.rawTitleRequests.push(request.title?.enabled ?? false);
-      if (request.safety_check?.level !== "high") throw new Error("Expected the configured safety review");
+      if (request.safety_check !== undefined) throw new Error("Unexpected optional safety review");
       return Response.json({
         usage: { prompt_tokens: 17, completion_tokens: 10, total_tokens: 27, prompt_cache_hit_tokens: 5, prompt_cache_miss_tokens: 12,
           completion_tokens_details: { safety_tokens: 2 } },
@@ -119,7 +119,6 @@ try {
   await page.getByRole("button", { name: "Chat model", exact: true }).click();
   await page.getByLabel("Provider", { exact: true }).selectOption("deepseek");
   await page.getByLabel("DeepSeek API key").fill("synthetic-raw-text-fixture");
-  await page.getByRole("checkbox", { name: "DeepSeek content safety review" }).check();
   await page.getByRole("button", { name: "Save model" }).click();
   await page.getByText("DeepSeek Flash is active.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");

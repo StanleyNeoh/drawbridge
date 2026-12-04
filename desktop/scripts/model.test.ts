@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { modelSettings } from "../src/host/model";
@@ -127,14 +127,14 @@ test("live transport restricts destinations, separates credentials, and validate
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("native Responses titles and opt-in safety review recognize refusals without returning partial content", async () => {
+test("migrated Pro profiles retain native hosted research titles and respect provider refusals", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-safety-"));
   const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "fixture" };
   let mode: "title" | "output" | "input" = "title";
   const transport = async (url: string, init: RequestInit) => {
     expect(url).toEqual("https://api.deepseek.com/responses");
     const request = JSON.parse(String(init.body));
-    expect(request.safety_check).toEqual({ level: "high" });
+    expect(request.safety_check).toBeUndefined();
     if (mode === "input") return Response.json({ error: { message: "Content Exists Risk" } }, { status: 400 });
     const output = [{ type: "message", role: "assistant", content: [{ type: "output_text",
       text: 'Final answer.\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>' }] }];
@@ -143,10 +143,12 @@ test("native Responses titles and opt-in safety review recognize refusals withou
     return Response.json({ status: "completed", title: "Search summary", output });
   };
   try {
-    const host = modelSettings(dir, new MockProvider(), storage, transport);
-    expect(host.configure("deepseek-v4-pro", "fixture", true)).toEqual({ model: "deepseek-v4-pro", hasKey: true, safetyCheck: true });
+    writeFileSync(path.join(dir, "provider.json"), JSON.stringify({
+      model: "deepseek-v4-pro", encrypted: Buffer.from("encrypted").toString("base64"),
+      protocol: "responses", safetyCheck: true, clientContext: true,
+    }));
     const reopened = modelSettings(dir, new MockProvider(), storage, transport);
-    expect(reopened.status().safetyCheck).toBe(true);
+    expect(reopened.status()).toEqual({ model: "deepseek-v4-pro", hasKey: true });
     const signal = new AbortController().signal;
     const request: ChatProviderRequest = { messages: [{ role: "user", text: "Find an article." }], evidence: [] };
     expect(await reopened.provider.answerHosted!({ ...request, includeTitle: true }, signal)).toMatchObject({

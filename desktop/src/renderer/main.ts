@@ -12,7 +12,7 @@ import type { ModelFilesApi } from "../shared/model-files";
 import type { WebResearchApi } from "../shared/web-research";
 import type { DeepSeekAccountDetails } from "../shared/model-account";
 import type { ModelCall, ModelCallSummary } from "../shared/model-calls";
-import type { ModelProtocol, ModelProviderId, ModelStatus } from "../shared/model-catalog";
+import type { ModelProviderId, ModelStatus } from "../shared/model-catalog";
 import type { ToolName } from "../shared/tools";
 import "./shell.css";
 
@@ -31,7 +31,7 @@ declare global {
       getModel(): Promise<ModelStatus>;
       getDeepSeekAccountDetails(): Promise<DeepSeekAccountDetails>;
       complete: Scoped<ForestApi["complete"]>;
-      setModel(model: string, key: string, safetyCheck?: boolean, protocol?: ModelProtocol, clientContext?: boolean): Promise<ModelStatus>;
+      setModel(model: string, key: string): Promise<ModelStatus>;
       clearModelKey(provider: ModelProviderId): Promise<ModelStatus>;
       openExample(): Promise<Session | null>;
       chooseForest(): Promise<Session | null>;
