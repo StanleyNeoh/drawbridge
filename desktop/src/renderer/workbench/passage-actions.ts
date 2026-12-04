@@ -38,7 +38,7 @@ export function passageActions(panel: HTMLElement, x: number, y: number, actions
     if (prior instanceof HTMLElement) prior.focus({ preventScroll: true });
   });
   contextMenu(panel, point, "Selected passage", [
-    { label: "Add note", run: () => openPassageForm(panel, point, "Add note", actions.note, restore) },
+    { label: "Add Markdown document", run: () => openPassageForm(panel, point, "Add Markdown document", actions.note, restore) },
     { label: "Explain this", run: () => openPassageForm(panel, point, "Explain this", actions.explain, restore) },
     ...actions.more ?? [],
   ], restore);
@@ -52,8 +52,9 @@ function openPassageForm(panel: HTMLElement, point: { x: number; y: number }, la
   box.setAttribute("aria-label","Selected passage");
   const input = element("textarea");
   input.rows = 2;
-  input.setAttribute("aria-label","Note or question");
-  input.placeholder = label === "Add note" ? "Write a note…" : "Ask a question…";
+  input.setAttribute("aria-label","Markdown content or question");
+  const addsMarkdown = label === "Add Markdown document";
+  input.placeholder = addsMarkdown ? "Write Markdown…" : "Ask a question…";
   const controls = element("div","wb-passage-buttons");
   const status = element("p");
   status.setAttribute("role","alert");
@@ -64,8 +65,8 @@ function openPassageForm(panel: HTMLElement, point: { x: number; y: number }, la
   async function submit() {
     if (confirm.disabled) return;
     const text = input.value.trim();
-    if (label === "Add note" && !text) {
-      status.textContent = "Enter a note before saving.";
+    if (addsMarkdown && !text) {
+      status.textContent = "Enter Markdown content before saving.";
       input.focus();
       return;
     }

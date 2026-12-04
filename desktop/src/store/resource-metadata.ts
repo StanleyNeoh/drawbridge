@@ -38,6 +38,7 @@ export async function readStorageManifest(files: ForestFiles, value: unknown) {
       ...("parent" in record && record.parent !== undefined && { parent: parseForestNodeRef(record.parent) }),
       ...("anchor" in record && record.anchor !== undefined && { anchor: anchor(record.anchor) }),
       ...("title" in record && typeof record.title === "string" && { title: record.title }),
+      ...("sourceContext" in record && { sourceContext: record.sourceContext }),
       ...("deleted" in record && record.deleted === true ? { deleted: true as const } : {}) };
   }));
   return { ...manifest({ ...value, version: 1, resources }), needsStorageUpgrade: false };
@@ -56,21 +57,22 @@ export async function rebuildResourceIndexes(files: ForestFiles, resources: Reso
   }
 }
 
+export async function writeResourceMetadata(files: ForestFiles, resource: ResourceRecord) {
+  const path = metadata(resource.kind, resource.resourceId);
+  let additional: object = {};
+  try {
+    const previous = await readJson(files, path);
+    if (previous && typeof previous === "object" && "resourceId" in previous && previous.resourceId === resource.resourceId) {
+      additional = previous;
+    }
+  } catch (error) { if (!missing(error)) throw error; }
+  await writeChanged(files, path, json({ ...additional, version: 1, ...resource, deleted: resource.deleted, sourceContext: resource.sourceContext }));
+}
+
 export async function writeStorageManifest(files: ForestFiles, forest: ForestManifestV1) {
   await Promise.all(kinds.map(kind => files.directory(directory(kind))));
-  async function writeResource(resource: ResourceRecord) {
-    const path = metadata(resource.kind, resource.resourceId);
-    let additional: object = {};
-    try {
-      const previous = await readJson(files, path);
-      if (previous && typeof previous === "object" && "resourceId" in previous && previous.resourceId === resource.resourceId) {
-        additional = previous;
-      }
-    } catch (error) { if (!missing(error)) throw error; }
-    await writeChanged(files, path, json({ ...additional, version: 1, ...resource, deleted: resource.deleted }));
-  }
   for (let first = 0; first < forest.resources.length; first += 8) {
-    const writes = await Promise.allSettled(forest.resources.slice(first, first + 8).map(writeResource));
+    const writes = await Promise.allSettled(forest.resources.slice(first, first + 8).map(resource => writeResourceMetadata(files, resource)));
     for (const write of writes) if (write.status === "rejected") throw write.reason;
   }
   const resources = forest.resources.map(({ resourceId, kind }) => ({ resourceId, kind }));

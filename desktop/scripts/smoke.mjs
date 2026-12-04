@@ -62,7 +62,7 @@ try {
   await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(800,600));
   const phrase = fallback.locator(".wb-text-layer span").filter({hasText: "Keep the source passage in view."}).first();
   await phrase.waitFor();
-  await fallback.getByRole("button", { name: "Ask about source", exact: true }).click({ trial: true });
+  await fallback.getByRole("button", { name: "Ask about this document", exact: true }).click({ trial: true });
   await phrase.scrollIntoViewIfNeeded();
   const readerBar = fallback.locator(".wb-reader-bar:visible");
   const readerBarBefore = await readerBar.boundingBox();
@@ -73,15 +73,15 @@ try {
   await fallback.mouse.up();
   await fallback.locator(".wb-reader-mark.wb-active-mark:visible").first().waitFor();
   assert.deepEqual(await readerBar.boundingBox(), readerBarBefore);
-  assert.equal(await fallback.getByRole("button",{name:"Add note", exact:true}).count(),0);
+  assert.equal(await fallback.getByRole("button",{name:"Add Markdown document", exact:true}).count(),0);
   const passageMenu = await openPassage(fallback);
-  await passageMenu.getByRole("menuitem", { name: "Add note", exact: true }).click();
+  await passageMenu.getByRole("menuitem", { name: "Add Markdown document", exact: true }).click();
   const noteForm = fallback.getByRole("dialog", { name: "Selected passage" });
-  const addNote = noteForm.getByRole("button", { name: "Add note", exact: true });
+  const addNote = noteForm.getByRole("button", { name: "Add Markdown document", exact: true });
   await addNote.click();
-  await noteForm.getByText("Enter a note before saving.", { exact: true }).waitFor();
+  await noteForm.getByText("Enter Markdown content before saving.", { exact: true }).waitFor();
   assert.equal(await fallback.locator("button.wb-reader-mark").count(), 0);
-  await noteForm.getByRole("textbox", { name: "Note or question" }).fill("Revisit this passage.");
+  await noteForm.getByRole("textbox", { name: "Markdown content or question" }).fill("Revisit this passage.");
   await addNote.click();
   await noteForm.waitFor({ state: "hidden" });
   assert.deepEqual(await readerBar.boundingBox(), readerBarBefore);
@@ -221,9 +221,9 @@ try {
     getSelection().removeAllRanges(); getSelection().addRange(range);
   });
   const noteBody = "Compare the north bed after tomorrow's rain.";
-  const noteLabel = "Note · " + noteBody;
+  const noteLabel = "Markdown document · " + noteBody;
   await selectPassage();
-  await annotate(fallback,"Add note",noteBody);
+  await annotate(fallback,"Add Markdown document",noteBody);
   const noteRow = fallback.getByRole("button",{name:noteLabel,exact:true});
   await noteRow.waitFor();
   const readingsFolder = fallback.locator('[data-folder-path="readings"]');
@@ -253,10 +253,10 @@ try {
   }
   await checkHighlight(fallback);
   await noteRow.click();
-  const sourceLink = fallback.getByRole("button", { name: "Go to anchored source", exact: true });
+  const sourceLink = fallback.getByRole("button", { name: "Jump to anchor", exact: true });
   const childNote = fallback.locator(".wb-markdown-panel:visible").filter({ has: sourceLink });
   await childNote.locator(".cm-content").getByText(noteBody, { exact: true }).waitFor();
-  await childNote.getByRole("button", { name: "Go to anchored source", exact: true }).click();
+  await childNote.getByRole("button", { name: "Jump to anchor", exact: true }).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);
   await selectPassage();
   await annotate(fallback,"Explain this",passageQuestion);
@@ -264,7 +264,8 @@ try {
   await fromPreview.locator("article[data-passage-message]").first().waitFor();
   const recordFile = readdirSync(path.join(firstForest,".meta","chat")).find(name=>name.endsWith(".json") && name !== "index.json");
   const record = JSON.parse(readFileSync(path.join(firstForest,".meta","chat",recordFile),"utf8"));
-  const stored = record.parent.anchor.text;
+  assert.ok(!Object.hasOwn(record, "parent"));
+  const stored = record.reference.anchor.text;
   assert.equal(stored.quote,rawPassage);
   assert.equal(stored.visibleQuote,previewPassage);
   assert.equal(stored.from,gardenText.indexOf(rawPassage));
@@ -280,7 +281,7 @@ try {
   const withFocus = text => text.replace(rawPassage, "<focus>" + rawPassage + "</focus>");
   assert.deepEqual(payload.evidence.map(item => item.text), [withFocus(initialSection), withFocus(gardenText)]);
   await closeDesktopPanel(inspector);
-  await fromPreview.getByRole("button",{name:"Jump to anchored source",exact:true}).click();
+  await fromPreview.getByRole("button",{name:"Jump to anchor",exact:true}).click();
   await fallback.waitForFunction(expected => getSelection().toString() === expected, previewPassage);
   await fallback.getByRole("button",{name:"Preview",exact:true}).click();
   console.log("Markdown Preview: saved note, hover, context, note/chat return, visible prompt and provider evidence verified across bold/plain text.");
@@ -306,12 +307,12 @@ try {
   await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
   await moveExplorer(readings, archive);
   await fallback.getByRole("heading", { name: "archive/readings/field-notes.md", exact: true }).waitFor();
-  assert.equal(JSON.parse(readFileSync(path.join(firstForest,".meta","chat",recordFile),"utf8")).parent.anchor.source.relativePath,
+  assert.equal(JSON.parse(readFileSync(path.join(firstForest,".meta","chat",recordFile),"utf8")).reference.anchor.source.relativePath,
     "archive/readings/field-notes.md");
   await moveExplorer(fallback.locator('[data-folder-path="archive/readings"] > summary'), explorer);
   await fallback.getByRole("heading", { name: "readings/field-notes.md", exact: true }).waitFor();
   console.log("Explorer moves retained the open Markdown tab and its anchored chat through file and folder moves.");
-  await fallback.getByRole("button", { name: "Ask about source" }).click();
+  await fallback.getByRole("button", { name: "Ask about this document" }).click();
   const question = "What survives a folder move?";
   const renamed = "Forest portability";
   await fallback.getByRole("textbox", { name: "Question" }).fill(question);
@@ -356,7 +357,7 @@ try {
   await restoredForest.locator('#resume-forest').click();
   await restoredForest.getByRole("heading", { name: "Research A", exact: true }).waitFor();
   await restoredForest.getByRole("navigation",{name:"Research forest"}).getByRole("button",{name:passageQuestion,exact:true}).click();
-  await restoredForest.getByRole("tabpanel",{name:passageQuestion,exact:true}).getByRole("button",{name:"Jump to anchored source",exact:true}).click();
+  await restoredForest.getByRole("tabpanel",{name:passageQuestion,exact:true}).getByRole("button",{name:"Jump to anchor",exact:true}).click();
   await restoredForest.waitForFunction(expected => getSelection().toString() === expected,rawPassage);
   await restoredForest.getByRole("button",{name:"Preview",exact:true}).click();
   await checkHighlight(restoredForest);
@@ -373,7 +374,7 @@ try {
   await previewToggle.click();
   assert.equal(await markdown.getByRole("button", { name: "Close second view" }).count(), 0);
   assert.equal(await markdown.getByRole("button", { name: "Suggest", exact: true }).count(), 0);
-  assert.match(await markdown.getByRole("status").innerText(), /add a note or ask a question/i);
+  assert.match(await markdown.getByRole("status").innerText(), /add a Markdown document or ask a question/i);
   assert.doesNotMatch(await markdown.getByRole("status").innerText(), /add a task|Ctrl\+Shift\+Enter/i);
   await previewToggle.click();
   await markdown.getByRole("button", { name: "Close second view" }).waitFor();

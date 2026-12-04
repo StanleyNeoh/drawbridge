@@ -108,7 +108,7 @@ export function createMarkdownPanel(
   panel.setAttribute("aria-label", node.title);
   const toolbar = element("header", "wb-panel-bar");
   const actions = element("div", "wb-actions");
-  actions.append(button("Source chat", () => openNode(node.link.target)));
+  actions.append(button("Open conversation", () => openNode(node.link.target)));
   toolbar.append(element("h2", "wb-bar-title", node.id), actions);
   const source = element("pre", "wb-markdown-source");
   source.append(element("code", undefined, markdown.trimEnd()));
@@ -139,7 +139,7 @@ export function createChatPanel(
   branch.setAttribute("aria-label", "Related research");
   for (const related of nodeById.values()) {
     if (related.kind === "pdf" || related.link.target !== node.id) continue;
-    const label = related.kind === "chat" ? "Open branch" : "Open cheatsheet";
+    const label = related.kind === "chat" ? "Open branch conversation" : "Open cheat sheet";
     branch.append(button(label, () => openNode(related.id)));
   }
 

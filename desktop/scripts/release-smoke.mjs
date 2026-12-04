@@ -50,11 +50,11 @@ async function submit(question) {
 }
 async function visitNote(text) {
   const explorer = page.getByRole("navigation", { name: "Research forest" });
-  await explorer.getByRole("button", { name: "Note · " + text, exact: true }).click();
-  const returnToSource = page.getByRole("button", { name: "Go to anchored source", exact: true });
+  await explorer.getByRole("button", { name: "Markdown document · " + text, exact: true }).click();
+  const returnToSource = page.getByRole("button", { name: "Jump to anchor", exact: true });
   const note = page.locator(".wb-markdown-panel:visible").filter({ has: returnToSource });
   await note.locator(".cm-content").getByText(text, { exact: true }).waitFor();
-  await note.getByRole("button", { name: "Go to anchored source", exact: true }).click();
+  await note.getByRole("button", { name: "Jump to anchor", exact: true }).click();
 }
 try {
   await mkdir(forest);
@@ -65,9 +65,9 @@ try {
   await button(paper).click();
   const run = page.locator(".wb-text-layer:visible span").filter({ hasText: /attention mechanisms/i }).first();
   await run.waitFor();
-  await button("Ask about source").click({ trial: true });
+  await button("Ask about this document").click({ trial: true });
   await select(run, "attention mechanisms");
-  await annotate(page, "Add note", paperNote);
+  await annotate(page, "Add Markdown document", paperNote);
   await select(run, "attention mechanisms");
   await annotate(page, "Explain this", "What mechanism does the paper use?");
   const answer = page.locator(".wb-chat-panel:visible article[data-passage-message]").filter({ hasText: /Mock response/ }).first();
@@ -76,7 +76,7 @@ try {
   await annotate(page,"Explain this","What should the cheatsheet cover?");
   await page.locator(".wb-chat-panel:visible").getByText(/Mock response to.*cheatsheet/).first().waitFor();
   await submit("/rasterise Attention summary as " + sheet);
-  await button("Open cheatsheet").click();
+  await button("Open cheat sheet").click();
   await page.getByRole("heading", { name: sheet, exact: true }).waitFor();
   const doc = page.locator(".wb-markdown-panel:visible");
   const editor = doc.getByRole("textbox", { name: "Markdown editor", exact: true });
@@ -84,7 +84,7 @@ try {
   const taskMenuItem = doc.getByRole("menuitem", { name: "Add task", exact: true });
   await editor.press("Shift+F10");
   const passage = page.getByRole("menu",{name:"Selected passage"});
-  assert.equal(await passage.getByRole("menuitem", { name: "Add note" }).evaluate(item=>item===document.activeElement),true);
+  assert.equal(await passage.getByRole("menuitem", { name: "Add Markdown document" }).evaluate(item=>item===document.activeElement),true);
   await page.keyboard.press("ArrowDown");
   assert.equal(await passage.getByRole("menuitem", { name: "Explain this" }).evaluate(item=>item===document.activeElement),true);
   await page.keyboard.press("Escape");
@@ -92,10 +92,10 @@ try {
   await firstLine.click({ button: "right", position: { x: 24, y: 6 } });
   await taskMenuItem.click();
   assert.equal(await doc.locator(".md-context blockquote").textContent(), "# Attention summary");
-  await doc.getByRole("textbox", { name: "Edit request" }).fill('Replace "Attention summary" with "Attention notes" and replace "Saved source" with "Original paper".');
+  await doc.getByRole("textbox", { name: "Edit request" }).fill('Replace "Attention summary" with "Attention notes" and replace "Conversation summary (unverified)" with "Conversation recap".');
   await doc.getByRole("button", { name: "Send", exact: true }).click();
   await doc.getByRole("status").getByText(/Suggested edits in Passage 1 and Passage 2/).waitFor();
-  await doc.getByRole("textbox", { name: "Refine the edits" }).fill('Replace "Attention summary" with "Research notes" and replace "Saved source" with "Paper excerpt".');
+  await doc.getByRole("textbox", { name: "Refine the edits" }).fill('Replace "Attention summary" with "Research notes" and replace "Conversation summary (unverified)" with "Research recap".');
   await doc.getByRole("button", { name: "Refine", exact: true }).click();
   await doc.getByText("Research notes", { exact: true }).waitFor();
   await doc.getByRole("button", { name: "Accept edit to Passage 1" }).click();
@@ -103,7 +103,7 @@ try {
   assert.match(await firstLine.textContent(), /^# Research notes$/);
   await editor.press("Control+z");
   assert.match(await firstLine.textContent(), /^# Attention summary$/);
-  await editor.getByText("Saved source", { exact: true }).scrollIntoViewIfNeeded();
+  await editor.getByText("Conversation summary (unverified)", { exact: true }).scrollIntoViewIfNeeded();
   await editor.getByRole("button", { name: "Accept edit to Passage 2" }).waitFor();
   // Exercise Windows profile encryption and cancellation without contacting an external server.
   await button("Settings").click();
@@ -135,13 +135,13 @@ try {
   await button("Save model").click();
   await page.getByText("Local mock is active.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  await doc.getByRole("textbox", { name: "Refine the edits" }).fill('Replace "Attention summary" with "Research notes" and replace "Saved source" with "Paper excerpt".');
+  await doc.getByRole("textbox", { name: "Refine the edits" }).fill('Replace "Attention summary" with "Research notes" and replace "Conversation summary (unverified)" with "Research recap".');
   await doc.getByRole("button", { name: "Refine", exact: true }).click();
   await editor.press("Control+Home");
   await editor.getByRole("button", { name: "Accept edit to Passage 1" }).click();
   await doc.getByRole("status").getByText(/Accepted the edit to Passage 1/).waitFor();
   assert.match(await firstLine.textContent(), /^# Research notes$/);
-  await doc.getByRole("button", { name: /Source chat/ }).click();
+  await doc.getByRole("button", { name: /Open conversation/ }).click();
   await button(sheet).click();
   await editor.press("Control+Home");
   const heading = "# Research notes";
@@ -154,7 +154,7 @@ try {
   await button(scanFile).click();
   const reader = page.getByRole("region", { name: scanFile, exact: true });
   const chart = await selectScannedChart(page, reader);
-  await annotate(page, "Add note", scanNote, chart);
+  await annotate(page, "Add Markdown document", scanNote, chart);
   await annotate(page, "Explain this", scanQuestion, chart);
   const scanChat = page.getByRole("tabpanel", { name: scanQuestion, exact: true });
   await scanChat.getByText(/mock model cannot interpret the selected page image/i).waitFor();
@@ -186,7 +186,8 @@ try {
   assert.deepEqual(manifest.settings.pageWindow, { before: 0, after: 1 });
   const savedCheatsheet = await readFile(path.join(moved, sheet), "utf8");
   assert.match(savedCheatsheet, /^# Research notes/);
-  assert.match(savedCheatsheet, /^## Saved source$/m);
+  assert.match(savedCheatsheet, /^## Conversation summary \(unverified\)$/m);
+  assert.doesNotMatch(savedCheatsheet, /^## Saved source$/m);
   await launch("Second clean profile"); await choose(moved);
   assert.deepEqual(await page.evaluate(() => window.drawbridge.getModel()), { model: "mock", hasKey: false });
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
@@ -218,13 +219,13 @@ try {
     console.log("Exported the public-fixture forest for the second-machine check to " + transfer);
   }
   await button(sheet).click();
-  await page.getByRole("button", { name: /Source chat/ }).click();
+  await page.getByRole("button", { name: /Open conversation/ }).click();
   await page.locator(".wb-chat-panel:visible").getByText(/Mock response to.*cheatsheet/).first().waitFor();
   await page.getByRole("tabpanel", { name: "What should the cheatsheet cover?", exact: true })
-    .getByRole("button", { name: "Jump to anchored source", exact: true }).click();
+    .getByRole("button", { name: "Jump to anchor", exact: true }).click();
   await page.waitForFunction(() => getSelection()?.toString() === "Mock response");
   await page.getByRole("tabpanel", { name: "What mechanism does the paper use?", exact: true })
-    .getByRole("button", { name: "Jump to anchored source", exact: true }).click();
+    .getByRole("button", { name: "Jump to anchor", exact: true }).click();
   await page.locator(".wb-reader-mark.wb-active-mark:visible").first().waitFor();
   const second = await _electron.launch({ executablePath, args: ["--drawbridge-hidden", "--user-data-dir=" + path.join(scratch, "Concurrent profile")], env });
   try {

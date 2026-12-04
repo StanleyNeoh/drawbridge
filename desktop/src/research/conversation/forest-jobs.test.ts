@@ -60,7 +60,7 @@ test("the first question labels new chats until model generation settles, with i
   });
 });
 
-test("saved conversation root defaults select the anchored message and explicit root overrides win", async () => {
+test("branches inherit forest defaults and use migrated parent conversation settings", async () => {
   await withForest(async (store, dir) => {
     const requests: ChatProviderRequest[] = [];
     const mock = new MockProvider(0);
@@ -87,9 +87,14 @@ test("saved conversation root defaults select the anchored message and explicit 
     expect(requests[1].messages.map(({ role }) => role)).toEqual(["assistant", "user"]);
     expect(requests[1].messages[0].text).toContain("<focus>" + quote + "</focus>");
     expect(requests[1].research?.tools).not.toContain("web_search");
-    await reopened.updateResearchSettings(root.treeId, { sourceContext: { kind: "chat", mode: "full-history" } });
-    await continued.ask(target, "Explicit override");
-    await idle(continued);
+    const libraryEntry = await reopened.readTree(root.treeId);
+    await reopened.saveTree({ ...libraryEntry, overrides: { sourceContext: { kind: "chat", mode: "full-history" } } });
+    const migrated = await ForestStore.open(dir);
+    expect((await migrated.readChat(root.id)).sourceContext).toEqual({ kind: "chat", mode: "full-history" });
+    expect((await migrated.readTree(root.treeId)).overrides.sourceContext).toBeUndefined();
+    const migratedJobs = new ForestJobs(migrated, provider);
+    await migratedJobs.ask(target, "Explicit override");
+    await idle(migratedJobs);
     expect(requests[2].messages.map(({ role }) => role)).toEqual(["user", "assistant", "user"]);
     expect(requests[2].messages[0].text).toBe("Earlier context");
   });
@@ -164,41 +169,45 @@ test("question is durable before dispatch and a canceled provider cannot overwri
   });
 });
 
-test("a nested branch sends only its ancestor transcript and original source passage", async () => {
+test("a nested branch sends only its immediate parent's transcript through the anchor", async () => {
   await withForest(async (store, dir) => {
     const nested = await store.readChat("30000000-0000-4000-8000-000000000003");
-    if (nested.parent?.kind !== "branch") throw new Error("Invalid fixture");
+    const anchor = nested.reference?.anchor;
+    if (anchor?.kind !== "chat-text") throw new Error("Invalid fixture");
     const requests: ChatProviderRequest[] = [];
     const mock = new MockProvider(0);
     const jobs = new ForestJobs(store, { propose: mock.propose.bind(mock), answer(request, signal, inspect) {
       requests.push(request);
       return mock.answer(request, signal, inspect);
     } });
-    const receipt = await jobs.ask(nested.parent, nested.turns[0].question.text);
+    const receipt = await jobs.ask({ kind: "branch", anchor }, nested.turns[0].question.text);
     await idle(jobs);
     expect(requests).toHaveLength(1);
-    const sent = branchAnswerFixture.request.messages.map((msg, i, messages) => ({ ...msg,
+    const sent = branchAnswerFixture.request.messages.slice(2).map((msg, i, messages) => ({ ...msg,
       ...(i < messages.length - 1 ? { messageRef: "msg-" + (i + 1) } : {}),
     }));
-    sent[1].text = sent[1].text.replace("A total loss removes the chance to compound.", "<focus>A total loss removes the chance to compound.</focus>");
-    sent[3].text = sent[3].text.replace("wealth is zero", "<focus>wealth is zero</focus>");
+    sent[1].text = sent[1].text.replace("wealth is zero", "<focus>wealth is zero</focus>");
     expect(requests[0].messages).toEqual(sent);
-    expect(requests[0].evidence[0]).toMatchObject({ id: "source-1", kind: "text",
-      text: expect.stringContaining("<focus>Expected log growth compares compounded wealth</focus>") });
+    expect(requests[0].evidence).toEqual([]);
+    expect(requests[0].research?.source).toEqual({ kind: "chat", mode: "full-history" });
     const reopened = await (await ForestStore.open(dir)).readChat(receipt.chatId);
     expect(reopened.treeId).toBe(nested.treeId);
-    expect(reopened.parent).toEqual(nested.parent);
+    expect(reopened.reference).toEqual(nested.reference);
     expect(reopened.turns[0].attempt.requests).toMatchObject([{ provider:"mock", prompt:sent.at(-1)!.text, body:{...requests[0]}, response: expect.any(String) }]);
     await jobs.ask(null, "What about another example?", receipt.chatId);
     await idle(jobs);
     expect(requests[1].messages.slice(0,-2)).toEqual(sent.map((msg, i) => ({ ...msg, messageRef: "msg-" + (i + 1) })));
     expect(requests[1].messages.at(-1)?.text).toBe("What about another example?");
-    // Revoking access removes the source excerpt from subsequent assembled prompts.
-    await store.updateResearchSettings(null, { exclusions:{directories:[], resourceIds:[(await store.readManifest()).resources[0].resourceId]} });
-    await jobs.ask(nested.parent, "Recheck the passage.");
+    expect(requests[1].evidence).toEqual([]);
+    await store.updateConversationSourceContext(anchor.chatId, "selected-message");
+    await jobs.ask({ kind: "branch", anchor }, "Use the immediate parent's override.");
     await idle(jobs);
-    expect(requests[2].messages[0]).toEqual(sent[0]);
-    expect(requests[2].evidence).toEqual([]);
+    expect(requests[2].messages.map(message => message.role)).toEqual(["assistant", "user"]);
+    expect(requests[2].messages[0].text).toContain("<focus>wealth is zero</focus>");
+    await store.updateConversationSourceContext(anchor.chatId, null);
+    await jobs.ask({ kind: "branch", anchor }, "Use the forest default again.");
+    await idle(jobs);
+    expect(requests[3].messages.map(message => message.role)).toEqual(["user", "assistant", "user"]);
   });
 });
 
@@ -217,7 +226,7 @@ test("Markdown preview evidence uses the displayed selection and cites its raw r
     const receipt = await jobs.ask({kind:"source", anchor}, question);
     await idle(jobs);
     const saved = await (await ForestStore.open(dir)).readChat(receipt.chatId);
-    expect(saved.parent?.anchor).toEqual(anchor);
+    expect(saved.reference?.anchor).toEqual(anchor);
     const {attempt} = saved.turns[0];
     const prompt = question;
     const context = document.replace(quote, "<focus>" + quote + "</focus>");

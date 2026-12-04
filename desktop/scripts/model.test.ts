@@ -7,7 +7,7 @@ import type { ChatProviderRequest } from "../src/shared/provider-contracts";
 import { MockProvider } from "../src/providers/mock-provider";
 import { parseDocumentRevision, type ChatRequestSnapshot } from "../src/shared/forest-contracts";
 import type { ResearchResponse } from "../src/research/prompts/research-reply";
-import { enabledTools, nodeDefinitions, type RootSourceContext } from "../src/shared/nodes";
+import { enabledTools, nodeDefinitions, type NodeSourceContext } from "../src/shared/nodes";
 
 test("live transport restricts destinations, separates credentials, and validates structured replies", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-"));
@@ -261,7 +261,7 @@ test("node prompts carry effective scope and omit disabled tools across provider
   try {
     settings.configure("deepseek-flash", "test");
     const signal = new AbortController().signal;
-    const requestFor = (context: RootSourceContext): ChatProviderRequest => ({
+    const requestFor = (context: NodeSourceContext): ChatProviderRequest => ({
       messages: [{ role: "user", text: "Explain this." }],
       evidence: [],
       research: { kind: context.kind, source: nodeDefinitions[context.kind].sourceContext.resolve(context, undefined),
@@ -275,12 +275,12 @@ test("node prompts carry effective scope and omit disabled tools across provider
     expect(await settings.provider.answer(pdf, signal)).toEqual({ status: "failed", code: "unavailable" });
     const markdown = requestFor({ kind: "markdown", mode: "whole-file" });
     expect(await settings.provider.answerHosted!(markdown, signal)).toMatchObject({ status: "completed" });
-    expect(wire!.messages[0].content).toContain("Markdown file as root context");
+    expect(wire!.messages[0].content).toContain("Markdown document as source context");
     expect(wire!.messages[0].content).toContain("expand_source_context");
     const chat = requestFor({ kind: "chat", mode: "selected-message" });
     expect(await settings.provider.answerHosted!(chat, signal)).toMatchObject({ status: "completed" });
     const instructions = wire!.messages[0].content;
-    expect(instructions).toContain("selected chat bubble");
+    expect(instructions).toContain("selected message from the parent conversation");
     expect(await settings.provider.answerHosted!({ ...chat, hostedHistory: [{ endpoint: "chat/completions",
       items: [{ role: "assistant", content: "Prior context expansion." }] }] }, signal)).toMatchObject({ status: "completed" });
     expect(wire!.messages[0].content).toBe(instructions);

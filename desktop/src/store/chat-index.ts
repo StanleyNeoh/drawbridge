@@ -3,18 +3,20 @@ import { summarizeChat, type ChatSummary } from "../shared/chat-summary";
 import { parseUuid, type ChatRecordV1, type ForestManifestV1 } from "../shared/forest-contracts";
 import { ForestFiles, missing } from "./files";
 import { chatDirectory, chatIndexFilename } from "./layout";
+import { chat, normalizeChat } from "./records";
 
 const indexPath = `${chatDirectory}/${chatIndexFilename}`;
 const recordPath = (id: string) => `${chatDirectory}/${id}.json`;
 type Entry = { stamp: string; summary: ChatSummary | null };
 type Index = { version: 1; roots: string; entries: Record<string, Entry> };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const rootsOf = (forest: ForestManifestV1) => hash(forest.trees.map(({ id, root }) => [id, root.kind === "chat" ? root.chatId : root.resourceId]));
+const rootsOf = (forest: ForestManifestV1) => hash(["reference-only", forest.trees.map(({ id, root }) =>
+  [id, root.kind, root.kind === "chat" ? root.chatId : root.resourceId])]);
 
 export class ChatIndex {
   private cache?: Index;
 
-  constructor(private files: ForestFiles, private readChat: (id: string) => Promise<ChatRecordV1>) {}
+  constructor(private files: ForestFiles, private readChat: (id: string) => Promise<ReturnType<typeof chat>>) {}
 
   private async stamp(id: string) {
     try {
@@ -55,15 +57,21 @@ export class ChatIndex {
     let changed = saved?.roots !== roots || Object.keys(previous).length !== ids.length;
     const summaries: ChatSummary[] = [];
     for (const id of ids) {
-      const stamp = await this.stamp(id);
+      let stamp = await this.stamp(id);
       if (stamp === undefined) { changed = true; continue; }
       let entry = previous[id];
       if (entry?.stamp !== stamp) {
         let summary: ChatSummary | null = null;
-        try {
-          const record = await this.readChat(id);
-          summary = summarizeChat(record, treeRoots.get(record.treeId));
-        } catch { /* Keep unreadable transcripts independent of their healthy siblings. */ }
+        const record = await this.readChat(id).catch(() => null);
+        if (record) {
+          const root = treeRoots.get(record.treeId);
+          const migrated = normalizeChat(record, root);
+          if (migrated !== record) {
+            await this.files.write(recordPath(id), JSON.stringify(migrated, null, 2) + "\n");
+            stamp = (await this.stamp(id)) ?? stamp;
+          }
+          summary = summarizeChat(migrated);
+        }
         entry = { stamp, summary };
         changed = true;
       }
@@ -82,7 +90,6 @@ export class ChatIndex {
     if (!index || index.roots !== roots) { await this.list(forest); return; }
     const stamp = await this.stamp(chat.id);
     if (!stamp) return;
-    const root = forest.trees.find(tree => tree.id === chat.treeId)?.root;
-    await this.save({ ...index, entries: { ...index.entries, [chat.id]: { stamp, summary: summarizeChat(chat, root) } } });
+    await this.save({ ...index, entries: { ...index.entries, [chat.id]: { stamp, summary: summarizeChat(chat) } } });
   }
 }

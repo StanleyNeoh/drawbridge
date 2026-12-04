@@ -29,13 +29,6 @@ export function eligible(resource: ResourceRecord, settings: ReturnType<typeof p
   return !settings.excludedIds.includes(resource.resourceId) && !settings.exclusions.some(dir => path === dir.toLowerCase() || path.startsWith(dir.toLowerCase() + "/"));
 }
 
-export function mayUseFile(file: ResourceRecord, forest: ForestManifestV1, tree: TreeRecordV1) {
-  const settings = policy(forest.settings, tree);
-  return eligible(file, settings) && (tree.root.kind !== "chat" && tree.root.resourceId === file.resourceId ||
-    settings.otherResources === "allow" || settings.otherResources === "ask" &&
-    tree.carriedApproval?.resourceIds.includes(file.resourceId) === true);
-}
-
 export { focused } from "./ranges";
 export const maximumContextItems = 24;
 

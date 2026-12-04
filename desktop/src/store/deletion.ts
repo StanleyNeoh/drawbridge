@@ -23,10 +23,12 @@ export function deletionPlan(target: DeletionTarget | { kind: "pdf-file"; id: st
   const deleted = new Set<string>();
   const children = new Map<string, string[]>();
   for (const chat of chats) {
-    if ((target.kind === "conversation" && target.id === chat.id) || (chat.parent && locationKey(chat.parent.anchor) === key) ||
-      (target.kind === "pdf-file" && chat.parent?.kind === "source" && chat.parent.anchor.source.resourceId === target.id)) deleted.add(chat.id);
-    if (chat.parent?.kind === "branch") {
-      const id = chat.parent.anchor.chatId;
+    const { reference } = chat;
+    const anchor = reference?.anchor;
+    if ((target.kind === "conversation" && target.id === chat.id) || (anchor && locationKey(anchor) === key) ||
+      (target.kind === "pdf-file" && anchor && reference?.parent.kind === "pdf" && reference.parent.id === target.id)) deleted.add(chat.id);
+    if (reference?.parent.kind === "chat") {
+      const id = reference.parent.id;
       if (!children.has(id)) children.set(id, []);
       children.get(id)!.push(chat.id);
     }

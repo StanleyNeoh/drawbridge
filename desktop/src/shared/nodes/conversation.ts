@@ -1,4 +1,13 @@
-import type { NodeDefinition } from "./types";
+import type { ConversationContextMode, NodeDefinition } from "./types";
+
+export const conversationContextLabels = {
+  "selected-message": "Current bubble",
+  "full-history": "Chat history",
+} satisfies Record<ConversationContextMode, string>;
+
+export function isConversationContextMode(mode: unknown): mode is ConversationContextMode {
+  return typeof mode === "string" && Object.hasOwn(conversationContextLabels, mode);
+}
 
 export const conversation: NodeDefinition = {
   label: "Conversation",
@@ -10,8 +19,8 @@ export const conversation: NodeDefinition = {
     instructions(context) {
       if (context.kind !== "chat") throw new Error("Expected conversation source context");
       return context.mode === "selected-message"
-        ? "Use the selected chat bubble as the root branch context. Its role and focus marker are preserved."
-        : "Use the supplied conversation history and preserve the role of the focused message. Ancestor conversations end at their branch point.";
+        ? "Use the selected message from the parent conversation as context. Its role and focus marker are preserved."
+        : "Use the supplied conversation history. Parent conversation history ends at the anchor when one is present.";
     },
   },
 };

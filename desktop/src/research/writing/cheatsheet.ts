@@ -23,5 +23,5 @@ export function cheatsheetContent(title: string, markdown: string, chatId: UUID)
   const heading = "# " + title.replace(/\s+/g, " ").trim();
   const body = markdown.trimEnd();
   const prefix = body.startsWith(heading + "\n") || body === heading ? "" : heading + "\n\n";
-  return prefix + body + "\n\n[Source conversation](" + chatLink(chatId) + ")\n";
+  return prefix + body + "\n\n[Open conversation](" + chatLink(chatId) + ")\n";
 }

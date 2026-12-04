@@ -67,7 +67,7 @@ async function verifyPdfWheel(page) {
   const pageNumber = reader.getByLabel("Page number", { exact: true });
   const mode = reader.getByLabel("Mouse wheel behavior", { exact: true });
   const scroll = reader.locator(".wb-reader-scroll");
-  const ready = () => reader.locator('button[aria-label="Ask about source"]:enabled').waitFor();
+  const ready = () => reader.locator('button[aria-label="Ask about this document"]:enabled').waitFor();
   const sheet = number => reader.locator(`[data-pdf-page="${number}"]`);
   async function current(number) {
     await page.waitForFunction(n => document.querySelector('[aria-label="papers/mixed-scan.pdf"] [aria-label="Page number"]').value === n, String(number));
@@ -199,6 +199,17 @@ async function verifyRootContext(page) {
   assert.deepEqual(updated.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
   const selectedQuestion = await page.evaluate(async ({ sessionId, chat }) =>
     (await window.drawbridge.readChat(sessionId, chat)).turns[1].question, seeded);
+  await button(page.getByRole("navigation", { name: "Research forest" }), "mixed-scan.pdf").click();
+  const reader = page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true });
+  await button(reader, "PDF source context").click();
+  const rangeDialog = page.getByRole("dialog", { name: "PDF source context", exact: true });
+  await rangeDialog.getByRole("spinbutton", { name: "Last page" }).fill("1");
+  await button(rangeDialog, "Save page range").click();
+  await rangeDialog.waitFor({ state: "hidden" });
+  await page.evaluate(({ sessionId, pdf, chat }) => window.drawbridge.ask(sessionId, pdf, "Read just the saved PDF range", chat), seeded);
+  const restricted = await completed(seeded.chat);
+  assert.deepEqual(restricted.requests[0].body.research.source, { kind: "pdf", from: 1, to: 1 });
+  assert.deepEqual(restricted.evidence.skipped, []);
   const quote = selectedQuestion.text;
   const branchFromQuestion = question => page.evaluate(async ({ seeded, selectedQuestion, question }) => {
     const { sessionId, chat } = seeded;
@@ -206,24 +217,27 @@ async function verifyRootContext(page) {
     return window.drawbridge.askTarget(sessionId, { kind: "branch", anchor: { version: 1, kind: "chat-text", chatId: chat,
       messageId: selectedQuestion.id, revision: selectedQuestion.revision, text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } }, question);
   }, { seeded, selectedQuestion, question });
-  const branchReceipt = await branchFromQuestion("Check PDF pages in the current-bubble branch");
+  const branchReceipt = await branchFromQuestion("Check parent context in the current-bubble branch");
   const branch = await completed(branchReceipt.chatId);
-  assert.deepEqual(branch.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
+  assert.deepEqual(branch.evidence.skipped, []);
+  assert.deepEqual(branch.requests[0].body.evidence, []);
   assert.deepEqual(branch.requests[0].body.messages.map(message => message.role), ["user", "user"]);
   assert.ok(branch.requests[0].body.messages[0].text.startsWith(`<focus>${quote}</focus>`));
-  await button(page, "Settings").click();
-  await button(settings, "Conversation").click();
-  await mode.selectOption("full-history");
-  await button(fields, "Save source context").click();
-  await fields.getByText("Source context saved.", { exact: true }).waitFor();
-  const historyReceipt = await branchFromQuestion("Check PDF pages in the chat-history branch");
+  await button(page.getByRole("navigation", { name: "Research forest" }), "Check the initial PDF page").click();
+  const parent = page.getByRole("tabpanel", { name: "Check the initial PDF page", exact: true });
+  await button(parent, "Conversation source context").click();
+  const conversationDialog = page.getByRole("dialog", { name: "Conversation source context", exact: true });
+  const branchContext = conversationDialog.getByRole("combobox", { name: "Context for branches" });
+  assert.equal(await branchContext.inputValue(), "");
+  await branchContext.selectOption("full-history");
+  await button(conversationDialog, "Save source context").click();
+  await conversationDialog.waitFor({ state: "hidden" });
+  const historyReceipt = await branchFromQuestion("Check parent context in the chat-history branch");
   const history = await completed(historyReceipt.chatId);
-  assert.deepEqual(history.evidence.skipped, ["papers/mixed-scan.pdf p. 2 (no text layer)"]);
+  assert.deepEqual(history.evidence.skipped, []);
+  assert.deepEqual(history.requests[0].body.evidence, []);
   assert.deepEqual(history.requests[0].body.messages.map(message => message.role), ["user", "assistant", "user", "user"]);
   assert.equal(history.requests[0].body.messages[0].text, "Check the initial PDF page");
-  await mode.selectOption("selected-message");
-  await button(fields, "Save source context").click();
-  await fields.getByText("Source context saved.", { exact: true }).waitFor();
   const markdownChat = await page.evaluate(({ sessionId, markdown }) => window.drawbridge.ask(sessionId, markdown, "Check the whole Markdown file"), seeded);
   const markdown = await completed(markdownChat.chatId);
   const { content } = await page.evaluate(({ sessionId, markdown }) => window.drawbridge.readResource(sessionId, markdown), seeded);
@@ -355,7 +369,7 @@ async function verifyIconTooltips(page) {
 async function verifyRegionContext(page, scan) {
   await page.keyboard.press("Shift+F10");
   const menu = page.getByRole("menu", { name: "Selected passage" });
-  assert.equal(await menu.getByRole("menuitem", { name: "Add note" }).evaluate(node => node === document.activeElement), true);
+  assert.equal(await menu.getByRole("menuitem", { name: "Add Markdown document" }).evaluate(node => node === document.activeElement), true);
   await page.keyboard.press("ArrowDown");
   assert.equal(await menu.getByRole("menuitem", { name: "Explain this" }).evaluate(node => node === document.activeElement), true);
   await page.keyboard.press("Escape");
@@ -638,9 +652,10 @@ function seedPdfDeletion() {
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   manifest.resources.push(source);
   writeFileSync(manifestPath, JSON.stringify(manifest));
-  const chatFolder = path.join(folder, ".chats");
-  const affected = readdirSync(chatFolder).sort().slice(0, 4).map((name, index) => {
-    const file = path.join(chatFolder, name);
+  const legacyChatFolder = path.join(folder, ".chats");
+  const chatFolder = path.join(folder, ".meta", "chat");
+  const affected = readdirSync(legacyChatFolder).sort().slice(0, 4).map((name, index) => {
+    const file = path.join(legacyChatFolder, name);
     const record = JSON.parse(readFileSync(file, "utf8"));
     if (index === 0 || index === 3) {
       const from = index * 4;
@@ -649,7 +664,7 @@ function seedPdfDeletion() {
     }
     record.label = `PDF deletion fixture ${index + 1}`;
     writeFileSync(file, JSON.stringify(record));
-    return { file, title: record.label };
+    return { file: path.join(chatFolder, name), title: record.label };
   });
   return { pdfPath, affected, chatFolder };
 }
@@ -682,6 +697,10 @@ try {
     await preview();
     await button(deleteDialog, "Cancel").click();
     assert.ok(existsSync(pdfPath) && affected.every(chat => existsSync(chat.file)));
+    for (const { file } of affected) {
+      const chat = JSON.parse(readFileSync(file, "utf8"));
+      assert.ok(chat.reference?.anchor && !Object.hasOwn(chat, "parent"));
+    }
     await preview();
     await button(deleteDialog, "Delete file").click();
     await pdfItem.waitFor({ state: "detached" });
@@ -692,7 +711,7 @@ try {
     const reopened = page.getByRole("navigation", { name: "Research forest" });
     await reopened.waitFor();
     for (const title of ["two-columns.pdf", ...affected.map(chat => chat.title)]) assert.equal(await button(reopened, title).count(), 0);
-    assert.equal(readdirSync(chatFolder).length, 1);
+    assert.equal(readdirSync(chatFolder).filter(name => name !== "index.json").length, 1);
     assert.deepEqual(errors, []);
     console.log("PDF deletion preview, cancellation, anchored conversations, and reopening passed.",
       await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })));
@@ -795,6 +814,30 @@ try {
     assert.equal(await page.getByRole("spinbutton", { name: "Pages after", exact: true }).inputValue(), "1");
     await button(nav, "Conversation").click();
     assert.equal(await page.getByRole("combobox", { name: "Conversation context", exact: true }).inputValue(), "selected-message");
+    await page.getByRole("tab", { name: "Settings", exact: true }).press("Delete");
+    await button(page.getByRole("navigation", { name: "Research forest" }), "Check the initial PDF page").click();
+    const parent = page.getByRole("tabpanel", { name: "Check the initial PDF page", exact: true });
+    await button(parent, "Conversation source context").click();
+    const conversationDialog = page.getByRole("dialog", { name: "Conversation source context", exact: true });
+    const branchContext = conversationDialog.getByRole("combobox", { name: "Context for branches" });
+    assert.equal(await branchContext.inputValue(), "full-history");
+    await branchContext.selectOption("");
+    await button(conversationDialog, "Save source context").click();
+    await conversationDialog.waitFor({ state: "hidden" });
+    await button(parent, "Conversation source context").click();
+    assert.equal(await branchContext.inputValue(), "");
+    await button(conversationDialog, "Cancel").click();
+    await button(page.getByRole("navigation", { name: "Research forest" }), "mixed-scan.pdf").click();
+    await button(page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true }), "PDF source context").click();
+    const rangeDialog = page.getByRole("dialog", { name: "PDF source context", exact: true });
+    assert.equal(await rangeDialog.getByRole("spinbutton", { name: "Last page" }).inputValue(), "1");
+    await button(rangeDialog, "Use forest defaults").click();
+    await rangeDialog.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(async () => {
+      const { sessionId, forest } = await window.drawbridge.restoreForest();
+      const file = forest.resources.find(entry => entry.relativePath === "papers/mixed-scan.pdf");
+      return (await window.drawbridge.readResource(sessionId, file.resourceId)).resource.sourceContext;
+    }), undefined);
     console.log("PDF page settings, whole Markdown documents, both conversation scopes, and settings persistence passed.");
   } else if (process.argv.includes("--explorer-panel")) {
     await verifyExplorerPanel(page);
@@ -852,7 +895,7 @@ try {
     await verifyDocumentation(page);
     console.log("Documentation opened from Home and the workbench. Every tool page matched across browsing, search, and its Settings information button. Views reused the window and docking preserved its page.");
   } else if (process.argv.includes("--icon-tooltips")) {
-    await button(page, "Ask about source").waitFor();
+    await button(page, "Ask about this document").waitFor();
     await verifyIconTooltips(page);
     console.log("Icon tooltip hover, keyboard focus, toggle labels, and modal controls passed.");
   } else if (process.argv.includes("--region-menu")) {
@@ -860,8 +903,8 @@ try {
     const scan = page.getByRole("region", { name: "papers/mixed-scan.pdf", exact: true });
     const chart = await selectScannedChart(page, scan);
     await verifyRegionContext(page, scan);
-    await annotate(page, "Add note", "Chart region", chart);
-    await button(page, "Note · Chart region").waitFor();
+    await annotate(page, "Add Markdown document", "Chart region", chart);
+    await button(page, "Markdown document · Chart region").waitFor();
     console.log("PDF image region: keyboard menu, vertical navigation, focus restoration, and retained region passed.");
   } else if(process.argv.includes("--focus")) {
     await page.getByRole("region",{name:"papers/two-columns.pdf"}).waitFor(); await verifyBackground(page);
@@ -870,11 +913,11 @@ try {
   const layer = page.locator(".wb-text-layer:visible");
   const firstRun = layer.locator("span").filter({hasText:/\S/}).first();
   await firstRun.waitFor();
-  await button(page, "Ask about source").click({ trial: true });
+  await button(page, "Ask about this document").click({ trial: true });
   const repeated = layer.locator("span").filter({hasText:"Keep the source passage in view."});
   assert.equal(await repeated.count(),2);
   const quote = await selectText(repeated.last(), 0, 32);
-  await annotate(page,"Add note","Return to this exact passage.");
+  await annotate(page,"Add Markdown document","Return to this exact passage.");
   const noteMarker = page.locator("button.wb-reader-mark:visible").first();
   await noteMarker.hover();
   await page.getByRole("tooltip").filter({hasText:"Return to this exact passage."}).waitFor();
@@ -891,11 +934,11 @@ try {
   const branchPane=page.getByRole("tabpanel",{name:"The branch",exact:true});
   await branchPane.waitFor();
   assert.deepEqual(await branchPane.locator(".wb-conversation-actions button:visible").evaluateAll(buttons =>
-    buttons.map(button => button.getAttribute("aria-label"))), ["Jump to anchored source", "Debug", "Bookmark conversation", "Rename conversation"]);
+    buttons.map(button => button.getAttribute("aria-label"))), ["Jump to anchor", "Debug", "Bookmark conversation", "Rename conversation", "Conversation source context"]);
   await branchPane.locator("summary").filter({hasText:"Ancestor path"}).click();
   await button(branchPane,"This PDF passage").waitFor();
   assert.equal(await branchPane.locator(".wb-conversation-label").evaluate(node => node.tagName), "SPAN");
-  const sourceIcon = await button(branchPane,"Jump to anchored source").locator("path").getAttribute("d");
+  const sourceIcon = await button(branchPane,"Jump to anchor").locator("path").getAttribute("d");
   const detachIcon = await button(panelGroup(branchPane),"Detach panel").locator("path").getAttribute("d");
   assert.ok(sourceIcon && detachIcon && sourceIcon !== detachIcon);
   await button(branchPane,"Rename conversation").click();
@@ -905,9 +948,9 @@ try {
   const renamedBranch=page.getByRole("tabpanel",{name:"Follow-up branch",exact:true});
   await button(renamedBranch,"Bookmark conversation").click();
   await button(renamedBranch,"Bookmark conversation").and(page.locator('[aria-pressed="true"]')).waitFor();
-  await button(renamedBranch,"Jump to anchored source").click();
+  await button(renamedBranch,"Jump to anchor").click();
   assert.equal(await page.evaluate(() => getSelection().toString()),answerQuote);
-  await button(page.getByRole("tabpanel",{name:"This PDF passage",exact:true}),"Jump to anchored source").click();
+  await button(page.getByRole("tabpanel",{name:"This PDF passage",exact:true}),"Jump to anchor").click();
   await page.locator(".wb-reader-mark.wb-active-mark:visible").first().waitFor();
   await button(page,"Bookmark page").click();
   await page.getByLabel("Zoom", { exact:true }).selectOption("2");
@@ -944,15 +987,15 @@ try {
   const scan=page.getByRole("region",{name:"papers/mixed-scan.pdf",exact:true});
   const chart = await selectScannedChart(page, scan);
   await verifyRegionContext(page, scan);
-  await annotate(page,"Add note","Chart and median equation.", chart);
-  await button(scan,"Ask about source").click();
-  await page.getByRole("tabpanel",{name:"Source chat",exact:true}).waitFor();
+  await annotate(page,"Add Markdown document","Chart and median equation.", chart);
+  await button(scan,"Ask about this document").click();
+  await page.getByRole("tabpanel",{name:"Unanchored conversation",exact:true}).waitFor();
   await send(page,"Describe this scanned detail");
   await page.getByText(/mock model cannot interpret the selected page image/i).waitFor();
   assert.ok(readdirSync(folder,{recursive:true}).some(file => file.endsWith(".png")));
   const explorer = page.getByRole("navigation",{name:"Research forest"});
-  await button(explorer,"Note · Return to this exact passage.").click();
-  const sourceLink = button(page, "Go to anchored source");
+  await button(explorer,"Markdown document · Return to this exact passage.").click();
+  const sourceLink = button(page, "Jump to anchor");
   const note = page.locator(".wb-markdown-panel:visible").filter({ has: sourceLink });
   await note.locator(".cm-content").fill("Follow-up anchor");
   await note.locator(".cm-content").getByText("Follow-up anchor", { exact: true }).waitFor();
@@ -967,41 +1010,41 @@ try {
   await page.getByRole("heading",{name:"Selected papers"}).waitFor();
   await button(page,"This scanned detail").click();
   const scanConversation = page.getByRole("tabpanel", { name: "This scanned detail", exact: true });
-  await button(scanConversation,"Jump to anchored source").click();
+  await button(scanConversation,"Jump to anchor").click();
   const restoredScan=page.getByRole("region",{name:"papers/mixed-scan.pdf",exact:true});
   await restoredScan.locator(".wb-active-mark").first().waitFor();
   assert.equal(await restoredScan.getByLabel("Page number").inputValue(),"2");
   assert.equal(await restoredScan.getByLabel("Zoom").inputValue(),"0.5");
-  await button(page,"Note · Follow-up anchor").waitFor();
-  await button(page,"Note · Chart and median equation.").waitFor();
+  await button(page,"Markdown document · Follow-up anchor").waitFor();
+  await button(page,"Markdown document · Chart and median equation.").waitFor();
   const researchFile="attention-is-all-you-need-v7.pdf";
   if (existsSync(path.join(folder,"papers",researchFile))) {
     await button(page,researchFile).click();
     const paper=page.getByRole("region",{name:"papers/"+researchFile,exact:true});
     await paper.locator("input[max]").waitFor();
-    await button(paper,"Ask about source").and(paper.locator("button:enabled")).waitFor();
+    await button(paper,"Ask about this document").and(paper.locator("button:enabled")).waitFor();
     const firstPage = paper.locator('[data-pdf-page="1"] .wb-text-layer');
     const abstract="based solely on attention mechanisms";
     assert.equal(await selectPhrase(firstPage,abstract),abstract);
     await annotate(page,"Explain this");
     await page.locator(".wb-history:visible").getByText(/Mock response to “Explain this”/).waitFor();
     const researchChat = page.locator(".wb-chat-panel:visible").filter({ hasText: "Mock response to “Explain this”." });
-    await button(researchChat,"Jump to anchored source").click();
+    await button(researchChat,"Jump to anchor").click();
     await paper.locator(".wb-active-mark").first().waitFor();
     const phrase=await firstPage.evaluate(layer=>layer.textContent.match(/\b\w*(?:ffi|fi|fl|ﬁ|ﬂ)\w*\b/i)?.[0]);
     assert.ok(phrase,"Expected an fi/fl word in the research paper");
     assert.equal(await selectPhrase(firstPage,phrase),phrase);
-    await annotate(page,"Add note","Revisit this abstract phrase.");
+    await annotate(page,"Add Markdown document","Revisit this abstract phrase.");
     console.log("Verified published-paper abstract, immediate explanation and selection in",phrase);
   } else console.log("Published-paper check skipped; see fixtures/windows/README.md for the pinned PDF.");
   await button(page,"ligature.pdf").click();
   const ligature=page.getByRole("region",{name:"papers/ligature.pdf",exact:true});
   const word=ligature.locator(".wb-text-layer span").filter({hasText:/of(fi|ﬁ)ce/}).first();
   await word.waitFor();
-  await button(ligature,"Ask about source").and(ligature.locator("button:enabled")).waitFor();
+  await button(ligature,"Ask about this document").and(ligature.locator("button:enabled")).waitFor();
   assert.equal((await selectText(word,0,8)).normalize("NFKC"),"office");
   await ligature.locator(".wb-active-mark").first().waitFor();
-  await annotate(page,"Add note","Check the ligature in this word.");
+  await annotate(page,"Add Markdown document","Check the ligature in this word.");
   await verifyBackground(page);
   const navigation=page.getByRole("navigation",{name:"Research forest"});
   await button(navigation,"Follow-up branch").click();
@@ -1019,13 +1062,13 @@ try {
   await editor.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Explain this", exact: true }).click();
   const passage = page.getByRole("dialog",{name:"Selected passage"});
-  await passage.getByLabel("Note or question").fill("Which experiment is this?");
+  await passage.getByLabel("Markdown content or question").fill("Which experiment is this?");
   await button(passage,"Explain this").click();
   const savedChat=page.getByRole("tabpanel",{name:"Which experiment is this?",exact:true});
   await savedChat.locator("article[data-passage-message]").first().waitFor();
   const changed="# Added preface\n\n"+mdContents;
   writeFileSync(mdPath,changed);
-  await button(savedChat,"Jump to anchored source").click();
+  await button(savedChat,"Jump to anchor").click();
   await page.waitForFunction(({from,quote})=>Array.from(document.querySelectorAll(".cm-content")).some(node=>{
     const state=node.cmTile?.root.view.state;
     return state && state.selection.main.from===from && state.sliceDoc(state.selection.main.from,state.selection.main.to)===quote;
@@ -1035,7 +1078,7 @@ try {
   await page.mouse.move(0,0);
   await page.getByRole("tooltip").waitFor({state:"hidden"});
   writeFileSync(mdPath,changed+"\n\n"+targetLine);
-  await button(savedChat,"Jump to anchored source").click();
+  await button(savedChat,"Jump to anchor").click();
   await md.getByText("Original location unavailable. Saved excerpt: "+markdownQuote).waitFor();
   await editor.evaluate(node=>{
     const view=node.cmTile.root.view, at=view.state.doc.toString().indexOf("Open source PDF")+1;

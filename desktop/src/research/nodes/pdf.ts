@@ -36,7 +36,7 @@ export async function retrievePdf({ store, result, file, content, revision, orig
     const center = Math.min(pdf.numPages - 1, selected?.pageIndex ?? (original?.kind === "pdf-region" ? original.pageIndex : sourcePage));
     if (expansion && (expansion.unit !== "page" || expansion.to > pdf.numPages)) throw new Error("PDF range is unavailable");
     if (original && "pageIndex" in original && original.pageIndex >= pdf.numPages) throw new Error("PDF anchor is unavailable");
-    if (range && range.to > pdf.numPages) throw new Error("PDF root page range is unavailable");
+    if (range && range.to > pdf.numPages) throw new Error("PDF page range is unavailable");
     const mode = root?.kind === "pdf" && "mode" in root ? root : undefined;
     const whole = mode?.mode === "all-pages";
     const window = mode?.mode === "page-window" ? mode : pages;

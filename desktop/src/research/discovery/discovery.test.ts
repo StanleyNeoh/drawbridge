@@ -34,10 +34,11 @@ test("nested branch cheatsheets, derived search, map edges and library folders s
     if (created.status !== "completed" || !created.cheatsheet) throw new Error("Cheatsheet was not saved");
     const file = created.cheatsheet;
     const content = await readFile(join(root, file.relativePath), "utf8");
-    assert.match(content, /Source conversation\]\(drawbridge:chat\//);
+    assert.match(content, /Open conversation\]\(drawbridge:chat\//);
     assert.match(content, /Conversation summary \(unverified\)/);
     assert.match(content, /factor of one and multiply it by zero/);
-    assert.match(content, /Expected log growth compares compounded wealth/);
+    assert.match(content, /After losing the full stake, wealth is zero/);
+    assert.doesNotMatch(content, /Expected log growth compares compounded wealth|## Saved source/);
     assert.doesNotMatch(content, /drawdown constraint/);
     assert.equal((await makeCheatsheet("/rasterise Another as cheatsheets/zero.md")).status, "failed");
     assert.equal(await readFile(join(root, file.relativePath), "utf8"), content);
@@ -66,17 +67,18 @@ test("nested branch cheatsheets, derived search, map edges and library folders s
     const tree = session.forest.trees.find(tree => tree.id === nested.treeId)!;
     assert.equal(tree.title, "My title");
     assert.equal(tree.libraryFolder, "Reading/Statistics");
+    assert.ok(tree.root.kind === "markdown" && tree.root.relativePath === "readings/growth-strategy.md");
     assert.equal(session.forest.trees.length, before.forest.trees.length);
     const links = await new DiscoveryService(reopened).cheatsheetLinks();
     const graph = forestGraph(session, links);
-    assert.ok(graph.edges.some(edge => edge.source === nested.id && edge.target === file.resourceId && edge.label === "Cheatsheet"));
-    assert.ok(graph.edges.some(edge => edge.target === nested.id && edge.anchor?.kind === "chat-text"));
-    const hits = searchForest(session, "factor of one", tree.root.kind !== "chat" ? tree.root.resourceId : "", "Answer");
+    assert.ok(graph.edges.some(edge => edge.source === nested.id && edge.target === file.resourceId && edge.label === "Cheat sheet"));
+    assert.ok(graph.edges.some(edge => edge.target === nested.id && edge.label === "Anchored reference" && edge.anchor?.kind === "chat-text"));
+    const hits = searchForest(session, "factor of one", tree.root.resourceId, "Answer");
     assert.equal(hits.length, 1);
     assert.equal(hits[0].target, nested.id);
     assert.ok(hits[0].anchor?.kind === "chat-text" && hits[0].anchor.text.quote === "factor of one");
     assert.equal(searchForest(session, "factor of one", "", "", true).length, 0);
-    assert.ok(searchForest(session, "My title").some(match => match.kind === "Tree title"));
+    assert.ok(searchForest(session, "My title").some(match => match.kind === "Library title"));
     const question = session.chats.find(chat => chat.id === nested.id)!.turns[0].question;
     assert.ok(searchForest(session, question.text, "", "Opening question").some(match => match.target === nested.id));
     const jobs = new ForestJobs(reopened, new MockProvider(0));
@@ -84,7 +86,9 @@ test("nested branch cheatsheets, derived search, map edges and library folders s
     while (jobs.activeCount) await delay(10);
     const independent = await reopened.readChat(receipt.chatId);
     assert.notEqual(independent.treeId, nested.treeId);
-    assert.equal(independent.parent, null);
+    assert.deepEqual(independent.reference, { parent: { kind: "markdown", id: file.resourceId } });
+    assert.ok(forestGraph(await reopened.snapshot(), links).edges.some(edge =>
+      edge.source === file.resourceId && edge.target === independent.id && edge.label === "Unanchored reference"));
     const newTree = await reopened.readTree(independent.treeId);
     assert.ok(newTree.root.kind === "markdown" && newTree.root.resourceId === file.resourceId);
     const library = new DiscoveryService(reopened);

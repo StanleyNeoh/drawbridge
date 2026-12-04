@@ -1,6 +1,6 @@
 # Drawbridge desktop
 
-Drawbridge opens local research folders on Windows x64. Forest nodes are conversations, Markdown files, PDFs, and images. Notes are editable Markdown files linked to their source node.
+Drawbridge opens local research folders on Windows x64. Forest nodes are conversations, Markdown documents, PDFs, and images. A Markdown document can be a root node or be attached to a parent node.
 
 ## Install and open Drawbridge
 
@@ -10,7 +10,7 @@ Extract the entire ZIP to a writable local folder and open `Drawbridge.exe` from
 
 Choose **Open forest** and select a local folder containing Markdown files or PDFs. Use **Open example paper** to open the bundled reading guide and *Attention Is All You Need*. Home lists the most recent forest and lets you resume it. Click **Drawbridge** in the title bar to return to Home.
 
-To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and the hidden child folders. Use **Open forest** to open the copy, then check source links and saved conversations. The copied forest carries notes, screenshots, conversations, and source context settings. Drawbridge stores its window layout, recent forest, appearance, and DeepSeek settings in your Windows profile. Set up the provider again when opening the forest under a fresh profile.
+To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and the hidden child folders. Use **Open forest** to open the copy, then check references and saved conversations. The copied forest carries Markdown documents, screenshots, conversations, and source context settings. Drawbridge stores its window layout, recent forest, appearance, and DeepSeek settings in your Windows profile. Set up the provider again when opening the forest under a fresh profile.
 
 ## Workbench controls
 
@@ -24,19 +24,19 @@ Drag tabs to split or rearrange the workbench. Scroll along the title bar to rea
 
 Hold **Ctrl** and roll the mouse wheel to zoom a PDF. **Scroll page** scrolls continuously across page boundaries. **Turn pages** scrolls within a page and moves to the next or previous page when you reach its edge.
 
-Expand a node in Explorer to see its notes and conversations. **source** marks a conversation about the whole document. **anchored** marks a conversation linked to a passage. Right-click a node and choose **Add note** to attach a Markdown note to the node itself. Explorer hides disk entries whose names start with `_` and shows linked notes under their parents. Right-click the background to add a file or folder. Drag files, folders, and standalone chats between folders or onto the Explorer background to move them to the root.
+Expand a node in Explorer to see its attached documents and conversations. **unanchored** marks a conversation attached to its parent as a whole. **anchored** marks a conversation attached to a specific location in its parent. Right-click a node and choose **Add Markdown document** to attach a document to the node as a whole. Explorer hides disk entries whose names start with `_` and shows attached documents under their parents. Right-click the background to add a file or folder. Drag files, folders, and standalone chats between folders or onto the Explorer background to move them to the root.
 
 Press **Enter** to send and **Shift+Enter** for a new line. Assistant replies display Markdown and math. You can branch from selected words in a formatted reply.
 
 ## Research in a forest
 
-Open a PDF, select a passage and right-click. Choose **Add note** and write a note to mark the passage. Choose **Explain this** and enter a question to start an anchored conversation. Select text in an answer to branch. Use **Jump to anchored source** to return to the selected passage. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a linked cheatsheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to move or rename trees.
+Open a PDF, select a passage and right-click. Choose **Add Markdown document** to create a document anchored to the passage. Choose **Explain this** and enter a question to start an anchored conversation. Select text in an answer to start an anchored conversation. Use **Jump to anchor** to return to the selected passage. Enter `/rasterise Attention mechanisms as notes/attention.md` in an existing conversation to create a cheat sheet. Use **Search** and **Mind map** to explore relationships. In Search, choose **Organize library** to edit a library title or move an entry to another library folder.
 
 The first question appears as the conversation label while the selected model generates a shorter title. Use **Rename conversation** to edit the title and **Bookmark conversation** to toggle the saved bookmark. The **Debug** icon shows model calls made since the conversation tab opened, including label generation for a new conversation.
 
-In an image or scanned PDF, choose **Select region** and drag around the relevant material. Add a note, ask about the crop with **DeepSeek Flash**, or choose **Recognize text with DeepSeek**. Drawbridge stores managed crops as PNGs under `.meta/image-store` and keeps their metadata in `.meta/images`. User images remain in their original folders.
+In an image or scanned PDF, choose **Select region** and drag around the relevant material. Choose **Add Markdown document**, ask about the crop with **DeepSeek Flash**, or choose **Recognize text with DeepSeek**. Drawbridge stores managed crops as PNGs under `.meta/image-store` and keeps their metadata in `.meta/images`. User images remain in their original folders.
 
-In Markdown Edit mode, select text, right-click it, and choose **Add task**. **Shift+F10** opens the same menu from the keyboard. With the local mock, a request such as `Replace "first phrase" with "replacement" and replace "second phrase" with "revision"` proposes two independently reviewable edits. To edit repeated text, select the occurrence you want to change. Choose **Suggest** or press **Alt+/** to request a continuation. **Tab** accepts it and **Escape** dismisses it. **Preview** renders Markdown headings, inline formatting and math. In Preview, right-click a selection to save a note or ask about the passage. **Alt+Enter** follows a forest-relative Markdown link under the cursor.
+In Markdown Edit mode, select text, right-click it, and choose **Add task**. **Shift+F10** opens the same menu from the keyboard. With the local mock, a request such as `Replace "first phrase" with "replacement" and replace "second phrase" with "revision"` proposes two independently reviewable edits. To edit repeated text, select the occurrence you want to change. Choose **Suggest** or press **Alt+/** to request a continuation. **Tab** accepts it and **Escape** dismisses it. **Preview** renders Markdown headings, inline formatting and math. In Preview, right-click a selection to create an anchored Markdown document or ask about the passage. **Alt+Enter** follows a forest-relative Markdown hyperlink under the cursor.
 
 To extract a section, select it in Edit mode, choose **Add task**, and ask `Factor out this section into "notes/results.md"`. The destination is a new Markdown file in an existing forest folder. Drawbridge saves the section there and proposes a relative link in its place. Accept the proposal to replace the section with that link, or discard it to keep the section in the original file.
 
@@ -50,7 +50,11 @@ In **Views**, open **Model files** to upload, find, inspect, or delete a file in
 
 Open **Web research** for explicit DeepSeek Search and Fetch. Open **Document and speech tools** to recognize text, transcribe a chosen audio file, or synthesize speech. Text results can be saved as Markdown in the current forest.
 
-Under **Forest Nodes**, choose **PDF**, **Markdown**, **Conversation**, or **Image**. Use **Tools** to enable the tools allowed for that type. In PDF **Source Context**, save **All pages** or the number of pages before and after the focus. Markdown uses the whole document, with the selected passage marked when available. In Conversation **Source Context**, choose **Current bubble** to use only the selected parent message when branching or **Chat history** to include the ancestor conversation through the branch point. Image context uses the selected crop. A tool's information icon opens its schema.
+Under **Forest Nodes**, choose **PDF**, **Markdown**, **Conversation**, or **Image**. Use **Tools** to enable the tools allowed for that type. A conversation draws its default source context from its immediate parent. In PDF **Source Context**, save **All pages** or the number of pages before and after the focus. Markdown uses the whole document, with the selected passage marked when available. In Conversation **Source Context**, choose **Current bubble** for the selected parent message or **Chat history** for the immediate parent's conversation through the anchor. Image context uses the selected crop. A tool's information icon opens its schema.
+
+For a specific PDF, open **PDF source context** in its reader toolbar. Set the first and last pages to use for all conversations directly attached to that PDF. The range follows the PDF when it moves. Choose **Use forest defaults** to restore the forest's PDF settings for that document.
+
+For a saved conversation, open **Conversation source context** in its header. Choose **Current bubble** or **Chat history** for branches that start from that conversation. Choose **Use forest defaults** to let those branches follow the forest's default. Each nested branch uses its own immediate parent's setting.
 
 Research requests to DeepSeek include the available local context. DeepSeek can request additional permitted source ranges and decides when to search the web if the tool is enabled. Select a citation to jump to the saved passage or open the original website. A citation with multiple evidence items opens a movable, resizable table. Hover over a web citation to see its URL. Expand **Activity** to see searches and opened pages. Flash can use a selected image crop for research and return image-search matches. Choose **Open image** beside a match to open the recorded image address. Markdown task requests send the active document and your edit instruction. [DeepSeek Web Tools](https://api-docs.deepseek.com/guides/web_tools/)
 

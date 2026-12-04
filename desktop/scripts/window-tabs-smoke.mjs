@@ -250,8 +250,8 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await button(tree, pdf).click();
   await button(tree, scan).click();
   await tab(page, pdf).click();
-  await button(page, "Ask about source").click();
-  await tab(page, "Source chat").waitFor();
+  await button(page, "Ask about this document").click();
+  await tab(page, "Unanchored conversation").waitFor();
   await button(page, "New chat").click();
   await tab(page, "New chat").waitFor();
   await fullscreen(page, group(tab(page, "File Explorer")));
@@ -272,15 +272,15 @@ async function checkRoundTrips(page, tree, pdf, scan) {
     selection.addRange(range);
   });
   await reader.locator(".wb-active-mark").first().waitFor();
-  await annotate(reader, "Add note", "Note from the detached PDF");
+  await annotate(reader, "Add Markdown document", "Note from the detached PDF");
   assert.equal(await tab(page, "New chat").count(), 1);
   await dock(reader, pdf);
   await tab(page, pdf).waitFor();
   const chat = await detach(page, "New chat");
-  await tab(chat, "Source chat").click();
-  await fullscreen(chat, group(tab(chat, "Source chat")));
+  await tab(chat, "Unanchored conversation").click();
+  await fullscreen(chat, group(tab(chat, "Unanchored conversation")));
   await tab(chat, "New chat").click();
-  assert.equal(await button(chat, "Jump to anchored source").count(), 0);
+  assert.equal(await button(chat, "Jump to anchor").count(), 0);
   await chat.getByRole("textbox", { name: "Question" }).fill("Explain native window tabs");
   await button(chat, "Send question").click();
   await tab(chat, "Native window tabs").waitFor();
@@ -292,8 +292,8 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   await button(header, "Bookmark conversation").and(chat.locator('[aria-pressed="true"]')).waitFor();
   await dock(chat, "A detachable conversation");
   await tab(page, "A detachable conversation").waitFor();
-  await tab(page, "Source chat").click();
-  await fullscreen(page, group(tab(page, "Source chat")));
+  await tab(page, "Unanchored conversation").click();
+  await fullscreen(page, group(tab(page, "Unanchored conversation")));
   await tab(page, pdf).click();
   const selected = page.locator(".wb-text-layer:visible span").filter({ hasText: /\S/ }).first();
   await selected.evaluate(node => {
@@ -305,7 +305,7 @@ async function checkRoundTrips(page, tree, pdf, scan) {
   });
   await annotate(page, "Explain this", "Explain this selected line");
   await tab(page, "This selected line").waitFor();
-  await button(page, "Jump to anchored source").click();
+  await button(page, "Jump to anchor").click();
   await tab(page, pdf).and(page.locator('[aria-selected="true"]')).waitFor();
   const docs = await openDesktopPanel(app, () => button(page, "Documentation").click(), "Documentation");
   await dockDesktopPanel(app, page, docs.page, docs.panel, "Documentation");

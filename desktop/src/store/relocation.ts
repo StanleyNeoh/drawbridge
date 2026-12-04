@@ -39,8 +39,10 @@ export function refreshAnchorPath<A extends PassageAnchorV1>(anchor: A, resolve:
 }
 
 export function refreshChatPaths(chat: ChatRecordV1, resolve: ResolvePath): ChatRecordV1 {
-  const parent = chat.parent?.kind === "source" ? { ...chat.parent, anchor: refreshAnchorPath(chat.parent.anchor, resolve) } : chat.parent;
-  return { ...chat, parent, turns: chat.turns.map(turn => {
+  const reference = chat.reference?.anchor
+    ? { ...chat.reference, anchor: refreshAnchorPath(chat.reference.anchor, resolve) }
+    : chat.reference;
+  return { ...chat, reference, turns: chat.turns.map(turn => {
     const evidence = turn.attempt.evidence;
     let attempt = turn.attempt;
     if (evidence?.sources?.length) {

@@ -9,7 +9,7 @@ export const markdown: NodeDefinition = {
     resolve: () => ({ kind: "markdown", mode: "whole-file" }),
     instructions(context) {
       if (context.kind !== "markdown") throw new Error("Expected Markdown source context");
-      return "Use the supplied Markdown file as root context. When available, start with the focused section and use heading and line locations to distinguish passages.";
+      return "Use the supplied Markdown document as source context. When available, start with the focused section and use heading and line locations to distinguish passages.";
     },
   },
 };

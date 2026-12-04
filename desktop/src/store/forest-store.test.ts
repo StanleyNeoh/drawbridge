@@ -5,7 +5,7 @@ import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdi
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDocumentRevision, parseForestRelativePath, parseUuid, type ChatRecordV1 } from "../shared/forest-contracts";
+import { parseDocumentRevision, parseForestRelativePath, parseUuid, referenceAt, type ChatParentV1, type ChatRecordV1 } from "../shared/forest-contracts";
 import { summarizeChat } from "../shared/chat-summary";
 import { ForestStore } from "./forest-store";
 import { ForestFiles } from "./files";
@@ -38,7 +38,7 @@ test("folder relocation replays after a rename and preserves path boundaries and
   const before = await store.snapshot();
   const file = before.forest.resources.find(item => item.relativePath.startsWith("readings/"))!;
   const target = `archive/${file.relativePath}`;
-  const saved = before.chats.find(chat => chat.parent?.kind === "source" && chat.parent.anchor.source.resourceId === file.resourceId)!;
+  const saved = before.chats.find(chat => chat.reference?.parent.id === file.resourceId && chat.reference.anchor)!;
   const tree = before.forest.trees.find(tree => tree.id === saved.treeId)!;
   const note = before.notes.find(item => item.anchor && "source" in item.anchor && item.anchor.source.resourceId === file.resourceId)!;
   const highlight = await store.addHighlight(note.anchor!);
@@ -60,7 +60,7 @@ test("folder relocation replays after a rename and preserves path boundaries and
   const savedNote = await reopened.readNote(note.id);
   const savedMark = JSON.parse(await readFile(join(root, ".meta", "anchors-v1-backup", highlight.id + ".json"), "utf8"));
   assert.deepEqual(after.anchors, []);
-  for (const anchor of [chat.parent?.anchor, savedNote.anchor, savedMark.anchor]) {
+  for (const anchor of [chat.reference?.anchor, savedNote.anchor, savedMark.anchor]) {
     assert.ok(anchor && "source" in anchor);
     assert.equal(anchor.source.relativePath, target);
   }
@@ -73,15 +73,17 @@ test("Explorer renames sources in place and deletion preserves research without 
   const { root } = await temporary();
   const store = await ForestStore.open(root);
   const before = await store.snapshot();
-  const chat = before.chats.find(item => item.parent?.kind === "source")!;
-  assert.equal(chat.parent?.kind, "source");
-  const original = chat.parent.anchor.source;
+  const chat = before.chats.find(item => item.reference?.parent.kind === "markdown")!;
+  const anchor = chat.reference?.anchor;
+  assert.ok(anchor?.kind === "markdown-text");
+  const original = anchor.source;
   const target = original.relativePath.replace(/[^/]+$/, "Renamed.md");
   await store.renameFile(original.relativePath, "Renamed.md");
   assert.equal((await store.readResource(original.resourceId)).resource.relativePath, target);
   const renamed = await store.readChat(chat.id);
-  assert.equal(renamed.parent?.kind, "source");
-  assert.equal(renamed.parent.anchor.source.relativePath, target);
+  const renamedAnchor = renamed.reference?.anchor;
+  assert.ok(renamedAnchor?.kind === "markdown-text");
+  assert.equal(renamedAnchor.source.relativePath, target);
   if (process.platform === "win32") {
     await store.renameFile(target, "renamed.md");
     assert.ok((await readdir(join(root, dirname(target)))).includes("renamed.md"));
@@ -96,7 +98,7 @@ test("Explorer renames sources in place and deletion preserves research without 
   const replacement = await reopened.createMarkdown(selected, "Newly created file.");
   assert.notEqual(replacement.resourceId, original.resourceId);
   await assert.rejects(reopened.readResource(original.resourceId), /deleted/);
-  assert.equal((await reopened.readChat(chat.id)).parent?.kind, "source");
+  assert.deepEqual((await reopened.readChat(chat.id)).reference?.parent, { kind: "markdown", id: original.resourceId });
   assert.equal((await reopened.readResource(replacement.resourceId)).content, "Newly created file.");
 });
 
@@ -171,16 +173,29 @@ test("folder deletion detects nested edits and recovers while preserving saved r
   assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-")));
 });
 
-test("opening a legacy forest moves intact conversations into the metadata chat folder", async () => {
+test("opening a legacy forest moves conversations and adds references without changing their content", async () => {
   const { root, parent } = await temporary();
   const legacy = join(root, ".chats");
   const records = await readdir(legacy);
   const originals = await Promise.all(records.map(file => readFile(join(legacy, file))));
+  const dualRecord = JSON.parse(originals[0].toString("utf8")) as ChatRecordV1 & { parent: ChatParentV1 };
+  await writeFile(join(legacy, records[0]), JSON.stringify({ ...dualRecord, parent: null, reference: referenceAt(dualRecord.parent.anchor) }));
   const first = await ForestStore.open(root);
   assert.equal((await first.snapshot()).chats.length, records.length);
   await assert.rejects(readdir(legacy), { code: "ENOENT" });
   for (const [index, file] of records.entries()) {
-    assert.deepEqual(await readFile(join(root, ".meta", "chat", file)), originals[index]);
+    const { parent, ...original } = JSON.parse(originals[index].toString("utf8")) as ChatRecordV1 & { parent: ChatParentV1 | null };
+    const { reference, ...migrated } = JSON.parse(await readFile(join(root, ".meta", "chat", file), "utf8")) as ChatRecordV1;
+    assert.deepEqual(migrated, original);
+    if (parent?.kind === "source") {
+      const { anchor } = parent;
+      assert.deepEqual(reference, { parent: { kind: anchor.source.kind, id: anchor.source.resourceId }, anchor });
+    } else if (parent?.kind === "branch") {
+      const { anchor } = parent;
+      assert.deepEqual(reference, { parent: { kind: "chat", id: anchor.chatId }, anchor });
+    } else {
+      assert.equal(reference, undefined);
+    }
   }
   const copied = join(parent, "Migrated forest copy");
   await cp(root, copied, { recursive: true });
@@ -310,14 +325,20 @@ test("the chat index uses summaries on reopen and rebuilds after authoritative c
   const entry = first.chats[0];
   const indexPath = join(root, ".meta", "chat", "index.json");
   assert.equal(JSON.parse(await readFile(indexPath, "utf8")).version, 1);
-  const reopened = await ForestStore.open(root);
   let reads = 0;
-  const readChat = reopened.readChat.bind(reopened);
-  reopened.readChat = async id => { reads++; return readChat(id); };
-  assert.deepEqual((await reopened.explorerSnapshot()).chats, first.chats);
+  const read = ForestFiles.prototype.read;
+  ForestFiles.prototype.read = function (name) {
+    if (name.startsWith(".meta/chat/") && name !== ".meta/chat/index.json") reads++;
+    return read.call(this, name);
+  };
+  let reopened: ForestStore;
+  try {
+    reopened = await ForestStore.open(root);
+    assert.deepEqual((await reopened.explorerSnapshot()).chats, first.chats);
+  } finally { ForestFiles.prototype.read = read; }
   assert.equal(reads, 0);
   const record = await reopened.updateChatDetails(entry.id, "Indexed label", true);
-  const expected = summarizeChat(record, (await reopened.readTree(record.treeId)).root);
+  const expected = summarizeChat(record);
   assert.deepEqual(JSON.parse(await readFile(indexPath, "utf8")).entries[entry.id].summary, expected);
   await writeFile(indexPath, "{");
   const repaired = await ForestStore.open(root);
@@ -509,7 +530,8 @@ test("new folders, deduplicated tree creation, serialized updates and pending tr
   const resource = snapshot.forest.resources[0];
   function thread() {
     const tree = { version: 1 as const, id: parseUuid(randomUUID()), title: "Topic", root: resource, overrides: {} };
-    const chat: ChatRecordV1 = { id: parseUuid(randomUUID()), version: 1, treeId: tree.id, parent: null, turns: [] };
+    const chat: ChatRecordV1 = { id: parseUuid(randomUUID()), version: 1, treeId: tree.id,
+      reference: { parent: { kind: resource.kind, id: resource.resourceId } }, turns: [] };
     return { tree, chat };
   }
   const one = thread(), two = thread();
@@ -522,13 +544,25 @@ test("new folders, deduplicated tree creation, serialized updates and pending tr
   await Promise.all([a.updateChat(first.id, append), b.updateChat(first.id, append)]);
   assert.equal((await a.readChat(first.id)).label, "xx");
   const third = thread();
-  const transaction = { tree: one.tree, chat: { ...third.chat, treeId: first.treeId } };
+  const transaction = { tree: one.tree, chat: { ...third.chat, treeId: first.treeId, reference: undefined, parent: null } };
   await writeFile(join(root, ".meta/create-chat.pending.json"), JSON.stringify(transaction));
+  const legacyPath = join(root, ".meta", "chat", `${second.id}.json`);
+  await writeFile(legacyPath, JSON.stringify({ ...second, reference: undefined, parent: null }));
   const recovered = await ForestStore.open(root);
   const after = await recovered.snapshot();
   assert.equal(after.forest.trees.length, 1);
   assert.equal(after.chats.length, 3);
-  assert.deepEqual(await recovered.readChat(transaction.chat.id), transaction.chat);
+  const reference = { parent: { kind: resource.kind, id: resource.resourceId } };
+  assert.deepEqual(await recovered.readChat(transaction.chat.id), { ...third.chat, treeId: first.treeId, reference });
+  assert.deepEqual(JSON.parse(await readFile(legacyPath, "utf8")), second);
+  const explorer = await recovered.explorerSnapshot();
+  assert.ok(explorer.links[resource.resourceId].some(child => child.id === second.id && child.anchor === undefined));
+
+  const rootChatId = parseUuid(randomUUID());
+  await recovered.saveChat({ version: 1, id: rootChatId, treeId: first.treeId, turns: [] });
+  const reloaded = await (await ForestStore.open(root)).explorerSnapshot();
+  assert.equal(reloaded.chats.find(chat => chat.id === rootChatId)?.location.kind, "standalone");
+  assert.ok(!reloaded.links[resource.resourceId].some(child => child.id === rootChatId));
 });
 
 test("forest reads and writes reject linked metadata, hard-linked resources and invalid identifiers", async () => {
@@ -580,13 +614,13 @@ test("PDF deletion rejects a stale conversation preview and replays after partia
     version: 1 as const, kind: "pdf-text" as const, source: { ...source, kind: "pdf" as const }, revision: source.revision,
     pageIndex: 0, extractionVersion: "test-v1", text: { from: 0, to: 4, quote: "Keep", prefix: "", suffix: "" },
   };
-  const parent = { kind: "source" as const, anchor };
-  await store.updateChat(before.chats[0].id, () => ({ ...before.chats[0], parent }));
-  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], parent: { ...parent,
-    anchor: { ...anchor, revision: historical.revision, source: { ...historical, kind: "pdf" } } } }));
+  const reference = referenceAt(anchor);
+  const historicalReference = referenceAt({ ...anchor, revision: historical.revision, source: { ...historical, kind: "pdf" } });
+  await store.updateChat(before.chats[0].id, () => ({ ...before.chats[0], reference }));
+  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], reference: historicalReference }));
   const prior = await store.planEntryDeletion(path, "file");
   assert.deepEqual(prior.research?.chats, before.chats.slice(0, 3).map(chat => chat.id));
-  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], parent }));
+  await store.updateChat(before.chats[3].id, () => ({ ...before.chats[3], reference }));
   await assert.rejects(store.deleteEntry(path, "file", prior.version), /linked research changed/);
   assert.equal((await store.snapshot()).chats.length, 5);
   const confirmed = await store.planEntryDeletion(path, "file");
@@ -610,9 +644,8 @@ test("linked deletion previews distinct descendants, rejects stale confirmation 
   const { root } = await temporary();
   const store = await ForestStore.open(root);
   const { chats } = await store.snapshot();
-  const source = chats[0].parent!;
-  assert.equal(source.kind, "source");
-  const anchor = source.anchor;
+  const anchor = chats[0].reference?.anchor;
+  assert.ok(anchor?.kind === "markdown-text");
   const mark = await store.addHighlight(anchor);
   assert.equal((await store.addHighlight(anchor)).id, mark.id);
   const plan = await store.planDeletion(anchor);
@@ -635,7 +668,7 @@ test("deleting individual explorer items preserves adjacent records and removes 
   const { root } = await temporary();
   const store = await ForestStore.open(root);
   const before = await store.snapshot();
-  const anchor = before.chats[0].parent!.anchor;
+  const anchor = before.chats[0].reference!.anchor!;
   const mark = await store.addHighlight(anchor);
   const note = { version: 1 as const, id: parseUuid(randomUUID()), anchor, body: "Independent note" };
   await store.saveNote(note);

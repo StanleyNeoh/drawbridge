@@ -9,6 +9,6 @@ export interface CheatsheetStore {
 
 export function publishCheatsheet(store: CheatsheetStore, call: ResearchToolCall | undefined,
   chatId: UUID, attemptId: UUID, filename: string, answer: ChatMessage) {
-  if (call?.name !== createCheatsheet.name) throw new Error("The model did not return a cheatsheet.");
+  if (call?.name !== createCheatsheet.name) throw new Error("The model did not return a cheat sheet.");
   return store.publishCheatsheet(chatId, attemptId, filename, cheatsheetContent(call.title, call.markdown, chatId), answer);
 }

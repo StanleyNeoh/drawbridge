@@ -44,7 +44,7 @@ try {
   await page.getByText("Source context saved.", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "source.pdf", exact: true }).click();
-  await page.getByRole("button", { name: "Ask about source", exact: true }).click();
+  await page.getByRole("button", { name: "Ask about this document", exact: true }).click();
   const chat = page.locator(".wb-chat-panel:visible");
   await chat.getByLabel("Question", { exact: true }).fill("Summarize the source.");
   await chat.getByRole("button", { name: "Send question" }).click();

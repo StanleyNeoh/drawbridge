@@ -1,9 +1,10 @@
 import {
-  parseDocumentRevision, parseForestRelativePath, parseResourceRef, parseUuid,
-  type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
+  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
+  type ChatParentV1, type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
   type PassageAnchorV1, type TreeRecordV1,
 } from "../shared/forest-contracts";
-import { validateToolPreferences } from "../shared/nodes";
+import { validateToolPreferences, type PdfPageRange } from "../shared/nodes";
+import { isConversationContextMode } from "../shared/nodes/conversation";
 
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error("Invalid portable forest record");
@@ -19,6 +20,14 @@ function versioned(value: unknown): asserts value is Record<string, unknown> {
   parseUuid(value.id);
 }
 
+export function pdfPageRange(value: unknown): PdfPageRange {
+  object(value);
+  const { kind, from, to } = value;
+  check(kind === "pdf" && typeof from === "number" && Number.isSafeInteger(from) && from > 0 &&
+    typeof to === "number" && Number.isSafeInteger(to) && to >= from);
+  return { kind, from, to };
+}
+
 function settings(value: unknown, partial = false) {
   object(value);
   if ("pageWindow" in value) {
@@ -29,7 +38,7 @@ function settings(value: unknown, partial = false) {
     }
   }
   if ("conversationContextMode" in value) {
-    check(!partial && (value.conversationContextMode === "selected-message" || value.conversationContextMode === "full-history"));
+    check(!partial && isConversationContextMode(value.conversationContextMode));
   }
   if ("toolPreferences" in value) {
     validateToolPreferences(value.toolPreferences);
@@ -40,8 +49,7 @@ function settings(value: unknown, partial = false) {
     const context = value.sourceContext;
     switch (context.kind) {
       case "pdf":
-        check(typeof context.from === "number" && Number.isSafeInteger(context.from) && context.from > 0 &&
-          typeof context.to === "number" && Number.isSafeInteger(context.to) && context.to >= context.from);
+        pdfPageRange(context);
         break;
       case "markdown":
         check(context.mode === "whole-file");
@@ -50,7 +58,7 @@ function settings(value: unknown, partial = false) {
         check(context.mode === "region");
         break;
       case "chat":
-        check(context.mode === "selected-message" || context.mode === "full-history");
+        check(isConversationContextMode(context.mode));
         break;
       default:
         throw new Error("Invalid source context");
@@ -79,7 +87,7 @@ export function tree(value: unknown): TreeRecordV1 {
   if (value.root.kind === "chat") parseUuid(value.root.chatId);
   else parseResourceRef(value.root);
   settings(value.overrides, true);
-  const sourceContext = (value.overrides as Partial<ForestSettings>).sourceContext;
+  const sourceContext = (value.overrides as TreeRecordV1["overrides"]).sourceContext;
   check(!sourceContext || sourceContext.kind === value.root.kind);
   if (value.carriedApproval !== undefined) {
     object(value.carriedApproval);
@@ -108,6 +116,10 @@ export function manifest(input: unknown): { record: ForestManifestV1; migrated: 
   for (const resource of value.resources) {
     const ref = parseResourceRef(resource);
     parseDocumentRevision(resource.revision);
+    if (resource.sourceContext !== undefined) {
+      check(ref.kind === "pdf");
+      pdfPageRange(resource.sourceContext);
+    }
     const path = process.platform === "win32" ? ref.relativePath.toLowerCase() : ref.relativePath;
     const identity = ref.kind === "pdf" ? path + "\0" + resource.revision : path;
     check(resource.deleted === undefined || resource.deleted === true);
@@ -168,21 +180,46 @@ function message(value: unknown) {
   }
 }
 
-export function chat(value: unknown): ChatRecordV1 {
+type StoredChat = ChatRecordV1 & { parent?: ChatParentV1 | null };
+
+export function normalizeChat(chat: StoredChat, root?: TreeRecordV1["root"]): ChatRecordV1 {
+  if (chat.parent === undefined) return chat;
+  const { parent, ...record } = chat;
+  if (record.reference) return record;
+  if (parent) return { ...record, reference: referenceAt(parent.anchor) };
+  if (root && root.kind !== "chat") return { ...record, reference: { parent: { kind: root.kind, id: root.resourceId } } };
+  return record;
+}
+
+export function chat(value: unknown): StoredChat {
   versioned(value);
   parseUuid(value.treeId);
+  if (value.sourceContext !== undefined) {
+    object(value.sourceContext);
+    check(value.sourceContext.kind === "chat" && isConversationContextMode(value.sourceContext.mode));
+  }
   check(value.label === undefined || typeof value.label === "string");
   check(value.labelOrigin === undefined || value.labelOrigin === "pending" || value.labelOrigin === "manual" || value.labelOrigin === "generated");
   check(value.bookmarked === undefined || typeof value.bookmarked === "boolean");
   if (value.folder !== undefined) {
-    check(value.parent === null);
+    check(value.parent === undefined || value.parent === null);
     parseForestRelativePath(value.folder);
   }
-  if (value.parent !== null) {
+  if (value.reference === undefined && value.parent !== undefined && value.parent !== null) {
     object(value.parent);
     const location = anchor(value.parent.anchor);
-    check(value.parent.kind === "branch" ? location.kind === "chat-text"
+    check(value.parent.kind === "branch" ? location.kind === "chat-text" && location.chatId !== value.id
       : value.parent.kind === "source" && ["pdf-region", "pdf-text", "markdown-text", "image-region"].includes(location.kind));
+  }
+  if (value.reference !== undefined) {
+    object(value.reference);
+    const parent = parseForestNodeRef(value.reference.parent);
+    check(parent.id !== value.id && value.folder === undefined);
+    if (value.reference.anchor !== undefined) {
+      const location = anchor(value.reference.anchor);
+      check("source" in location ? parent.id === location.source.resourceId && parent.kind === location.source.kind
+        : parent.id === location.chatId && parent.kind === "chat");
+    }
   }
   check(Array.isArray(value.turns));
   for (const turn of value.turns) {
@@ -215,7 +252,7 @@ export function chat(value: unknown): ChatRecordV1 {
       ["invalid-key", "timeout", "rate-limit", "content-filter", "unavailable"].includes(attempt.code));
     else check(attempt.status === "interrupted" || attempt.status === "canceled");
   }
-  return value as unknown as ChatRecordV1;
+  return value as unknown as StoredChat;
 }
 
 export function note(value: unknown): NoteRecordV1 {

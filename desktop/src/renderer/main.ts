@@ -12,7 +12,6 @@ import type { ModelFilesApi } from "../shared/model-files";
 import type { WebResearchApi } from "../shared/web-research";
 import type { DeepSeekAccountDetails } from "../shared/model-account";
 import type { ModelCall, ModelCallSummary } from "../shared/model-calls";
-import type { RootSourceContext } from "../shared/nodes";
 import type { ModelProtocol, ModelProviderId, ModelStatus } from "../shared/model-catalog";
 import type { ToolName } from "../shared/tools";
 import "./shell.css";
@@ -53,7 +52,8 @@ declare global {
       askTarget: Scoped<NonNullable<ForestApi["askTarget"]>>;
       researchSettings: Scoped<ForestApi["researchSettings"]>;
       pdfPageCount(session: string, resource: string): Promise<number>;
-      setPdfSourceContext(session: string, resource: string, range: Extract<RootSourceContext, { kind: "pdf" }> | null): Promise<void>;
+      setPdfSourceContext: Scoped<ForestApi["setPdfSourceContext"]>;
+      setConversationSourceContext: Scoped<ForestApi["setConversationSourceContext"]>;
       openWebEvidence: Scoped<ForestApi["openWebEvidence"]>;
       retry: Scoped<NonNullable<ForestApi["retry"]>>;
       updateChat: Scoped<NonNullable<ForestApi["updateChat"]>>;
@@ -196,6 +196,8 @@ async function openWorkspace(action: "restore" | "choose" | "example") {
       createEntry: (...args) => host.createEntry(id, ...args),
       complete: (...args) => host.complete(id, ...args),
       readResource: (...args) => host.readResource(id, ...args),
+      setPdfSourceContext: (...args) => host.setPdfSourceContext(id, ...args),
+      setConversationSourceContext: (...args) => host.setConversationSourceContext(id, ...args),
       readImage: imageId => host.readForestImage(id, imageId),
       readChat: (...args) => host.readChat(id, ...args),
       search: (...args) => host.search(id, ...args),

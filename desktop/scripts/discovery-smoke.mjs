@@ -65,20 +65,20 @@ try {
   assert.equal(await detachedSearch.panel.getByRole("searchbox").inputValue(), "factor of one");
   assert.equal(await detachedSearch.panel.getByLabel("Match type").inputValue(), "Answer");
   await answer(detachedSearch.panel).waitFor();
-  const documentMatch = panel => panel.getByRole("button", { name: "Tree title · Compare growth strategies", exact: true });
+  const documentMatch = panel => panel.getByRole("button", { name: "Library title · Compare growth strategies", exact: true });
   await detachedSearch.panel.getByLabel("Search scope").selectOption({ label: "readings/growth-strategy.md" });
-  await detachedSearch.panel.getByLabel("Match type").selectOption("Tree title");
+  await detachedSearch.panel.getByLabel("Match type").selectOption("Library title");
   await detachedSearch.panel.getByRole("searchbox").fill("Compare growth");
   await documentMatch(detachedSearch.panel).waitFor();
-  await detachedSearch.panel.getByRole("checkbox", { name: "Unavailable sources" }).check();
+  await detachedSearch.panel.getByRole("checkbox", { name: "Unavailable files" }).check();
   await detachedSearch.panel.getByText("No matches.", { exact: true }).waitFor();
   await dockDesktopPanel(app, page, detachedSearch.page, detachedSearch.panel, "Search");
   assert.equal(await search.getByRole("searchbox").inputValue(), "Compare growth");
   assert.equal(await search.getByLabel("Search scope").locator("option:checked").textContent(), "readings/growth-strategy.md");
-  assert.equal(await search.getByLabel("Match type").inputValue(), "Tree title");
-  assert.ok(await search.getByRole("checkbox", { name: "Unavailable sources" }).isChecked());
+  assert.equal(await search.getByLabel("Match type").inputValue(), "Library title");
+  assert.ok(await search.getByRole("checkbox", { name: "Unavailable files" }).isChecked());
   await search.getByText("No matches.", { exact: true }).waitFor();
-  await search.getByRole("checkbox", { name: "Unavailable sources" }).uncheck();
+  await search.getByRole("checkbox", { name: "Unavailable files" }).uncheck();
   await documentMatch(search).click();
   await page.getByRole("heading", { name: "readings/growth-strategy.md", exact: true }).waitFor();
   await control("Search").click();
@@ -106,26 +106,31 @@ try {
   const chat = page.locator(".wb-chat-panel:visible").filter({ hasText: "How would you check that?" });
   await chat.getByRole("textbox", { name: "Question" }).fill("/rasterise zero wealth as cheatsheets/test.md");
   await chat.getByRole("button", { name: "Send question" }).click();
-  await chat.getByRole("button", { name: "Open cheatsheet" }).click();
+  await chat.getByRole("button", { name: "Open cheat sheet" }).click({ timeout: 20_000 });
   await page.getByRole("heading", { name: "cheatsheets/test.md" }).waitFor();
   assert.match(await readFile(join(folder, "cheatsheets/test.md"), "utf8"), /Conversation summary \(unverified\)/);
-  await page.getByRole("button", { name: "Source chat · Zero wealth" }).click();
+  await page.getByRole("button", { name: "Open conversation · Zero wealth" }).click();
   await chat.getByText("Start with a factor of one and multiply it by zero.", { exact: true }).waitFor();
   await control("Search").click();
   await control("Organize library").click();
   await control("Rename or move Compare growth strategies").click();
-  await page.getByRole("textbox", { name: "Tree title" }).fill("Growth research");
+  await page.getByRole("textbox", { name: "Library title" }).fill("Growth research");
   await page.getByRole("textbox", { name: "Library folder" }).fill("Reading");
   await control("Save").click();
   await page.getByRole("dialog").getByText("Reading", { exact: true }).waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Growth research", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await control("Mind map").click();
   const map = tool(page, "Mind map");
   assert.ok(await panelGroup(map).getByRole("tab").count() > 1);
   await map.locator(".discovery-canvas canvas").first().waitFor();
   const navigation = map.getByLabel("Mind map navigation");
-  const relation = "Cheatsheet · Zero wealth → cheatsheets/test.md";
-  await navigation.getByRole("option",{name:relation, exact:true}).waitFor({state:"attached"});
+  const relation = "Cheat sheet · Zero wealth → cheatsheets/test.md";
+  await navigation.getByRole("option", { name: relation, exact: true }).waitFor({ state: "attached", timeout: 30_000 })
+    .catch(async error => {
+      console.error("Mind map relationships", await navigation.locator('option[value^="edge-"]').allTextContents());
+      throw error;
+    });
   for (const name of longNames.slice(-2)) {
     await navigation.getByRole("option", { name, exact: true }).waitFor({ state: "attached" });
   }
@@ -137,7 +142,7 @@ try {
   await zoomHint.waitFor({ state: "hidden" });
   await control("Fit graph").press("Enter");
   await zoomHint.waitFor();
-  assert.match(await navigation.getByRole("option",{ name:"cheatsheets/test.md", exact:true }).getAttribute("aria-description"), /Cheatsheet · Zero wealth/);
+  assert.match(await navigation.getByRole("option",{ name:"cheatsheets/test.md", exact:true }).getAttribute("aria-description"), /Cheat sheet · Zero wealth/);
   await navigation.selectOption({label:relation});
   await page.getByRole("heading", { name: "cheatsheets/test.md" }).waitFor();
   await control("Mind map").click();

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { extname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   parseDocumentRevision, parseForestRelativePath, parseResourceRef, parseUuid,
   type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type ResourceRecord, type UUID,
@@ -14,13 +15,13 @@ import { atOrBelow, explorerPath, movedPath, moveJournal, movePlan, refreshAncho
 import { ChatIndex } from "./chat-index";
 import { summarizeChat, type ChatSummary } from "../shared/chat-summary";
 import { archiveStandaloneAnchors, chatDirectory, chatIndexFilename, prepareChatDirectory } from "./layout";
-import { readStorageManifest, rebuildResourceIndexes, storageVersion, writeStorageManifest } from "./resource-metadata";
+import { readStorageManifest, rebuildResourceIndexes, storageVersion, writeResourceMetadata, writeStorageManifest } from "./resource-metadata";
 import { rebuildLinks, rootEntries } from "./forest-indexes";
 import { deleteUserImagesAt, imageFilename, imageResources, observeUserImage, readUserImage, reconcileUserImages, relocateUserImages,
   type ObservedImage } from "./user-images";
 import { hasImageStorage, prepareManagedImages, readManagedScreenshot, saveManagedScreenshot } from "./managed-images";
 import { ChildNotes, childFolderMoves } from "./child-notes";
-import { isNodeKind, validateToolPreferences, type RootSourceContext } from "../shared/nodes";
+import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfPageRange } from "../shared/nodes";
 
 const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
@@ -46,7 +47,7 @@ export class ForestStore {
   private readonly chatIndex: ChatIndex;
   private readonly childNotes: ChildNotes;
   private constructor(private files: ForestFiles) {
-    this.chatIndex = new ChatIndex(files, id => this.readChat(id));
+    this.chatIndex = new ChatIndex(files, id => this.readStoredChat(id));
     this.childNotes = new ChildNotes(files, () => this.manifest(), forest => this.writeManifest(forest));
   }
 
@@ -118,12 +119,16 @@ export class ForestStore {
       await archiveStandaloneAnchors(files);
       await prepareManagedImages(files);
       await store.childNotes.migrate();
+      const forest = await store.manifest();
+      await store.migrateNodeSourceContexts(forest);
       if (store.upgradingStorage) {
         const workspace = await store.collectWorkspace();
         const chats = await store.chatIndex.list(workspace.forest, workspace.warnings);
         await store.refreshForestIndexes(workspace, chats);
         store.upgradingStorage = false;
         await store.writeManifest(workspace.forest);
+      } else {
+        await store.chatIndex.list(forest);
       }
     });
     store.readyForRecovery = true;
@@ -158,6 +163,29 @@ export class ForestStore {
     return { ...forest, resources: [...forest.resources, ...await imageResources(this.files)] };
   }
 
+  private async migrateNodeSourceContexts(forest: ForestManifestV1) {
+    const pdfs = new Map(forest.resources.filter(file => file.kind === "pdf").map(file => [file.resourceId, file]));
+    let changed = false;
+    for (const tree of forest.trees) {
+      const context = tree.overrides.sourceContext;
+      if (!context) continue;
+      if (tree.root.kind === "pdf" && context.kind === "pdf") {
+        const file = pdfs.get(tree.root.resourceId);
+        if (!file) continue;
+        file.sourceContext ??= context;
+      } else if (tree.root.kind === "chat" && context.kind === "chat") {
+        const chat = await this.readChat(tree.root.chatId).catch(() => undefined);
+        if (!chat) continue;
+        if (!chat.sourceContext) {
+          await this.files.write(`${chatDirectory}/${chat.id}.json`, json({ ...chat, sourceContext: context }));
+        }
+      }
+      delete tree.overrides.sourceContext;
+      changed = true;
+    }
+    if (changed) await this.writeManifest(forest);
+  }
+
   updateResearchSettings(treeId: string | null, patch: Partial<import("../shared/forest-contracts").ForestSettings>, revoke = false) {
     return this.serial(async () => {
       const forest = await this.manifest();
@@ -174,9 +202,9 @@ export class ForestStore {
       }
       else {
         const tree = forest.trees.find(item => item.id === parseUuid(treeId));
-        if (!tree) throw new Error("Unknown research tree");
+        if (!tree) throw new Error("Library entry is unavailable");
         tree.overrides = { ...tree.overrides };
-        for (const key of ["webSearch", "otherResources", "exclusions", "sourceContext"] as const) {
+        for (const key of ["webSearch", "otherResources", "exclusions"] as const) {
           if (!(key in patch)) continue;
           if (patch[key] == null) delete tree.overrides[key];
           else Object.assign(tree.overrides, { [key]: patch[key] });
@@ -187,23 +215,21 @@ export class ForestStore {
     });
   }
 
-  updatePdfSourceContext(id: string, range: Extract<RootSourceContext, { kind: "pdf" }> | null, revision?: string) {
+  updatePdfSourceContext(id: string, range: PdfPageRange | null, revision?: string) {
     return this.serial(async () => {
       const forest = await this.manifest();
       const resource = forest.resources.find(record => record.resourceId === parseUuid(id));
-      if (!resource || resource.deleted || resource.kind !== "pdf") throw new Error("Unknown PDF root");
+      if (!resource || resource.deleted || resource.kind !== "pdf") throw new Error("PDF document is unavailable.");
       if (range && revision !== resource.revision) throw new Error("The PDF changed. Reopen the range settings.");
-      let tree = forest.trees.find(record => record.root.kind === "pdf" && record.root.resourceId === resource.resourceId);
-      if (!tree) {
-        if (!range) return;
-        const { resourceId, relativePath } = resource;
-        tree = { version: 1, id: uuid(), root: { kind: "pdf", resourceId, relativePath },
-          title: relativePath.split("/").at(-1)!, overrides: {} };
-        forest.trees.push(tree);
-      }
-      if (range) tree.overrides.sourceContext = range;
-      else delete tree.overrides.sourceContext;
-      await this.writeManifest(records.manifest(forest).record);
+      const sourceContext = range === null ? undefined : records.pdfPageRange(range);
+      await writeResourceMetadata(this.files, { ...resource, sourceContext });
+    });
+  }
+
+  async updateConversationSourceContext(id: string, mode: ConversationContextMode | null) {
+    await this.updateChat(id, chat => {
+      if (!chat) throw new Error("Conversation is unavailable.");
+      return { ...chat, sourceContext: mode === null ? undefined : { kind: "chat", mode } };
     });
   }
 
@@ -256,9 +282,9 @@ export class ForestStore {
     }
     const forest = await this.manifest();
     if (forest.resources.some(file => !file.deleted && atOrBelow(file.relativePath, to) && !atOrBelow(file.relativePath, from))) {
-      throw new Error("The destination is reserved for an existing forest resource");
+      throw new Error("The destination is reserved for an existing forest node");
     }
-    await this.moveRecords();
+    await this.moveRecords(forest);
     const childFolders = await this.childNotes.planFolderMoves(forest, from, to, kind);
     await this.files.write(moveJournal, json({ ...plan, childFolders: childFolders.length ? childFolders : undefined }));
     await this.recoverMove();
@@ -384,8 +410,7 @@ export class ForestStore {
       if (folder && !(await this.files.stat(folder)).isDirectory()) throw new Error("Choose a destination folder");
       const forest = await this.manifest();
       const chat = await this.readChat(id);
-      const root = forest.trees.find(tree => tree.id === chat.treeId)?.root;
-      if (chat.parent || root?.kind !== "chat" || root.chatId !== chat.id) throw new Error("Only standalone chats can be moved between folders");
+      if (chat.reference) throw new Error("Only standalone chats can be moved between folders");
       if (chat.folder !== folder) {
         const next = { ...chat, folder };
         await this.files.write(`${chatDirectory}/${chat.id}.json`, json(next));
@@ -405,7 +430,7 @@ export class ForestStore {
       if (await this.entryExists(path)) throw new Error("That name is already in use");
       const forest = await this.manifest();
       if (forest.resources.some(resource => !resource.deleted && atOrBelow(path, resource.relativePath) && atOrBelow(resource.relativePath, path))) {
-        throw new Error("That name is reserved for a forest resource");
+        throw new Error("That name is reserved for a forest node");
       }
       if (kind === "folder") await this.files.createDirectory(path);
       else {
@@ -457,7 +482,7 @@ export class ForestStore {
     }
     forest.settings.exclusions.directories = forest.settings.exclusions.directories.map(relocate);
 
-    const { chats, notes, anchors } = await this.moveRecords();
+    const { chats, notes, anchors } = await this.moveRecords(forest);
     for (const chat of chats) {
       const updated = refreshChatPaths(chat, resolve);
       if (kind === "folder" && updated.folder) updated.folder = relocate(updated.folder);
@@ -472,14 +497,14 @@ export class ForestStore {
     }
     await this.childNotes.refreshAfterMove(forest, relocate, resolve);
     await this.writeManifest(forest);
-    await this.chatIndex.list(forest);
+    if (this.readyForRecovery) await this.chatIndex.list(forest);
     await this.files.remove(moveJournal);
   }
 
-  private async moveRecords() {
+  private async moveRecords(forest: ForestManifestV1) {
     const warnings: string[] = [];
     const [chats, notes, anchors] = await Promise.all([
-      this.gather(chatDirectory, records.chat, warnings),
+      this.gatherChats(forest, warnings),
       this.gather(".meta/notes", records.note, warnings),
       this.gather(".meta/anchors", standaloneAnchor, warnings),
     ]);
@@ -512,12 +537,17 @@ export class ForestStore {
     return result;
   }
 
+  private async gatherChats(forest: ForestManifestV1, warnings: string[]) {
+    const roots = new Map(forest.trees.map(tree => [tree.id, tree.root]));
+    const chats = await this.gather(chatDirectory, records.chat, warnings);
+    return chats.map(chat => records.normalizeChat(chat, roots.get(chat.treeId)));
+  }
+
   snapshot() {
     return this.serial(async () => {
       const workspace = await this.collectWorkspace();
-      const chats = await this.gather(chatDirectory, records.chat, workspace.warnings);
-      const roots = new Map(workspace.forest.trees.map(tree => [tree.id, tree.root]));
-      await this.refreshForestIndexes(workspace, chats.map(chat => summarizeChat(chat, roots.get(chat.treeId))));
+      const chats = await this.gatherChats(workspace.forest, workspace.warnings);
+      await this.refreshForestIndexes(workspace, chats.map(summarizeChat));
       return { ...workspace, chats };
     });
   }
@@ -600,7 +630,7 @@ export class ForestStore {
       const { record, bytes } = await readUserImage(this.files, id);
       return { content: bytes, resource: { kind: "image", resourceId: record.id, relativePath: record.relativePath, revision: record.revision } as const };
     }
-    if (resource.deleted) throw new Error("Unknown or deleted forest resource");
+    if (resource.deleted) throw new Error("The forest node was deleted");
     const { content, revision } = document(await this.files.read(resource.relativePath), resource.kind);
     if (resource.kind === "pdf" && revision !== resource.revision) throw new Error("The saved PDF is unavailable at this path");
     return { resource: { ...resource, revision }, content };
@@ -613,7 +643,7 @@ export class ForestStore {
       if (typeof text !== "string") throw new Error("Expected Markdown text");
       const forest = await this.manifest();
       const resource = forest.resources.find(item => item.resourceId === resourceId);
-      if (!resource || resource.deleted || resource.kind !== "markdown") throw new Error("Unknown Markdown resource");
+      if (!resource || resource.deleted || resource.kind !== "markdown") throw new Error("Markdown document is unavailable");
       const current = await this.files.read(resource.relativePath);
       if (document(current, "markdown").revision !== expectedRevision) throw new Error("Markdown changed on disk. Reopen the file before saving.");
       const normalized = text.replace(/\r\n?/g, "\n");
@@ -655,7 +685,7 @@ export class ForestStore {
     if (!/\.(md|markdown)$/i.test(path) || typeof text !== "string") throw new Error("Expected a Markdown filename and text");
     // Reserve missing registered paths as well as existing files.
     const samePath = (other: string) => process.platform === "win32" ? other.toLowerCase() === path.toLowerCase() : other === path;
-    if (forest.resources.some(item => !item.deleted && samePath(item.relativePath))) throw new Error("A forest resource already uses this filename");
+    if (forest.resources.some(item => !item.deleted && samePath(item.relativePath))) throw new Error("A forest node already uses this filename");
     return { kind: "markdown", relativePath, resourceId: uuid(), revision: document(Buffer.from(text), "markdown").revision };
   }
 
@@ -710,11 +740,18 @@ export class ForestStore {
     if (!existing) forest.resources.push({ ...reference, revision: plan.file.revision });
     await this.writeManifest(forest);
     await this.files.write(`${chatDirectory}/${chat.id}.json`, json(chat));
-    await this.chatIndex.updated(forest, chat);
+    if (this.readyForRecovery) await this.chatIndex.updated(forest, chat);
     await this.files.remove(cheatsheetJournal);
   }
 
-  readChat(id: string) { return this.record(chatDirectory, id, records.chat); }
+  private readStoredChat(id: string) { return this.record(chatDirectory, id, records.chat); }
+
+  async readChat(id: string) {
+    const chat = await this.readStoredChat(id);
+    const root = chat.parent === null && !chat.reference
+      ? (await this.manifest()).trees.find(tree => tree.id === chat.treeId)?.root : undefined;
+    return records.normalizeChat(chat, root);
+  }
   async readTree(id: string) {
     const treeId = parseUuid(id);
     const tree = (await this.manifest()).trees.find(item => item.id === treeId);
@@ -766,8 +803,9 @@ export class ForestStore {
 
   private async linkedRecords(target: Parameters<typeof deletionPlan>[0]) {
     const warnings: string[] = [];
-    const chats = await this.gather(chatDirectory, records.chat, warnings);
-    const notes = await this.childNotes.list(await this.manifest(), warnings);
+    const forest = await this.manifest();
+    const chats = await this.gatherChats(forest, warnings);
+    const notes = await this.childNotes.list(forest, warnings);
     const anchors = await this.gather(".meta/anchors", standaloneAnchor, warnings);
     if (warnings.length) throw new Error("Resolve unreadable research records before deleting linked research.");
     return deletionPlan(target, chats, notes, anchors);
@@ -795,7 +833,10 @@ export class ForestStore {
       try { current = await this.readChat(id); } catch (error) { if (!missing(error)) throw error; }
       const forest = await this.manifest();
       const paths = new Map(forest.resources.map(file => [file.resourceId, file.relativePath]));
-      const result = records.chat(refreshChatPaths(records.chat(update(current)), source => paths.get(source.resourceId) ?? source.relativePath));
+      const updated = records.chat(update(current));
+      const root = forest.trees.find(tree => tree.id === updated.treeId)?.root;
+      const result = refreshChatPaths(records.normalizeChat(updated, root),
+        source => paths.get(source.resourceId) ?? source.relativePath);
       if (result.id !== id) throw new Error("Cannot change chat identity");
       await this.files.write(`${chatDirectory}/${parseUuid(id)}.json`, json(result));
       await this.chatIndex.updated(forest, result);
@@ -872,13 +913,12 @@ export class ForestStore {
     return this.serial(async () => {
       await this.recoverChatCreation();
       records.tree(newTree);
-      records.chat(record);
       if (record.treeId !== newTree.id) throw new Error("Chat and tree identities differ");
       const forest = await this.manifest();
       const root = newTree.root;
       const tree = forest.trees.find(item => item.id === newTree.id || (root.kind !== "chat"
         && item.root.kind !== "chat" && item.root.resourceId === root.resourceId)) ?? newTree;
-      const chat = { ...record, treeId: tree.id };
+      const chat = records.normalizeChat(records.chat({ ...record, treeId: tree.id }), tree.root);
       try {
         await this.readChat(chat.id);
         throw new Error("Chat already exists");
@@ -893,8 +933,8 @@ export class ForestStore {
     let data;
     try { data = await this.jsonFile(transactionPath); } catch (error) { if (missing(error)) return; throw error; }
     const transaction = data as { chat: unknown; tree: unknown };
-    const chat = records.chat(transaction.chat);
     const tree = records.tree(transaction.tree);
+    const chat = records.normalizeChat(records.chat(transaction.chat), tree.root);
     if (chat.treeId !== tree.id) throw new Error("Invalid pending chat transaction");
     const forest = await this.manifest();
     if (!forest.trees.some(t => t.id === tree.id)) {
@@ -902,13 +942,17 @@ export class ForestStore {
       await this.writeManifest(forest);
     }
     try {
-      const existing = await this.readChat(chat.id);
-      if (json(existing) !== json(chat)) throw new Error("Pending chat conflicts with its saved record");
+      const existing = await this.readStoredChat(chat.id);
+      const migrated = records.normalizeChat(existing, tree.root);
+      if (!isDeepStrictEqual(migrated, chat)) {
+        throw new Error("Pending chat conflicts with its saved record");
+      }
+      if (migrated !== existing) await this.files.write(`${chatDirectory}/${chat.id}.json`, json(migrated));
     } catch (error) {
       if (!missing(error)) throw error;
       await this.files.write(`${chatDirectory}/${chat.id}.json`, json(chat));
     }
-    await this.chatIndex.updated(forest, chat);
+    if (this.readyForRecovery) await this.chatIndex.updated(forest, chat);
     await this.files.remove(transactionPath);
   }
 }

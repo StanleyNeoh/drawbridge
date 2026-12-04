@@ -3,7 +3,7 @@ import type { ImageRecord } from "../../shared/image-records";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 
 type Snapshot = { forest: ForestManifestV1; chats: ChatRecordV1[]; availableResourceIds: string[]; images?: ImageRecord[]; notes?: NoteRecordV1[] };
-export type MatchKind = "Tree title" | "Chat title" | "Opening question" | "Question" | "Answer" | "Excerpt";
+export type MatchKind = "Library title" | "Chat title" | "Opening question" | "Question" | "Answer" | "Excerpt";
 export type SearchMatch = {
   treeId: string; resourceId?: string; unavailable: boolean; kind: MatchKind;
   label: string; target: string; anchor?: PassageAnchorV1;
@@ -32,12 +32,12 @@ export function searchForest(session: Snapshot, query: string, resourceId = "", 
         matches.push({ treeId: tree.id, resourceId: resource, unavailable: missing, kind: category, label, target, anchor: location?.(from, to) });
       }
     };
-    const first = entries.find(chat => chat.parent?.kind !== "branch") ?? entries[0];
+    const first = entries.find(chat => chat.reference?.parent.kind !== "chat") ?? entries[0];
     const root = tree.root.kind === "chat" ? tree.root.chatId : available.has(tree.root.resourceId) ? tree.root.resourceId : first?.id;
-    if (root) add("Tree title", tree.title, root);
+    if (root) add("Library title", tree.title, root);
     for (const chat of entries) {
       if (chat.label) add("Chat title", chat.label, chat.id);
-      const parent = chat.parent?.anchor;
+      const parent = chat.reference?.anchor;
       if (parent && "text" in parent) add("Excerpt", parent.text.quote, chat.id, () => parent);
       for (const [index, turn] of chat.turns.entries()) {
         function message(category: MatchKind, record: { id: UUID; revision: typeof turn.question.revision; text: string }) {
@@ -64,26 +64,27 @@ export function forestGraph(session: Omit<Snapshot, "chats"> & { chats: (ChatRec
   ];
   const ids = new Set<string>(nodes.map(node => node.id));
   const edges: { source: string; target: string; label: string; anchor?: PassageAnchorV1 }[] = [];
+  const addReference = (parentId: string, childId: string, anchor?: PassageAnchorV1) => {
+    if (ids.has(parentId) && ids.has(childId)) edges.push({ source: parentId, target: childId,
+      label: anchor ? "Anchored reference" : "Unanchored reference", anchor });
+  };
   for (const chat of session.chats) {
-    const parent = chat.parent;
-    const root = session.forest.trees.find(tree => tree.id === chat.treeId)?.root;
-    const source = parent?.kind === "source" ? parent.anchor.source.resourceId : parent?.kind === "branch" ? parent.anchor.chatId
-      : root && root.kind !== "chat" ? root.resourceId : undefined;
-    if (source && ids.has(source)) edges.push({ source, target: chat.id, label: parent?.kind === "branch" ? "Branch" : "Source", anchor: parent?.anchor });
+    const { reference } = chat;
+    if (reference) addReference(reference.parent.id, chat.id, reference.anchor);
   }
   for (const note of session.notes ?? []) {
     const source = note.parent?.id ?? (note.anchor && ("source" in note.anchor ? note.anchor.source.resourceId : note.anchor.chatId));
-    if (source && ids.has(source) && ids.has(note.id)) edges.push({ source, target: note.id, label: "Note", anchor: note.anchor });
+    if (source) addReference(source, note.id, note.anchor);
   }
   for (const file of session.forest.resources) {
     if (!file.parent || !ids.has(file.parent.id) || edges.some(edge => edge.target === file.resourceId && edge.source === file.parent?.id)) continue;
-    edges.push({ source: file.parent.id, target: file.resourceId, label: "Attached", anchor: file.anchor });
+    addReference(file.parent.id, file.resourceId, file.anchor);
   }
-  for (const image of session.images ?? []) if (image.parent && ids.has(image.parent.id)) {
-    edges.push({ source: image.parent.id, target: image.id, label: "Attached", anchor: image.anchor });
+  for (const image of session.images ?? []) if (image.parent) {
+    addReference(image.parent.id, image.id, image.anchor);
   }
   for (const link of links) if (ids.has(link.chatId) && ids.has(link.resourceId)) {
-    edges.push({ source: link.chatId, target: link.resourceId, label: "Cheatsheet" });
+    edges.push({ source: link.chatId, target: link.resourceId, label: "Cheat sheet" });
   }
   return { nodes, edges };
 }

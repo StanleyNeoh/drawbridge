@@ -5,13 +5,17 @@ export type NodeKind = "chat" | "markdown" | "pdf" | "image";
 
 export type ToolPreferences = Partial<Record<NodeKind, Partial<Record<ToolName, boolean>>>>;
 
-export type RootSourceContext =
-  | { kind: "pdf"; from: number; to: number }
+export type PdfPageRange = { kind: "pdf"; from: number; to: number };
+export type ConversationContextMode = "selected-message" | "full-history";
+export type ConversationSourceContext = { kind: "chat"; mode: ConversationContextMode };
+
+export type NodeSourceContext =
+  | PdfPageRange
   | { kind: "markdown"; mode: "whole-file" }
   | { kind: "image"; mode: "region" }
-  | { kind: "chat"; mode: "selected-message" | "full-history" };
+  | ConversationSourceContext;
 
-export type EffectiveSourceContext = RootSourceContext
+export type EffectiveSourceContext = NodeSourceContext
   | { kind: "pdf"; mode: "all-pages" }
   | ({ kind: "pdf"; mode: "page-window" } & PageWindow);
 
@@ -21,7 +25,7 @@ export interface NodeDefinition {
   sourceContext: {
     label: string;
     expansionUnit?: "page" | "line";
-    resolve(context: RootSourceContext | undefined, defaults: Pick<ForestSettings, "pageWindow" | "conversationContextMode"> | undefined): EffectiveSourceContext;
+    resolve(context: NodeSourceContext | undefined, defaults: Pick<ForestSettings, "pageWindow" | "conversationContextMode"> | undefined): EffectiveSourceContext;
     instructions(context: EffectiveSourceContext): string;
   };
 }

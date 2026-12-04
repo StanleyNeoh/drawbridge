@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtemp, writeFile, rm, copyFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,26 +24,32 @@ async function wait(check: () => boolean) {
   expect(check()).toBe(true);
 }
 
-test("only the source file is read even when a legacy request names another file", async () => {
+test("a conversation reads its Markdown parent without bringing in the PDF above it", async () => {
   await withStore(async (store, root) => {
-    await writeFile(join(root, "source.md"), "Source material.");
-    await writeFile(join(root, "other.md"), "Unrelated material.");
-    const files = (await store.snapshot()).forest.resources;
-    const source = files.find(file => file.relativePath === "source.md")!;
-    const other = files.find(file => file.relativePath === "other.md")!;
+    await copyFile(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(root, "parent.pdf"));
+    const pdf = (await store.snapshot()).forest.resources.find(file => file.kind === "pdf")!;
+    const markdownId = parseUuid("10000000-0000-4000-8000-000000000001");
+    const quote = "Source material.";
+    await store.saveNote({ version: 1, id: markdownId, title: "Observations", body: quote,
+      parent: { kind: "pdf", id: pdf.resourceId } });
+    const { resource: markdown } = await store.readResource(markdownId);
     const reads: string[] = [];
     const read = store.readResource.bind(store);
     store.readResource = async id => { reads.push(id); return read(id); };
     const jobs = new ForestJobs(store, new MockProvider(0));
-    const receipt = await jobs.ask(source.resourceId, "Summarize.", undefined, {
-      maximumSourceContext: "paragraph", resourceIds: [other.resourceId], requestWebSearch: false,
+    const anchor = { version: 1, kind: "markdown-text", source: { ...markdown, kind: "markdown" }, revision: markdown.revision,
+      text: { from: 0, to: quote.length, quote, prefix: "", suffix: "" } } as const;
+    const receipt = await jobs.ask({ kind: "source", anchor }, "Summarize.", undefined, {
+      maximumSourceContext: "paragraph", resourceIds: [pdf.resourceId], requestWebSearch: false,
     });
     await wait(() => jobs.activeCount === 0);
-    expect(reads).toEqual([source.resourceId]);
-    await store.updateResearchSettings(null, { exclusions: { resourceIds: [source.resourceId], directories: [] } });
+    expect(reads).toEqual([markdownId, markdownId]); // Anchor validation and context retrieval.
+    const { attempt } = (await store.readChat(receipt.chatId)).turns[0];
+    expect(attempt.requests?.[0].body.evidence).toMatchObject([{ text: `<focus>${quote}</focus>` }]);
+    await store.updateResearchSettings(null, { exclusions: { resourceIds: [markdownId], directories: [] } });
     await jobs.ask(null, "Continue.", receipt.chatId);
     await wait(() => jobs.activeCount === 0);
-    expect(reads).toEqual([source.resourceId]);
+    expect(reads).toEqual([markdownId, markdownId]);
   });
 });
 
@@ -179,6 +185,53 @@ test("reopened PDF roots apply the saved all-pages and page-window defaults", as
   });
 });
 
+test("a migrated PDF range follows the node and bounds direct questions and model expansion", async () => {
+  await withStore(async (store, root) => {
+    await copyFile(fileURLToPath(new URL("../../../fixtures/windows/forest/papers/mixed-scan.pdf", import.meta.url)), join(root, "paper.pdf"));
+    const file = (await store.snapshot()).forest.resources[0];
+    const treeId = parseUuid("20000000-0000-4000-8000-000000000001");
+    const range = { kind: "pdf", from: 1, to: 1 } as const;
+    await store.saveTree({ version: 1, id: treeId, root: file, title: "My library title", overrides: { sourceContext: range } });
+    await store.updateResearchSettings(null, { pageWindow: { before: 0, after: 0, allPages: true } });
+
+    const reopened = await ForestStore.open(root);
+    const path = join(root, ".meta", "pdf", file.resourceId + ".json");
+    expect(JSON.parse(await readFile(path, "utf8")).sourceContext).toEqual(range);
+    expect(await reopened.readTree(treeId)).toMatchObject({ title: "My library title", overrides: {} });
+    expect((await reopened.readTree(treeId)).overrides.sourceContext).toBeUndefined();
+    const requests: ChatProviderRequest[] = [];
+    const jobs = new ForestJobs(reopened, {
+      propose: new MockProvider(0).propose,
+      async answer(request) {
+        requests.push(request);
+        if (requests.length === 2) return { status: "completed", answer: { text: "", citations: [], research: {
+          answerMarkdown: "", localCitations: [], toolCalls: [
+            { name: "expand_source_context", sourceId: "source-1", range: { unit: "page", from: 2, to: 2 } },
+          ],
+        } } };
+        return { status: "completed", answer: { text: "Read the scoped PDF.", citations: [] } };
+      },
+    });
+    const first = await jobs.ask(file.resourceId, "Read the PDF.");
+    await wait(() => jobs.activeCount === 0);
+    await reopened.renameFile("paper.pdf", "moved.pdf");
+    await jobs.ask(null, "Read more.", first.chatId);
+    await wait(() => jobs.activeCount === 0);
+    for (const request of requests) {
+      expect(request.research?.source).toEqual(range);
+      expect(request.evidence).toMatchObject([{ location: { kind: "pdf", page: 1 } }]);
+    }
+    expect(requests[2].contextStatus).toEqual(["source-1 page 2–2 (outside source scope)"]);
+    expect((await reopened.readResource(file.resourceId)).resource).toMatchObject({ relativePath: "moved.pdf", sourceContext: range });
+
+    await reopened.updatePdfSourceContext(file.resourceId, null);
+    const restored = await ForestStore.open(root);
+    expect((await restored.readManifest()).resources.find(entry => entry.resourceId === file.resourceId)?.sourceContext).toBeUndefined();
+    expect(JSON.parse(await readFile(path, "utf8"))).not.toHaveProperty("sourceContext");
+    expect((await restored.readManifest()).settings.pageWindow?.allPages).toBe(true);
+  });
+});
+
 test("all-pages PDF roots send full pages beyond the excerpt limit with the saved focus", async () => {
   await withStore(async (store, root) => {
     const pageCount = 26;
@@ -265,7 +318,7 @@ test("anchored Markdown sends the focused section and whole file and reports sup
     expect(requests[1].contextStatus).toContain("source-1 line 1–9 (already supplied or empty)");
     expect(requests[1].contextStatus).toHaveLength(4);
     const chat = await store.readChat(receipt.chatId);
-    expect(chat.parent).toEqual({ kind: "source", anchor });
+    expect(chat.reference).toEqual({ parent: { kind: "markdown", id: file.resourceId }, anchor });
     expect(chat.turns[0].attempt).toMatchObject({ status: "completed", answer: { text: "It was 24 mm." } });
   });
 });
@@ -335,7 +388,7 @@ test("the hosted follow-up preserves Unicode and math with web and local citatio
   });
 });
 
-test("a hosted branch can cite its Markdown root, a wrapped PDF quote, and an ancestor message", async () => {
+test("a hosted branch can cite its parent message without reopening the documents it cited", async () => {
   await withStore(async (store, root) => {
     const markdownText = "The baseline group recorded 18 mm. The control group recorded 24 mm.";
     const markdown = await store.createMarkdown("results.md", markdownText);
@@ -353,24 +406,17 @@ test("a hosted branch can cite its Markdown root, a wrapped PDF quote, and an an
     parentAttempt.evidence = { ...original.history, citations: [{ claim: { from: 0, to: 12 }, evidenceIds: [original.history.sources[0].id] }] };
     await store.saveChat(parentChat);
     const parentQuote = parentAttempt.answer.text.slice(0, 13);
-    let clarificationCalls = 0;
+    const requests: ChatProviderRequest[] = [];
     const provider: ModelProvider = {
       propose: new MockProvider(0).propose,
       async answer() { return { status: "completed", answer: { text: "Draft", citations: [] } }; },
       async answerHosted(request) {
-        expect(request.messages[1]).toMatchObject({ role: "assistant", messageRef: "msg-2", text: expect.stringContaining(`<focus>${parentQuote}</focus>`) });
-        expect(request.evidence).toHaveLength(2);
-        const text = "The control recorded $24$ mm. The guide discusses rain. The earlier answer was provisional.";
+        requests.push(request);
+        const text = "The earlier answer was provisional. The guide discusses rain.";
         return { status: "completed", answer: { text, citations: [], research: { answerMarkdown: text, toolCalls: [], localCitations: [
-          { answerQuote: "The control recorded $24$ mm.", evidence: [{ sourceId: "source-1", quote: "group recorded" }] },
-          { answerQuote: "The guide discusses rain.", evidence: [{ sourceId: "source-2", quote: "before rain" }] },
+          { answerQuote: "The guide discusses rain.", evidence: [{ sourceId: "source-1", quote: "before rain" }] },
           { answerQuote: "The earlier answer was provisional.", evidence: [{ messageRef: "msg-2", quote: parentQuote }] },
         ] } } };
-      },
-      async clarifyCitations(request) {
-        clarificationCalls++;
-        expect(request).toMatchObject([{ citationId: "citation-1", quote: "group recorded", source: "source-1" }]);
-        return '{"matches":[{"citationId":"citation-1","matchId":"match-2"}]}';
       },
     };
     const jobs = new ForestJobs(store, provider);
@@ -379,10 +425,10 @@ test("a hosted branch can cite its Markdown root, a wrapped PDF quote, and an an
       text: { from: 0, to: parentQuote.length, quote: parentQuote, prefix: "", suffix: "" } } }, "Compare these findings.");
     await wait(() => jobs.activeCount === 0);
     const saved = await (await ForestStore.open(root)).readChat(branch.chatId);
-    expect(clarificationCalls).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].messages[1]).toMatchObject({ role: "assistant", messageRef: "msg-2", text: expect.stringContaining(`<focus>${parentQuote}</focus>`) });
+    expect(requests[0].evidence).toEqual([]);
     expect(saved.turns[0].attempt.evidence?.sources).toMatchObject([
-      { kind: "local", anchor: { kind: "markdown-text", text: { from: markdownText.lastIndexOf("group recorded") } } },
-      { kind: "local", anchor: { kind: "pdf-text", text: { quote: "beforerain" } } },
       { kind: "chat", anchor: { chatId: parent.chatId, messageId: parentAttempt.answer.id } },
     ]);
   });

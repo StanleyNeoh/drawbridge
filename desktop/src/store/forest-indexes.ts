@@ -38,9 +38,9 @@ export async function rebuildLinks(files: ForestFiles, chats: ChatSummary[], not
     else parents.set(parentId, [child]);
   }
   for (const chat of chats) {
-    if (chat.location.kind === "standalone") continue;
-    add(chat.location.kind === "branch" ? chat.location.chatId : chat.location.resourceId, {
-      id: chat.id, kind: "chat", title: chat.title, metaPath: `${chatDirectory}/${chat.id}.json`, anchor: chat.parent?.anchor,
+    if (!chat.reference) continue;
+    add(chat.reference.parent.id, {
+      id: chat.id, kind: "chat", title: chat.title, metaPath: `${chatDirectory}/${chat.id}.json`, anchor: chat.reference.anchor,
     });
   }
   for (const note of notes) {

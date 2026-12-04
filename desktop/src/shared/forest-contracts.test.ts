@@ -13,6 +13,7 @@ import {
   parseForestRelativePath,
   parseResourceRef,
   parseUuid,
+  type ChatParentV1,
   type ChatRecordV1,
   type ForestManifestV1,
   type NoteRecordV1,
@@ -53,7 +54,7 @@ async function readRecords<Record extends { version: 1; id: UUID }>(folder: stri
 
 async function openFixture(folder: string) {
   const manifest = await readRecord<ForestManifestV1>(join(folder, ".meta", "forest.json"));
-  const chats = await readRecords<ChatRecordV1>(join(folder, ".chats"));
+  const chats = await readRecords<ChatRecordV1 & { parent: ChatParentV1 | null }>(join(folder, ".chats"));
   const notes = await readRecords<NoteRecordV1>(join(folder, ".meta", "notes"));
   const documents = new Map<UUID, string>();
   assert.equal(manifest.version, 1);

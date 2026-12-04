@@ -6,6 +6,8 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from "re
 import { Thread, type ThreadComponents } from "@/renderer/components/thread.aui";
 import type { ChatAttemptV1, ChatRecordV1, ChatTextAnchorV1, ForestManifestV1, NoteRecordV1, PassageAnchorV1, ResourceRecord, WholeAnswerAnchorV1 } from "../../shared/forest-contracts";
 import type { HostOperations } from "../../shared/host-contracts";
+import type { ConversationContextMode, PdfPageRange } from "../../shared/nodes";
+import { conversationContextLabels, isConversationContextMode } from "../../shared/nodes/conversation";
 import type { ImageRecord } from "../../shared/image-records";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/provider-contracts";
 import { visiblePassageText, type DeletionTarget, type PdfRegionAnchorV1 } from "../../shared/forest-contracts";
@@ -62,6 +64,8 @@ export interface ForestWorkbenchApi {
   cancelProposal(requestId: string): Promise<void>;
   refresh(): Promise<ForestSession>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
+  setPdfSourceContext(id: string, range: PdfPageRange | null): Promise<void>;
+  setConversationSourceContext(id: string, mode: ConversationContextMode | null): Promise<void>;
   readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;
   ask(resourceId: string | null, question: string, chatId?: string, scope?: ResearchScope, modelFileId?: string): Promise<{ chatId: string; attemptId: string }>;
   researchSettings(tree: string | null, patch: Partial<ForestSettings>, revoke?: boolean): Promise<void>;
@@ -107,6 +111,7 @@ interface ConversationOptions {
   retry?(questionId: string, attemptId: string): Promise<void>;
   ancestors?(): ChatSummary[];
   updateDetails?(label?: string, bookmarked?: boolean): Promise<void>;
+  updateSourceContext(mode: ConversationContextMode | null): Promise<void>;
   draftTitle: string;
   branches?(): Array<{chat: ChatSummary; unread:boolean}>;
   marks?(): Array<ChatTextAnchorV1|WholeAnswerAnchorV1>;
@@ -145,7 +150,7 @@ function attemptText(attempt: ChatAttemptV1) {
 function conversationSnapshot(chat: ChatRecordV1 | undefined, options: ConversationOptions) {
   const branches = options.branches?.() ?? [];
   const marks = options.marks?.() ?? [];
-  const signature = JSON.stringify([chat, branches.map(({chat, unread}) => [chat.id, chatTitle(chat), unread, chat.parent]), marks]);
+  const signature = JSON.stringify([chat, branches.map(({chat, unread}) => [chat.id, chatTitle(chat), unread, chat.reference]), marks]);
   return { chat, branches, marks, signature };
 }
 
@@ -210,14 +215,14 @@ function ConversationReplyDetails() {
   return <>
     {attempt.status === "completed" && attempt.cheatsheet ? <div className="wb-cheatsheet-result">
       <span>{attempt.cheatsheet.relativePath.split("/").at(-1)}</span>
-      <button type="button" className="wb-source-link" onClick={() => options.open(attempt.cheatsheet!.resourceId)}>Open cheatsheet</button>
+      <button type="button" className="wb-source-link" onClick={() => options.open(attempt.cheatsheet!.resourceId)}>Open cheat sheet</button>
     </div> : null}
     {answer ? branches.map(({ chat, unread }) => {
-      const parent = chat.parent;
-      if (parent?.kind !== "branch" || parent.anchor.messageId !== answer.id) return null;
+      const anchor = chat.reference?.anchor;
+      if (!anchor || !("messageId" in anchor) || anchor.messageId !== answer.id) return null;
       return <button key={chat.id} type="button" className="wb-source-link wb-branch-marker"
-        title={visiblePassageText(parent.anchor.text)} data-unread={unread ? "" : undefined}
-        onClick={() => options.open(chat.id)} onContextMenu={event => options.onPassageContext?.(event.nativeEvent, parent.anchor)}>
+        title={anchor.kind === "chat-text" ? visiblePassageText(anchor.text) : undefined} data-unread={unread ? "" : undefined}
+        onClick={() => options.open(chat.id)} onContextMenu={event => options.onPassageContext?.(event.nativeEvent, anchor)}>
         {chatTitle(chat)}
       </button>;
     }) : null}
@@ -285,7 +290,7 @@ export function createConversation(options: ConversationOptions) {
   sourceStatus.hidden = !options.sourceUnavailable;
   const actions = element("div", "wb-conversation-actions");
   sourceBar.append(label, rename, sourceStatus, actions);
-  const source = options.openSource && iconButton("Jump to anchored source", "link", options.openSource);
+  const source = options.openSource && iconButton("Jump to anchor", "link", options.openSource);
   if (source) {
     source.disabled = !!options.sourceUnavailable;
     actions.append(source);
@@ -294,6 +299,43 @@ export function createConversation(options: ConversationOptions) {
     if (summary) options.openModelCalls({ kind: "conversation", conversation: { id: summary.id, label: chatTitle(summary) }, openedAt: options.openedAt });
   });
   debug.hidden = true;
+  const contextButton = iconButton("Conversation source context", "settings", () => {
+    if (!summary) return;
+    const dialog = element("dialog", "wb-note-dialog wb-chat-details");
+    dialog.setAttribute("aria-label", "Conversation source context");
+    const form = element("form");
+    const mode = element("select");
+    mode.setAttribute("aria-label", "Context for branches");
+    mode.add(new Option("Use forest defaults", ""));
+    for (const [value, text] of Object.entries(conversationContextLabels)) mode.add(new Option(text, value));
+    mode.value = summary.sourceContext?.mode ?? "";
+    const submit = element("button", "wb-button", "Save source context");
+    submit.type = "submit";
+    const cancel = button("Cancel", () => dialog.close());
+    const actions = element("div", "wb-passage-buttons");
+    actions.append(submit, cancel);
+    const message = element("p");
+    message.setAttribute("role", "alert");
+    form.append(mode, actions, message);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const value = mode.value;
+      if (submit.disabled || (value !== "" && !isConversationContextMode(value))) return;
+      mode.disabled = submit.disabled = cancel.disabled = true;
+      message.textContent = "";
+      try { await options.updateSourceContext(value || null); dialog.close(); }
+      catch (error) {
+        message.textContent = error instanceof Error ? error.message : String(error);
+        mode.disabled = submit.disabled = cancel.disabled = false;
+      }
+    });
+    dialog.append(element("h2", undefined, "Conversation source context"), form);
+    dialog.addEventListener("cancel", event => { if (submit.disabled) event.preventDefault(); });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    panel.append(dialog);
+    dialog.showModal(); mode.focus();
+  });
+  contextButton.hidden = true;
   const bookmark = iconButton("Bookmark conversation", "bookmark", async () => {
     if (!summary || !options.updateDetails) return;
     bookmark.disabled = true;
@@ -306,6 +348,7 @@ export function createConversation(options: ConversationOptions) {
     label.textContent = chatTitle(next);
     label.title = chatTitle(next);
     debug.hidden = false;
+    contextButton.hidden = false;
     renameButton.hidden = !options.updateDetails;
     bookmark.hidden = !options.updateDetails;
     bookmark.setAttribute("aria-pressed", String(next.bookmarked));
@@ -317,7 +360,7 @@ export function createConversation(options: ConversationOptions) {
     }
   }
   bookmark.hidden = true;
-  actions.append(debug, bookmark, renameButton);
+  actions.append(debug, bookmark, renameButton, contextButton);
   panel.append(sourceBar);
   const relatedBar = element("div", "wb-panel-bar wb-conversation-related");
   let fileLink: HTMLButtonElement | undefined;

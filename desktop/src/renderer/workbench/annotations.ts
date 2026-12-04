@@ -55,7 +55,7 @@ export function showAnnotations(root:HTMLElement, session:ForestSession,
     groups.set(key,value); return value;
   }
   for (const note of session.notes ?? []) if (note.anchor) group(note.anchor).notes.push(note);
-  for (const chat of session.chats) if (chat.parent) group(chat.parent.anchor).chats.push(chat);
+  for (const chat of session.chats) if (chat.reference?.anchor) group(chat.reference.anchor).chats.push(chat);
   for (const entry of session.anchors ?? []) group(entry.anchor).highlights++;
   const list = element("div","wb-annotations");
   if (!groups.size) list.append(element("p",undefined,"No saved passages."));
@@ -79,7 +79,7 @@ export function removalList(session: ForestSession, plan: DeletionPlan) {
   const list = element("ul");
   for (const id of plan.notes) {
     const record = session.notes?.find(note => note.id === id);
-    list.append(element("li", undefined, "Note · " + (record?.title || record?.body || "Untitled")));
+    list.append(element("li", undefined, "Markdown document · " + (record?.title || record?.body || "Untitled")));
   }
   for (const id of plan.chats) {
     const record = session.chats.find(c => c.id === id);

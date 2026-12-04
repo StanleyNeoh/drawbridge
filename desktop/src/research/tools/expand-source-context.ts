@@ -1,10 +1,10 @@
 import { nodeDefinitions } from "../../shared/nodes";
 import { allowsPdfPages } from "../../shared/nodes/pdf";
-import type { UUID } from "../../shared/forest-contracts";
+import type { ChatRecordV1 } from "../../shared/forest-contracts";
 import type { ResearchToolCall } from "../prompts/research-reply";
-import { maximumContextItems, mayUseFile, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
+import { eligible, maximumContextItems, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
 
-export async function expandContext(store: ResearchStore, research: ResearchResult, treeId: UUID,
+export async function expandContext(store: ResearchStore, research: ResearchResult, chat: ChatRecordV1,
   call: Extract<ResearchToolCall, { name: "expand_source_context" }>, signal: AbortSignal) {
   const { unit, from, to } = call.range;
   const label = `${call.sourceId} ${unit} ${from}–${to}`;
@@ -15,14 +15,15 @@ export async function expandContext(store: ResearchStore, research: ResearchResu
     return;
   }
   const forest = await store.readManifest();
-  const tree = forest.trees.find(item => item.id === treeId);
+  const tree = forest.trees.find(item => item.id === chat.treeId);
+  const parent = chat.reference?.parent;
   const file = forest.resources.find(item => item.resourceId === source.anchor.source.resourceId && item.revision === source.anchor.revision);
-  if (!tree || !file || !mayUseFile(file, forest, tree) || unit !== nodeDefinitions[file.kind].sourceContext.expansionUnit) {
+  if (!tree || !file || parent?.id !== file.resourceId || parent.kind !== file.kind ||
+    !eligible(file, policy(forest.settings, tree)) || unit !== nodeDefinitions[file.kind].sourceContext.expansionUnit) {
     research.history.skipped.push(label + " (source or revision unavailable)");
     return;
   }
-  const rootContext = tree.overrides.sourceContext;
-  if (tree.root.kind === "pdf" && tree.root.resourceId === file.resourceId && !allowsPdfPages(rootContext, from, to)) {
+  if (!allowsPdfPages(file.sourceContext, from, to)) {
     research.history.skipped.push(label + " (outside source scope)");
     return;
   }

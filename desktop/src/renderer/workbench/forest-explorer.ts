@@ -105,8 +105,8 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     const label = note.title || note.body;
     const item = note.relativePath
       ? row(note.id, label, "MD", () => actions.open(note.id), { kind: "file", id: note.id, path: note.relativePath, note })
-      : row(note.id, label, "note", () => actions.edit(note), { kind: "note", id: note.id });
-    item.setAttribute("aria-label", "Note · " + label);
+      : row(note.id, label, "MD", () => actions.edit(note), { kind: "note", id: note.id });
+    item.setAttribute("aria-label", "Markdown document · " + label);
     const annotation: Annotation = { id: note.id, item };
     if (note.relativePath) {
       item.disabled = !available.has(note.id);
@@ -141,9 +141,9 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
   function addChat(parent: HTMLElement, chat: ChatSummary) {
     if (seen.has(chat.id)) return;
     seen.add(chat.id);
-    const badge = chat.parent ? "anchored" : chat.location.kind === "standalone" ? "chat" : "source";
+    const badge = chat.reference?.anchor ? "anchored" : chat.location.kind === "standalone" ? "chat" : "unanchored";
     const item = row(chat.id, chatTitle(chat), badge, () => actions.open(chat.id), {kind:"conversation", id:chat.id});
-    const type = badge === "chat" ? "Standalone conversation" : badge === "source" ? "Source conversation" : "Anchored conversation";
+    const type = badge === "chat" ? "Standalone conversation" : badge === "unanchored" ? "Unanchored conversation" : "Anchored conversation";
     item.dataset.description = chat.bookmarked ? type + ". Bookmarked." : type + ".";
     if (chat.location.kind === "standalone") {
       item.draggable = true;

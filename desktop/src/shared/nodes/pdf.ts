@@ -14,7 +14,7 @@ export const pdf: NodeDefinition = {
     },
     instructions(context) {
       if (context.kind !== "pdf") throw new Error("Expected PDF source context");
-      if ("from" in context) return `The root PDF source is scoped to pages ${context.from} through ${context.to}, inclusive.`;
+      if ("from" in context) return `The PDF source context is scoped to pages ${context.from} through ${context.to}, inclusive.`;
       if (context.mode === "all-pages") return "The initial PDF context covers the whole file. Use the page locations and supplied focus marker.";
       return `The initial PDF context covers the focus page, up to ${context.before} page(s) before and ${context.after} page(s) after. Use the page locations and supplied focus marker.`;
     },

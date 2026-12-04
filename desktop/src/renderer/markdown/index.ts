@@ -66,7 +66,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
       </div>
       <div class="md-status" role="status">
         <span id="md-edit-status">Right-click a selection to add a task, or press Ctrl+Shift+Enter.</span>
-        <span id="md-preview-status" hidden>Right-click selected text to add a note or ask a question.</span>
+        <span id="md-preview-status" hidden>Right-click selected text to add a Markdown document or ask a question.</span>
       </div>
     </div>
   `;
@@ -84,7 +84,7 @@ export function mountMarkdown(root: HTMLElement, file: OpenDocument) {
   const previewHint = previewStatus.textContent;
   const currentStatus = () => rendered ? previewStatus : status;
   root.querySelector("h1")!.textContent = file.name;
-  const ask = iconButton("Ask about source", "message", () => {
+  const ask = iconButton("Ask about this document", "message", () => {
     void file.ask().catch(error => { currentStatus().textContent = String(error); });
   }, "md-icon");
   root.querySelector(".md-file-actions")!.prepend(ask);

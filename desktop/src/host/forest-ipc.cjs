@@ -236,7 +236,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
     const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId);
     return current.jobs.ask(id, question, chatId, scope, file);
   });
-  bound("research-settings", (current, tree, patch, revoke) => {
+  bound("research-settings", async (current, tree, patch, revoke) => {
     if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Invalid research settings");
     if (tree === null) {
       if (Object.keys(patch).some(key => !["pageWindow", "conversationContextMode", "toolPreferences"].includes(key))) throw new Error("Invalid forest research settings");
@@ -245,12 +245,18 @@ function registerForestHandlers(profile, getWindow, trusted) {
       if (Object.keys(patch).length !== 1 || !Object.hasOwn(patch, "sourceContext") ||
           (scope !== undefined && (scope?.kind !== "chat" || !["selected-message", "full-history"].includes(scope.mode))))
         throw new Error("Invalid conversation source context");
+      const { root } = await current.store.readTree(tree);
+      if (root.kind !== "chat") throw new Error("Choose a conversation.");
+      await current.store.updateConversationSourceContext(root.chatId, scope?.mode ?? null);
+      if (revoke === true) await current.store.updateResearchSettings(tree, {}, true);
+      return;
     }
     return current.store.updateResearchSettings(tree, patch, revoke === true);
   });
+  bound("conversation-source-context", (current, id, mode) => current.store.updateConversationSourceContext(id, mode));
   async function pdfSource(current, id) {
     const { resource, content } = await current.store.readResource(id);
-    if (resource.kind !== "pdf" || typeof content === "string") throw new Error("Choose a PDF root");
+    if (resource.kind !== "pdf" || typeof content === "string") throw new Error("Choose a PDF document.");
     return { count: await pdfPageCount(content), revision: resource.revision };
   }
   bound("pdf-page-count", async (current, id) => (await pdfSource(current, id)).count);

@@ -516,7 +516,7 @@
 .wb-action-error { margin: 0; color: var(--wb-warning-ink); }
 
 .wb-reader-bar { justify-content: start; gap: 3px; }
-.wb-reader-bar :is(input,select), .wb-note-dialog :is(input,textarea) {
+.wb-reader-bar :is(input,select), .wb-note-dialog :is(input,textarea,select) {
   border: 1px solid var(--line); border-radius: 2px; background: var(--surface); color: var(--ink); font: inherit;
 }
 .wb-reader-bar :is(input,select) { font-size: 12px; height: 24px; }

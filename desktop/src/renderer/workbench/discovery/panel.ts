@@ -74,13 +74,13 @@ function mountSearch(content: HTMLElement, options: Controls) {
   const current = currentTree?.root.kind !== "chat" && currentTree?.root.resourceId || currentId;
   const files = select("Search scope", [
     ["", "All forest"],
-    ...(session.forest.resources.some(file => file.resourceId === current) ? [["current", "Current resource"] as [string, string]] : []),
+    ...(session.forest.resources.some(file => file.resourceId === current) ? [["current", "Current file"] as [string, string]] : []),
     ...session.forest.resources.map(file => [file.resourceId, file.relativePath] as [string, string]),
   ]);
-  const classes = select("Match type", ["", "Tree title", "Chat title", "Opening question", "Question", "Answer", "Excerpt"]
+  const classes = select("Match type", ["", "Library title", "Chat title", "Opening question", "Question", "Answer", "Excerpt"]
     .map(value => [value, value || "All match types"]));
   const unavailable = element("input"); unavailable.type = "checkbox";
-  const label = element("label"); label.append(unavailable, "Unavailable sources");
+  const label = element("label"); label.append(unavailable, "Unavailable files");
   const organize = iconButton("Organize library", "folder", () => showLibrary(organize, options));
   controls.append(query, files, classes, label, organize);
   let request = 0;
@@ -99,8 +99,8 @@ function mountSearch(content: HTMLElement, options: Controls) {
       let group = groups.get(match.treeId);
       if (!group) {
         group = element("details"); group.open = true;
-        const title = session.forest.trees.find(tree => tree.id === match.treeId)?.title ?? "Tree";
-        group.append(element("summary", undefined, title + (match.unavailable ? " · source unavailable" : "")));
+        const title = session.forest.trees.find(tree => tree.id === match.treeId)?.title ?? "Library entry";
+        group.append(element("summary", undefined, title + (match.unavailable ? " · file unavailable" : "")));
         groups.set(match.treeId, group); output.append(group);
       }
       group.append(button(match.kind + " · " + match.label, () => visit(match.target,
@@ -142,11 +142,11 @@ function showLibrary(trigger: HTMLElement, options: Controls) {
         parent = groups.get(path)!;
       }
       const row = element("div", "discovery-library-row");
-      const chat = session.chats.find(c => c.treeId === tree.id && c.parent?.kind !== "branch");
+      const chat = session.chats.find(c => c.treeId === tree.id && c.reference?.parent.kind !== "chat");
       const target = tree.root.kind === "chat" ? tree.root.chatId : chat?.id || tree.root.resourceId;
       const edit = iconButton("Rename or move " + tree.title, "edit", () => {
         const form = element("form", "discovery-edit");
-        const title = element("input"); title.value = tree.title; title.required = true; title.maxLength = 160; title.setAttribute("aria-label", "Tree title");
+        const title = element("input"); title.value = tree.title; title.required = true; title.maxLength = 160; title.setAttribute("aria-label", "Library title");
         const folder = element("input"); folder.value = tree.libraryFolder ?? ""; folder.placeholder = "Library folder"; folder.setAttribute("aria-label", "Library folder");
         const submit = element("button", "wb-button wb-icon-button"); submit.type = "submit";
         labelIconButton(submit, "Save");
@@ -162,7 +162,7 @@ function showLibrary(trigger: HTMLElement, options: Controls) {
       row.append(button(tree.title, () => { dialog.close(); visit(target); }, "discovery-row"), edit);
       parent.append(row);
     }
-    if (!session.forest.trees.length) output.append(element("p", undefined, "No saved trees."));
+    if (!session.forest.trees.length) output.append(element("p", undefined, "No library entries."));
   };
   render();
   void options.host.prepareLibrary().then(options.refresh).then(() => { if (dialog.open && !output.querySelector("form")) render(); }).catch(report);

@@ -24,7 +24,7 @@ export async function annotate(page, action, text = "", region) {
   const menu = await openPassage(page,region);
   await menu.getByRole("menuitem", { name: action, exact: true }).click();
   const box = page.getByRole("dialog", { name: "Selected passage" });
-  await box.getByRole("textbox",{name:"Note or question"}).fill(text);
+  await box.getByRole("textbox",{name:"Markdown content or question"}).fill(text);
   await box.getByRole("button",{name:action,exact:true}).click();
   await box.waitFor({state:"hidden"});
 }

@@ -1,4 +1,5 @@
 import { enabledTools, isNodeKind, nodeDefinitions, type NodeKind } from "../../shared/nodes";
+import { conversationContextLabels } from "../../shared/nodes/conversation";
 import type { ForestSettings } from "../../shared/forest-contracts";
 import { toolDefinitions, type ToolName } from "../../shared/tools";
 import type { ForestSession } from "../chat/conversation";
@@ -169,8 +170,7 @@ function pdfContextFields(label: (text: string, input: HTMLElement) => void) {
 
 function conversationContextFields(label: (text: string, input: HTMLElement) => void) {
   const mode = element("select");
-  mode.add(new Option("Current bubble", "selected-message"));
-  mode.add(new Option("Chat history", "full-history"));
+  for (const [value, text] of Object.entries(conversationContextLabels)) mode.add(new Option(text, value));
   label("Conversation context", mode);
   return {
     read(): SourceSettings {

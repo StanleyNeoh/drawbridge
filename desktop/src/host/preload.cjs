@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld("drawbridge", {
   researchSettings: (session, tree, patch, revoke) => ipcRenderer.invoke("forest:research-settings", session, tree, patch, revoke),
   pdfPageCount: (session, resource) => ipcRenderer.invoke("forest:pdf-page-count", session, resource),
   setPdfSourceContext: (session, resource, range) => ipcRenderer.invoke("forest:pdf-source-context", session, resource, range),
+  setConversationSourceContext: (session, conversation, mode) => ipcRenderer.invoke("forest:conversation-source-context", session, conversation, mode),
   openWebEvidence: (session, chat, attempt, source, kind) => ipcRenderer.invoke("forest:open-evidence", session, chat, attempt, source, kind),
   writeMarkdown: (session, ...args) => ipcRenderer.invoke("forest:write-markdown", session, ...args),
   recoverMarkdown: (session, id, text) => ipcRenderer.invoke("forest:recover-markdown", session, id, text),

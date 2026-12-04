@@ -352,7 +352,7 @@ try {
     if (!reopened.page.isClosed()) throw error;
   });
   await inspectorClosed;
-  await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("button",{name:"Jump to anchored source",exact:true}).click();
+  await page.getByRole("tabpanel",{name:childQuestion,exact:true}).getByRole("button",{name:"Jump to anchor",exact:true}).click();
   assert.equal(await page.evaluate(()=>getSelection().toString()),"first and second");
   const parent = page.getByRole("tabpanel",{name:renamedParent,exact:true});
   const mark = parent.locator(".md-preview strong").last();

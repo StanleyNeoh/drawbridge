@@ -48,7 +48,7 @@ export class DiscoveryService {
     const { forest, chats } = await this.store.snapshot();
     for (const tree of forest.trees as LibraryTree[]) {
       if (tree.titleOrigin) continue;
-      const first = chats.filter(chat => chat.treeId === tree.id && chat.parent?.kind !== "branch")
+      const first = chats.filter(chat => chat.treeId === tree.id && chat.reference?.parent.kind !== "chat")
         .sort((a, b) => (a.turns[0]?.question.createdAt ?? "").localeCompare(b.turns[0]?.question.createdAt ?? ""))[0];
       const question = first?.turns[0]?.question.text.trim();
       if (!question) continue;

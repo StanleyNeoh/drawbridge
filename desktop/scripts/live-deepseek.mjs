@@ -67,7 +67,7 @@ try {
       const clarification = body.messages[0]?.content?.startsWith("Resolve ambiguous citations for Drawbridge");
       const expectedPhrase = paperTest ? "attention mechanisms" : "median return time";
       const expectedEvidence = editing
-        ? !image && body.messages.some(m => typeof m.content === "string" && m.content.includes("[Source conversation]"))
+        ? !image && body.messages.some(m => typeof m.content === "string" && m.content.includes("[Open conversation]"))
         : clarification || image !== paperTest && body.messages.some(m => typeof m.content === "string" && m.content.includes(expectedPhrase));
       if (body.model !== "deepseek-flash" || !expectedEvidence || init.body.includes(JSON.stringify(folder).slice(1, -1))) throw Error("Unexpected evidence");
       result.requests++;
@@ -87,7 +87,7 @@ try {
   const fixtureReader = page.getByRole("region", { name: source, exact: true });
   let passage;
   if (paperTest) {
-    await fixtureReader.getByRole("button", { name: "Ask about source", exact: true }).and(fixtureReader.locator(":enabled")).waitFor();
+    await fixtureReader.getByRole("button", { name: "Ask about this document", exact: true }).and(fixtureReader.locator(":enabled")).waitFor();
     const span = fixtureReader.locator(".wb-text-layer span").filter({ hasText: /attention mechanisms/i }).first();
     await span.evaluate(node => {
       const text = node.firstChild;
@@ -137,7 +137,7 @@ try {
       const composer = page.getByRole("tabpanel", { name: title, exact: true }).getByRole("textbox", { name: "Question", exact: true });
       await composer.fill("/rasterise Attention summary as " + cheatsheet);
       await composer.press("Enter");
-      await page.getByRole("button", { name: "Open cheatsheet", exact: true }).click({ timeout: 90_000 });
+      await page.getByRole("button", { name: "Open cheat sheet", exact: true }).click({ timeout: 90_000 });
       const document = page.getByRole("tabpanel", { name: cheatsheet, exact: true });
       const editor = document.getByRole("textbox", { name: "Markdown editor", exact: true });
       await editor.press("Control+Home");
@@ -147,7 +147,7 @@ try {
       const request = document.getByRole("textbox", { name: "Edit request", exact: true });
       const heading = (await readFile(path.join(folder, cheatsheet), "utf8")).match(/^# .+$/m)?.[0];
       assert.ok(heading);
-      await request.fill(`Make two independent edits. Replace ${JSON.stringify(heading)} with "# Research notes" and replace "Source conversation" with "Source passage". Keep all other text as written.`);
+      await request.fill(`Make two independent edits. Replace ${JSON.stringify(heading)} with "# Research notes" and replace "Open conversation" with "Source passage". Keep all other text as written.`);
       await request.press("Control+Enter");
       const first = document.getByRole("button", { name: "Accept edit to Passage 1", exact: true });
       await first.waitFor({ timeout: 70000 });
@@ -164,7 +164,7 @@ try {
     if (editTest) {
       const persisted = await readFile(path.join(folder, cheatsheet), "utf8");
       assert.match(persisted, /^# Research notes\s*$/m);
-      assert.match(persisted, /\[Source conversation\]\(drawbridge:chat\/[a-f0-9-]+\)/);
+      assert.match(persisted, /\[Open conversation\]\(drawbridge:chat\/[a-f0-9-]+\)/);
       console.log("Saved only the accepted live edit and retained the cheatsheet’s conversation link.");
     }
     const reopened = await launch();

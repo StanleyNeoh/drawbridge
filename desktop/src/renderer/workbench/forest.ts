@@ -9,7 +9,7 @@ type NodeDetails = {
 
 type SourceLink = {
   target: string;
-  relation: "Source passage" | "Branch" | "Cheatsheet";
+  relation: "Anchored reference" | "Cheat sheet";
 };
 
 export type ForestNode = NodeDetails & (
@@ -36,9 +36,9 @@ export const forestNodes: readonly ForestNode[] = [
     title: "Returning to a passage",
     graphLabel: "Return to a passage",
     position: { x: 0, y: 96 },
-    link: { target: paperId, relation: "Source passage" },
+    link: { target: paperId, relation: "Anchored reference" },
     excerpt: "Keep the source passage in view.",
-    question: "What should a passage link remember so I can come back to this exact line?",
+    question: "What should an anchor remember so I can come back to this exact line?",
     answer: "Keep the page, the selected text, and some surrounding context. The context helps distinguish identical quotes. Check the saved position against the document revision when you reopen the passage.",
   },
   {
@@ -47,7 +47,7 @@ export const forestNodes: readonly ForestNode[] = [
     title: "Distinguishing repeated quotes",
     graphLabel: "Repeated quotes",
     position: { x: -93, y: 200 },
-    link: { target: openingChatId, relation: "Branch" },
+    link: { target: openingChatId, relation: "Anchored reference" },
     excerpt: "The context helps distinguish identical quotes.",
     question: "What if the same sentence occurs in both columns?",
     answer: "Compare the words before and after the selection. If the saved position is stale and both matches have the same context, keep the excerpt and ask the reader to pick the location.",
@@ -55,10 +55,10 @@ export const forestNodes: readonly ForestNode[] = [
   {
     id: "notes/reading-drift.md",
     kind: "markdown",
-    title: "Reading drift cheatsheet",
-    graphLabel: "Reading drift notes",
+    title: "Reading drift cheat sheet",
+    graphLabel: "Reading drift cheat sheet",
     position: { x: 93, y: 200 },
-    link: { target: openingChatId, relation: "Cheatsheet" },
+    link: { target: openingChatId, relation: "Cheat sheet" },
   },
 ];
 

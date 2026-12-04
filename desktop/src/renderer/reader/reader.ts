@@ -1,6 +1,7 @@
 import workerAsset from "pdfjs-dist/build/pdf.worker.mjs" with { type: "file" };
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, PDFWorker } from "pdfjs-dist/types/src/display/api";
 import { parseUuid, type PdfTextAnchorV1, type PdfRegionAnchorV1, type ResourceRecord } from "../../shared/forest-contracts";
+import type { PdfPageRange } from "../../shared/nodes";
 import { button, element, iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { passageHover } from "../workbench/passage-hover";
@@ -26,6 +27,8 @@ type Sheet = {
 interface ReaderOptions {
   file: ResourceRecord;
   load(): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
+  sourceContext(): PdfPageRange | undefined;
+  saveSourceContext(range: PdfPageRange | null): Promise<void>;
   saved?: ReaderState;
   save(state: ReaderState): void;
   ask(selection?: Selection): Promise<void>;
@@ -115,12 +118,71 @@ export function createReader(options: ReaderOptions) {
   function run(action: () => Promise<void>) {
     void action().catch(reason => { if (!disposed) say(reason instanceof Error ? reason.message : String(reason)); });
   }
-  const ask = iconButton("Ask about source", "message", () => {
+  const ask = iconButton("Ask about this document", "message", () => {
     if (selected?.anchor.kind !== "pdf-region") listenSelection();
     run(() => options.ask(selected));
   });
   ask.addEventListener("pointerdown", event => event.preventDefault());
-  bar.append(prev, current, count, next, zoom, bookmark, list, region, ask, wheelMode);
+  const rangeSettings = iconButton("PDF source context", "settings", () => {
+    if (pdf) showSourceContext(pdf.numPages);
+  });
+  rangeSettings.disabled = true;
+  bar.append(prev, current, count, next, zoom, bookmark, list, region, ask, rangeSettings, wheelMode);
+
+  function showSourceContext(totalPages: number) {
+    const range = options.sourceContext();
+    const dialog = element("dialog", "wb-note-dialog wb-chat-details");
+    dialog.setAttribute("aria-label", "PDF source context");
+    const form = element("form");
+    const message = element("p");
+    message.setAttribute("role", "alert");
+    const field = (label: string, value: number) => {
+      const input = element("input");
+      input.type = "number"; input.required = true; input.min = "1"; input.max = String(totalPages);
+      input.value = String(value);
+      const caption = element("label", undefined, label);
+      caption.append(input);
+      form.append(caption);
+      return input;
+    };
+    const from = field("First page", range?.from ?? 1);
+    const to = field("Last page", range?.to ?? totalPages);
+    const saveRange = element("button", "wb-button", "Save page range");
+    saveRange.type = "submit";
+    const defaults = button("Use forest defaults", () => void apply(null));
+    defaults.disabled = !range;
+    const cancel = button("Cancel", () => dialog.close());
+    async function apply(next: PdfPageRange | null) {
+      saveRange.disabled = defaults.disabled = cancel.disabled = true;
+      message.textContent = "";
+      try {
+        await options.saveSourceContext(next);
+        dialog.close();
+      } catch (reason) {
+        message.textContent = reason instanceof Error ? reason.message : String(reason);
+        saveRange.disabled = cancel.disabled = false;
+        defaults.disabled = !range;
+      }
+    }
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (saveRange.disabled) return;
+      if (to.valueAsNumber < from.valueAsNumber) {
+        message.textContent = "Last page must be at or after the first page.";
+        to.focus();
+        return;
+      }
+      void apply({ kind: "pdf", from: from.valueAsNumber, to: to.valueAsNumber });
+    });
+    const actions = element("div", "wb-passage-buttons");
+    actions.append(saveRange, defaults, cancel);
+    form.append(actions, message);
+    dialog.append(element("h2", undefined, "PDF source context"), form);
+    dialog.addEventListener("cancel", event => { if (saveRange.disabled) event.preventDefault(); });
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    panel.append(dialog);
+    dialog.showModal(); from.focus();
+  }
   scroll.addEventListener("contextmenu", event => {
     const sheet = sheetAt(event.target);
     if (event.defaultPrevented || !sheet?.render) return;
@@ -370,7 +432,7 @@ export function createReader(options: ReaderOptions) {
     const layer = sheets[page - 1]?.render?.layer;
     ask.disabled = !layer;
     say(!layer ? "Loading page…" : layer.textContent.trim() ? "" :
-      "This page has no selectable text. Select an image region to ask or add a note.");
+      "This page has no selectable text. Select an image region to ask a question or add a Markdown document.");
   }
   function makeSheet(number: number): Sheet {
     const surface = element("div", "wb-reader-page");
@@ -513,6 +575,7 @@ export function createReader(options: ReaderOptions) {
       for (let number = 1; number <= pdf.numPages; number++) sheets.push(makeSheet(number));
       page = Math.max(1, Math.min(page, sheets.length));
       current.max = String(pdf.numPages);
+      rangeSettings.disabled = false;
       count.textContent = "/ " + pdf.numPages;
       setPage(page);
       arrange(page);

@@ -5,7 +5,8 @@ import { pdf } from "./pdf";
 import type { NodeDefinition, NodeKind, ToolPreferences } from "./types";
 import type { ToolName } from "../tools";
 
-export type { EffectiveSourceContext, NodeKind, RootSourceContext, ToolPreferences } from "./types";
+export type { ConversationContextMode, ConversationSourceContext, EffectiveSourceContext, NodeKind, NodeSourceContext, PdfPageRange,
+  ToolPreferences } from "./types";
 
 export const nodeDefinitions = { chat: conversation, markdown, pdf, image } satisfies Record<NodeKind, NodeDefinition>;
 

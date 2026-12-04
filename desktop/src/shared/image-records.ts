@@ -1,6 +1,6 @@
 import {
   parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseUuid,
-  type DocumentRevision, type ForestNodeRef, type ForestRelativePath, type PassageAnchorV1, type PdfRegionAnchorV1, type UUID,
+  type DocumentRevision, type ForestReference, type ForestRelativePath, type PassageAnchorV1, type PdfRegionAnchorV1, type UUID,
 } from "./forest-contracts";
 
 export const imageStoreDirectory = ".meta/image-store";
@@ -16,7 +16,7 @@ export type ImageProvenance = {
   region: PdfRegionAnchorV1["region"];
 } & ({ kind: "pdf-region"; pageIndex: number } | { kind: "image-region" });
 
-interface ImageMetadata {
+interface ImageMetadata extends Partial<ForestReference> {
   version: 1;
   id: UUID;
   kind: "image";
@@ -24,8 +24,6 @@ interface ImageMetadata {
   title?: string;
   dimensions?: { width: number; height: number };
   provenance?: ImageProvenance;
-  parent?: ForestNodeRef;
-  anchor?: PassageAnchorV1;
 }
 
 export type ImageRecord = ImageMetadata & (

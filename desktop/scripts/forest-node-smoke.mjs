@@ -95,8 +95,8 @@ try {
   await page.mouse.up();
   await imagePane.getByText("Image region selected.", { exact: true }).waitFor();
   const selectionBox = imagePane.locator(".wb-image-selection:visible");
-  await annotate(page, "Add note", imageNoteText, selectionBox);
-  const imageNote = button(explorer, "Note · " + imageNoteText);
+  await annotate(page, "Add Markdown document", imageNoteText, selectionBox);
+  const imageNote = button(explorer, "Markdown document · " + imageNoteText);
   await imageNote.waitFor();
   const imageNoteData = (await getForest()).notes.find(entry => entry.body.trim() === imageNoteText);
   assert.equal(imageNoteData.anchor.kind, "image-region");
@@ -116,8 +116,8 @@ try {
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   });
-  await annotate(page, "Add note", noteText);
-  const note = button(explorer, "Note · " + noteText);
+  await annotate(page, "Add Markdown document", noteText);
+  const note = button(explorer, "Markdown document · " + noteText);
   await note.waitFor();
   assert.equal(await note.count(), 1);
   assert.equal(await explorer.locator('[data-folder-path^="_"]').count(), 0);
@@ -127,10 +127,10 @@ try {
   await note.click();
   const child = page.getByRole("tabpanel", { name: path.basename(data.relativePath), exact: true });
   await child.locator(".cm-content").getByText(noteText, { exact: true }).waitFor();
-  await button(child, "Go to anchored source").click();
+  await button(child, "Jump to anchor").click();
   await page.waitForFunction(expected => getSelection().toString() === expected, selectText);
   await note.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Go to anchored source", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Jump to anchor", exact: true }).click();
   await page.waitForFunction(expected => getSelection().toString() === expected, selectText);
 
   await note.click();
@@ -141,10 +141,10 @@ try {
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   });
-  await annotate(page, "Add note", nestedText);
+  await annotate(page, "Add Markdown document", nestedText);
   const noteGroup = note.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' wb-tree-node ')][1]");
-  await button(noteGroup, "Note · " + nestedText).waitFor();
-  assert.equal(await button(explorer, "Note · " + nestedText).count(), 1);
+  await button(noteGroup, "Markdown document · " + nestedText).waitFor();
+  assert.equal(await button(explorer, "Markdown document · " + nestedText).count(), 1);
   const nested = (await getForest()).notes.find(entry => entry.body.trim() === nestedText);
   assert.equal(nested?.anchor.source.resourceId, data.id);
 
@@ -154,10 +154,10 @@ try {
   assert.equal((await getForest()).images.find(file => file.relativePath === "figures/Renamed.png")?.id, original.id);
   const copiedNote = (await getForest()).notes.find(entry => entry.id === data.id);
   assert.equal(copiedNote?.anchor.text.quote, selectText);
-  await button(noteGroup, "Note · " + nestedText).waitFor();
+  await button(noteGroup, "Markdown document · " + nestedText).waitFor();
   await imageNote.click();
   const imageNotePane = page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true });
-  await button(imageNotePane, "Go to anchored source").click();
+  await button(imageNotePane, "Jump to anchor").click();
   await selectionBox.waitFor();
   const restored = await selectionBox.boundingBox();
   assert.ok(Math.abs(restored.width - bounds.width * imageNoteData.anchor.region.width) < 3);

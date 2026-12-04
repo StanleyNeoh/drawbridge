@@ -1,4 +1,4 @@
-import type { RootSourceContext, ToolPreferences } from "./nodes";
+import type { ConversationContextMode, ConversationSourceContext, NodeSourceContext, PdfPageRange, ToolPreferences } from "./nodes";
 
 declare const uuidBrand: unique symbol;
 declare const pathBrand: unique symbol;
@@ -57,11 +57,10 @@ export function parseResourceRef(value: unknown): ResourceRef {
   return { kind, resourceId: parseUuid(value.resourceId), relativePath };
 }
 
-export interface ResourceRecord extends ResourceRef {
+export interface ResourceRecord extends ResourceRef, Partial<ForestReference> {
   revision: DocumentRevision;
-  parent?: ForestNodeRef;
-  anchor?: PassageAnchorV1;
   title?: string;
+  sourceContext?: PdfPageRange;
   // Keep the identity of an explicitly deleted source for saved research.
   deleted?: true;
 }
@@ -225,7 +224,8 @@ export interface ChatRecordV1 {
   version: 1;
   id: UUID;
   treeId: UUID;
-  parent: ChatParentV1 | null;
+  reference?: ForestReference;
+  sourceContext?: ConversationSourceContext;
   label?: string;
   labelOrigin?: "pending" | "manual" | "generated";
   bookmarked?: boolean;
@@ -234,6 +234,17 @@ export interface ChatRecordV1 {
 }
 
 export type ForestNodeRef = { kind: "chat" | "markdown" | "pdf" | "image"; id: UUID };
+export interface ForestReference {
+  parent: ForestNodeRef;
+  anchor?: PassageAnchorV1;
+}
+
+export function referenceAt(anchor: PassageAnchorV1): ForestReference {
+  const parent: ForestNodeRef = "source" in anchor
+    ? { kind: anchor.source.kind, id: anchor.source.resourceId }
+    : { kind: "chat", id: anchor.chatId };
+  return { parent, anchor };
+}
 export function parseForestNodeRef(input: unknown): ForestNodeRef {
   if (!input || typeof input !== "object" || !("kind" in input) || !("id" in input) ||
       (input.kind !== "chat" && input.kind !== "markdown" && input.kind !== "pdf" && input.kind !== "image")) {
@@ -249,11 +260,9 @@ export type ForestChildSummary = ForestNodeRef & {
 };
 export type ForestLinks = Record<string, ForestChildSummary[]>;
 
-export interface NoteRecordV1 {
+export interface NoteRecordV1 extends Partial<ForestReference> {
   version: 1;
   id: UUID;
-  anchor?: PassageAnchorV1;
-  parent?: ForestNodeRef;
   relativePath?: ForestRelativePath;
   title?: string;
   body: string;
@@ -268,9 +277,8 @@ export interface PageWindow { before: number; after: number; allPages?: boolean 
 
 export interface ForestSettings {
   pageWindow?: PageWindow;
-  conversationContextMode?: Extract<RootSourceContext, { kind: "chat" }>["mode"];
+  conversationContextMode?: ConversationContextMode;
   toolPreferences?: ToolPreferences;
-  sourceContext?: RootSourceContext;
   webSearch: "ask" | "automatic";
   otherResources: "ask" | "allow" | "deny";
   exclusions: SearchExclusions;
@@ -296,7 +304,7 @@ export interface TreeRecordV1 {
   id: UUID;
   title: string;
   root: ResourceRef | { kind: "chat"; chatId: UUID };
-  overrides: Partial<ForestSettings>;
+  overrides: Partial<ForestSettings> & { sourceContext?: NodeSourceContext };
   carriedApproval?: Extract<SearchApproval, { kind: "tree" }>;
 }
 

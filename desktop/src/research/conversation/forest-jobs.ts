@@ -1,18 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  parseDocumentRevision, parseUuid, type ChatAttemptV1, type ChatMessage, type ChatParentV1, type ChatRequestSnapshot,
+  parseDocumentRevision, parseUuid, referenceAt, type ChatAttemptV1, type ChatMessage, type ChatRequestSnapshot,
   type ChatRecordV1, type ResourceRecord,
   type SourceAnchorV1, type TreeRecordV1, type UUID, type ResearchScope,
 } from "../../shared/forest-contracts";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 import type { HostOperations } from "../../shared/host-contracts";
 import type { ChatProviderRequest, ModelProvider, ProviderMessage } from "../../shared/provider-contracts";
-import { eligible, emptyResearch, focused, mayUseFile, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
+import { eligible, emptyResearch, focused, policy, retrieve, type ResearchResult, type ResearchStore } from "../context/source-context";
 import { resolveLocalCitations, validatedCitations, type MessageEvidence } from "../context/citations";
 import { MockProvider } from "../../providers/mock-provider";
 import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheatsheet";
 import { enabledTools, nodeDefinitions } from "../../shared/nodes";
-import { allowsPdfPages } from "../../shared/nodes/pdf";
 import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
 import { webSearch } from "../../shared/tools/web-search";
@@ -64,7 +63,7 @@ export class ForestJobs {
     const continuing = target?.kind === "continue" ? target.chatId : chatId;
     const rasterise = isRasterise(question);
     if (rasterise) {
-      if (!continuing) throw new Error("Start the conversation before creating a cheatsheet.");
+      if (!continuing) throw new Error("Start the conversation before creating a cheat sheet.");
       parseRasterise(question);
     }
     const sourcePage = scope?.sourcePage;
@@ -82,8 +81,8 @@ export class ForestJobs {
     } else {
       const id = uuid();
       let treeId = uuid();
-      const parent: ChatParentV1 | null = target?.kind === "source" || target?.kind === "branch" ? target : null;
-      const record = { version: 1, id, parent, turns: [turn],
+      const parent = target?.kind === "source" || target?.kind === "branch" ? target : null;
+      const record = { version: 1, id, ...(parent && { reference: referenceAt(parent.anchor) }), turns: [turn],
         ...(this.provider.titleInAnswer || this.provider.generateLabel ? { labelOrigin: "pending" } : {}),
       } as const satisfies Omit<ChatRecordV1, "treeId">;
       if (parent?.kind === "branch") {
@@ -94,10 +93,11 @@ export class ForestJobs {
       } else {
         const resourceId = parent?.kind === "source" ? parent.anchor.source.resourceId : typeof resourceOrTarget === "string" ? resourceOrTarget : null;
         let tree: TreeRecordV1 = { version: 1, id: treeId, root: { kind: "chat", chatId: id }, title: turn.question.text.slice(0, 80), overrides: {} };
+        let reference = record.reference;
         if (resourceId !== null) {
           const manifest = await this.store.readManifest();
           const resource = manifest.resources.find(file => file.resourceId === parseUuid(resourceId));
-          if (!resource) throw new Error("Unknown forest resource");
+          if (!resource) throw new Error("Forest node is unavailable");
           const existing = manifest.trees.find(item => item.root.kind !== "chat" && item.root.resourceId === resourceId);
           if (parent?.kind === "source") {
             if (!eligible(resource, policy(manifest.settings, existing))) throw new Error("This source is excluded from research");
@@ -106,8 +106,9 @@ export class ForestJobs {
           }
           const { kind, relativePath, resourceId: key } = resource;
           tree = { ...tree, root: { kind, relativePath, resourceId: key }, title: relativePath.split("/").at(-1)! };
+          reference ??= { parent: { kind, id: key } };
         }
-        chat = await this.store.createChat({ ...record, treeId }, tree);
+        chat = await this.store.createChat({ ...record, ...(reference && { reference }), treeId }, tree);
       }
       const generate = this.provider.generateLabel;
       if (chat.labelOrigin === "pending" && !this.provider.titleInAnswer && generate) this.generateLabel(chat, generate);
@@ -222,7 +223,7 @@ export class ForestJobs {
       const command = chat.turns.find(turn => turn.question.id === job.questionId)!.question.text;
       const cheatsheet = isRasterise(command) ? parseRasterise(command) : undefined;
       if (cheatsheet) {
-        if (!request.research.tools.includes(createCheatsheet.name)) throw new Error("Create cheatsheet is disabled in Settings.");
+        if (!request.research.tools.includes(createCheatsheet.name)) throw new Error("Create cheat sheet is disabled in Settings.");
         request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
       }
       const answer = (!cheatsheet && request.research.tools.includes(webSearch.name) && this.provider.answerHosted) || this.provider.answer;
@@ -299,7 +300,7 @@ export class ForestJobs {
       if (round === 4) break;
       if (reply.answer.hostedContinuation) hostedHistory.push(reply.answer.hostedContinuation);
       const seen = new Set(research.history.skipped);
-      for (const call of calls.slice(0, 8)) await expandContext(this.store, research, chat.treeId, call, signal);
+      for (const call of calls.slice(0, 8)) await expandContext(this.store, research, chat, call, signal);
       if (calls.length > 8) seen.add("Only eight source ranges can be requested per reply");
       research.history.skipped = [...new Set([...seen, ...research.history.skipped])];
       await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));
@@ -313,43 +314,23 @@ export class ForestJobs {
     const research = emptyResearch();
     const manifest = await this.store.readManifest();
     const tree = manifest.trees.find(tree => tree.id === chat.treeId)!;
-    const source = nodeDefinitions[tree.root.kind].sourceContext.resolve(tree.overrides.sourceContext, manifest.settings);
-    const kind = chat.parent?.kind === "branch" ? "chat" : tree.root.kind;
-    const conversationContextMode = kind === "chat" && source.kind !== "chat" ? manifest.settings.conversationContextMode : undefined;
-    const { root, history, branched } = await conversationContext(this.store, chat, job.questionId,
-      source.kind === "chat" ? source.mode : conversationContextMode);
-    const anchor = root.parent?.kind === "source" ? root.parent.anchor : undefined;
-    const rootId = anchor?.source.resourceId ?? (tree.root.kind === "chat" ? null : tree.root.resourceId);
-    const file = manifest.resources.find(record => record.resourceId === rootId);
+    const { reference } = chat;
+    const kind = reference?.parent.kind ?? "chat";
+    const file = reference && kind !== "chat" ? manifest.resources.find(record =>
+      record.resourceId === reference.parent.id && record.kind === kind) : undefined;
+    const parent = reference?.parent.kind === "chat" ? await this.store.readChat(reference.parent.id) : undefined;
+    const overrides = parent?.sourceContext ?? file?.sourceContext;
+    const source = nodeDefinitions[kind].sourceContext.resolve(overrides, manifest.settings);
+    const anchor = reference?.anchor;
+    const history = conversationContext(chat, job.questionId, parent, anchor, source.kind === "chat" ? source.mode : undefined);
     if (file && eligible(file, policy(manifest.settings, tree))) {
       try {
-        await retrieve(this.store, research, file, anchor, "resource", turn.question.text, job.controller.signal, undefined,
-          turn.sourcePage ?? root.turns[0]?.sourcePage ?? root.turns[0]?.scope?.sourcePage, undefined, source);
+        await retrieve(this.store, research, file, anchor && "source" in anchor ? anchor : undefined,
+          "resource", turn.question.text, job.controller.signal, undefined,
+          turn.sourcePage ?? chat.turns[0]?.sourcePage ?? chat.turns[0]?.scope?.sourcePage, undefined, source);
       } catch {
         job.controller.signal.throwIfAborted();
         research.history.skipped.push(file.relativePath + " (unavailable)");
-      }
-    }
-    if (branched) {
-      const reused = new Set<string>();
-      for (const { attempt } of history) {
-        if (!attempt?.evidence) continue;
-        const ids = new Set(attempt.evidence.citations.flatMap(citation => citation.evidenceIds));
-        for (const item of attempt.evidence.sources) {
-          if (item.kind !== "local" || !ids.has(item.id) || research.payload.length >= 12) continue;
-          const anchor = item.anchor;
-          const key = JSON.stringify(anchor);
-          if (reused.has(key)) continue;
-          reused.add(key);
-          const file = manifest.resources.find(entry => entry.resourceId === anchor.source.resourceId && entry.revision === anchor.revision);
-          if (!file || !mayUseFile(file, manifest, tree)) continue;
-          if (file.resourceId === rootId && "pageIndex" in anchor && !allowsPdfPages(source, anchor.pageIndex + 1)) continue;
-          try { await retrieve(this.store, research, file, anchor, "passage", "", job.controller.signal); }
-          catch {
-            job.controller.signal.throwIfAborted();
-            research.history.skipped.push(file.relativePath + " (cited passage unavailable)");
-          }
-        }
       }
     }
     const messages: ProviderMessage[] = history.map(({ role, record, selection }, i) => ({ role,
@@ -364,8 +345,7 @@ export class ForestJobs {
     }
     const request: ChatProviderRequest & { research: NonNullable<ChatProviderRequest["research"]> } = {
       messages, evidence: research.payload,
-      research: { kind, source, ...(conversationContextMode && { conversationContextMode }),
-        tools: enabledTools(kind, manifest.settings.toolPreferences) },
+      research: { kind, source, tools: enabledTools(kind, manifest.settings.toolPreferences) },
     };
     return { request, messages: refs, research };
   }
