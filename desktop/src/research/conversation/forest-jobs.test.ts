@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { ForestStore } from "../../store/forest-store";
-import { parseUuid } from "../../shared/forest-contracts";
+import { parseForestRelativePath, parseUuid } from "../../shared/forest-contracts";
 import type { ChatProviderRequest, ModelProvider, ProviderReply, ChatProviderAnswer } from "../../shared/provider-contracts";
 import { branchAnswerFixture, markdownEditsFixture } from "../../shared/provider-fixtures";
 import { ForestJobs } from "./forest-jobs";
@@ -27,6 +27,36 @@ async function idle(jobs: ForestJobs) {
   while (jobs.activeCount > 0 && Date.now() < until) await Bun.sleep(10);
   expect(jobs.activeCount).toBe(0);
 }
+
+test("a Root Conversation can use its hosted model to save a named Markdown Branch Node", async () => {
+  await withForest(async (store, dir) => {
+    const mock = new MockProvider(0);
+    const requests: ChatProviderRequest[] = [];
+    const jobs = new ForestJobs(store, { propose: mock.propose.bind(mock), answer: mock.answer.bind(mock),
+      async answerHosted(request) {
+        requests.push(request);
+        return { status: "completed", answer: { text: "I saved the findings.", citations: [], research: {
+          answerMarkdown: "I saved the findings.", localCitations: [], toolCalls: [
+            { name: "create_markdown_file", title: "Reading findings", markdown: "# Reading findings\n\nA first draft." },
+          ],
+        } } };
+      },
+    });
+    const { chatId } = await jobs.ask(null, "Save these findings as a Markdown Document.");
+    await idle(jobs);
+    expect(requests[0].research?.tools).toContain("create_markdown_file");
+    expect(requests[0].research?.tools).not.toContain("create_cheatsheet");
+    const reopened = await ForestStore.open(dir);
+    const attempt = (await reopened.readChat(chatId)).turns[0].attempt;
+    if (attempt.status !== "completed" || !attempt.markdownFile) throw new Error("Expected a saved Markdown Document");
+    const document = await reopened.readResource(attempt.markdownFile.resourceId);
+    if (document.resource.kind !== "markdown") throw new Error("Expected a Markdown Document");
+    expect(document.resource.relativePath).toBe(parseForestRelativePath("Reading findings.md"));
+    expect(document.resource.parent).toEqual({ kind: "chat", id: chatId });
+    expect(document.resource.anchor).toBeUndefined();
+    expect(document.content).toBe("# Reading findings\n\nA first draft.");
+  });
+});
 
 test("the first question labels new chats until model generation settles, with independent manual metadata", async () => {
   await withForest(async (store, dir) => {

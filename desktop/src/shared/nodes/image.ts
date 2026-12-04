@@ -2,7 +2,7 @@ import type { NodeDefinition } from "./types";
 
 export const image: NodeDefinition = {
   label: "Image",
-  tools: [],
+  tools: ["create_markdown_file"],
   sourceContext: {
     label: "Selected region",
     resolve: () => ({ kind: "image", mode: "region" }),

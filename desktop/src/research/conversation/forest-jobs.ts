@@ -12,7 +12,7 @@ import { resolveLocalCitations, validatedCitations, type MessageEvidence } from 
 import { MockProvider } from "../../providers/mock-provider";
 import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheatsheet";
 import { enabledTools, nodeDefinitions } from "../../shared/nodes";
-import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
+import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
 import { expandContext } from "../tools/expand-source-context";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
@@ -27,6 +27,8 @@ interface JobStore extends ResearchStore, CheatsheetStore {
   readChat(id: string): Promise<ChatRecordV1>;
   updateChat(id: string, update: (current: ChatRecordV1 | null) => ChatRecordV1): Promise<ChatRecordV1>;
   createChat(record: ChatRecordV1, tree: TreeRecordV1): Promise<ChatRecordV1>;
+  publishMarkdownFile(chatId: UUID, attemptId: UUID, content: string, answer: ChatMessage,
+    output: { title: string; evidence: ResearchResult["history"]; conversationTitle?: string }): Promise<void>;
 }
 
 type Target = HostOperations["chat.ask"]["input"]["target"];
@@ -222,7 +224,7 @@ export class ForestJobs {
       const command = chat.turns.find(turn => turn.question.id === job.questionId)!.question.text;
       const cheatsheet = isRasterise(command) ? parseRasterise(command) : undefined;
       if (cheatsheet) {
-        if (!request.research.tools.includes(createCheatsheet.name)) throw new Error("Create cheat sheet is disabled in Settings.");
+        if (!request.research.tools.includes(createMarkdownFile.name)) throw new Error("Create Markdown file is disabled in Settings.");
         request.messages.at(-1)!.text = cheatsheetRequest(cheatsheet.topic);
       }
       const answer = (!cheatsheet && this.provider.answerHosted) || this.provider.answer;
@@ -235,11 +237,19 @@ export class ForestJobs {
         await publishCheatsheet(this.store, call, job.chatId, job.attemptId, cheatsheet.filename, message("Cheatsheet saved."));
         return;
       }
-      if (reply.status === "completed" && !reply.answer.text.trim()) throw new Error("The model did not return an answer.");
+      if (reply.status !== "completed") {
+        await this.transition(job, attempt => ({ ...attempt, finishedAt: now(), evidence: research.history, ...reply }));
+        return;
+      }
+      const markdownCalls = reply.answer.research?.toolCalls.filter(call => call.name === createMarkdownFile.name) ?? [];
+      if (markdownCalls.length > 1) throw new Error("Create one Markdown Document per Turn.");
+      const output = markdownCalls[0];
+      const text = reply.answer.text.trim() ? reply.answer.text : output ? "Markdown file saved." : undefined;
+      if (!text) throw new Error("The model did not return an answer.");
       const clarify = this.provider.clarifyCitations;
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
-      const local = reply.status === "completed" && reply.answer.research
-        ? await resolveLocalCitations(reply.answer.text, reply.answer.research.localCitations, research.history.sources, messages,
+      const local = reply.answer.research
+        ? await resolveLocalCitations(text, reply.answer.research.localCitations, research.history.sources, messages,
           clarify && (input => clarify(input, job.controller.signal, inspect, { id: chat.id, label: chatTitle(running) })), async anchor => {
             job.controller.signal.throwIfAborted();
             const id = anchor.source.resourceId;
@@ -250,19 +260,21 @@ export class ForestJobs {
             }
             return await revision === anchor.revision;
           }) : undefined;
-      await this.transition(job, attempt => {
-        const base = { ...attempt, finishedAt: now(), evidence: research.history };
-        if (reply.status === "completed") {
-          const answer = message(reply.answer.text, true);
-          if (reply.answer.web) {
-            research.history.sources.push(...reply.answer.web.sources);
-          }
-          if (local) research.history.sources = [...research.history.sources.filter(source => source.kind !== "local"), ...local.sources];
-          research.history.citations = validatedCitations(answer.text, [...reply.answer.citations, ...(local?.citations ?? [])], research.history);
-          return { ...base, status: "completed", answer };
-        }
-        return { ...base, ...reply };
-      }, reply.status === "completed" ? reply.answer.title : undefined);
+      const response = message(text, true);
+      if (reply.answer.web) research.history.sources.push(...reply.answer.web.sources);
+      if (local) research.history.sources = [...research.history.sources.filter(source => source.kind !== "local"), ...local.sources];
+      research.history.citations = validatedCitations(response.text, [...reply.answer.citations, ...(local?.citations ?? [])], research.history);
+      if (output) {
+        job.controller.signal.throwIfAborted();
+        job.committing = true;
+        await this.store.publishMarkdownFile(job.chatId, job.attemptId, output.markdown, response, {
+          title: output.title.trim(), evidence: research.history,
+          conversationTitle: job.nativeTitle ? cleanTitle(reply.answer.title) : undefined,
+        });
+        return;
+      }
+      await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(),
+        evidence: research.history, answer: response }), reply.answer.title);
     } catch (error) {
       const question = chat.turns.find(turn => turn.question.id === job.questionId)?.question.text ?? "";
       const statusMessage = isRasterise(question) ? "Could not save cheatsheet. " + (error instanceof Error ? error.message : "Try again.")

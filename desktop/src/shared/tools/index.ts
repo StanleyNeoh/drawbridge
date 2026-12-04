@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { expandSourceContext } from "./expand-source-context";
-import { createCheatsheet } from "./create-cheatsheet";
+import { createMarkdownFile } from "./create-markdown-file";
 import { proposeMarkdownEdits } from "./propose-markdown-edits";
 
 export const toolDefinitions = {
   [expandSourceContext.name]: expandSourceContext,
-  [createCheatsheet.name]: createCheatsheet,
+  [createMarkdownFile.name]: createMarkdownFile,
   [proposeMarkdownEdits.name]: proposeMarkdownEdits,
 };
 

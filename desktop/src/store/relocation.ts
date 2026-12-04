@@ -63,6 +63,10 @@ export function refreshChatPaths(chat: ChatRecordV1, resolve: ResolvePath): Chat
       const relativePath = resolve(attempt.cheatsheet);
       attempt = { ...attempt, cheatsheet: { ...attempt.cheatsheet, relativePath } };
     }
+    if (attempt.status === "completed" && attempt.markdownFile) {
+      const relativePath = resolve(attempt.markdownFile);
+      attempt = { ...attempt, markdownFile: { ...attempt.markdownFile, relativePath } };
+    }
     return attempt === turn.attempt ? turn : { ...turn, attempt };
   }) };
 }

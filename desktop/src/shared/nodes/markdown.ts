@@ -2,7 +2,7 @@ import type { NodeDefinition } from "./types";
 
 export const markdown: NodeDefinition = {
   label: "Markdown",
-  tools: ["expand_source_context", "create_cheatsheet", "propose_markdown_edits"],
+  tools: ["expand_source_context", "create_markdown_file", "propose_markdown_edits"],
   sourceContext: {
     label: "Whole file",
     expansionUnit: "line",

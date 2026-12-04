@@ -8,7 +8,7 @@ import type {
 import { branchAnswerFixture, markdownEditsFixture } from "../shared/provider-fixtures";
 import mockChatReplies from "./mock-chat-replies.json";
 import { cheatsheetRequestPrefix } from "../research/writing/cheatsheet";
-import { createCheatsheet } from "../shared/tools/create-cheatsheet";
+import { createMarkdownFile } from "../shared/tools/create-markdown-file";
 import { markdownTarget, parseMarkdownEdits } from "../research/writing/edits";
 
 function waitForReply(delay: number, signal: AbortSignal): Promise<void> {
@@ -81,7 +81,7 @@ export class MockProvider implements ModelProvider {
       const markdown = "## Conversation summary (unverified)\n\n" + (relevant.length ? relevant : sentences).slice(0, 8).map(line => "- " + line).join("\n") +
         (excerpts?.kind === "text" ? "\n\n## Saved source\n\n" + excerpts.text.replace(/<\/?focus>/g, "").split("\n").map(line => "> " + line).join("\n") : "");
       return { status: "completed", answer: { text: "", citations: [], research: { answerMarkdown: "", localCitations: [],
-        toolCalls: [{ name: createCheatsheet.name, title, markdown }] } } };
+        toolCalls: [{ name: createMarkdownFile.name, title, markdown }] } } };
     }
 
     // The persisted transcript keeps retries and reopened conversations deterministic.

@@ -215,7 +215,7 @@ export interface ChatRequestSnapshot {
 
 export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; requests?: ChatRequestSnapshot[]; statusMessage?: string } & (
   | { status: "queued" | "running" }
-  | { status: "completed"; finishedAt: string; answer: ChatMessage; cheatsheet?: ResourceRef }
+  | { status: "completed"; finishedAt: string; answer: ChatMessage; cheatsheet?: ResourceRef; markdownFile?: ResourceRef }
   | { status: "failed"; finishedAt: string; code: ProviderFailure }
   | { status: "canceled" | "interrupted"; finishedAt: string }
 );
