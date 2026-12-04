@@ -10,6 +10,10 @@ export interface AnchorDestination {
 
 const nodeLabel = { chat: "Conversation", markdown: "Markdown Document", pdf: "PDF Document", image: "Image" };
 
+export function containsPoint(rect: DOMRectReadOnly, x: number, y: number) {
+  return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+}
+
 export function chooseAnchorDestination(root: HTMLElement, destinations: readonly AnchorDestination[]) {
   if (destinations.length === 1 && destinations[0].open) {
     destinations[0].open();

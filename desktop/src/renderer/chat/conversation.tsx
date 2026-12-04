@@ -13,6 +13,7 @@ import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "../../shared/pro
 import { visiblePassageText, type DeletionTarget, type ParentChange, type ParentChangePreview, type PdfRegionAnchorV1 } from "../../shared/forest-contracts";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { previewRange, trackMarkdownPreview, selectedPreviewQuote } from "../markdown/preview";
+import { containsPoint } from "../workbench/anchor-destinations";
 import { passageHover } from "../workbench/passage-hover";
 import { passageActions, passageKeyboard } from "../workbench/passage-actions";
 import { contextMenu, contextPoint } from "../workbench/context-menu";
@@ -125,6 +126,7 @@ interface ConversationOptions {
   draftTitle: string;
   branches?(): Array<{chat: ChatSummary; unread:boolean}>;
   marks?(): Array<ChatTextAnchorV1|WholeAnswerAnchorV1>;
+  openAnchors?(anchors: readonly PassageAnchorV1[], owner: HTMLElement): boolean;
   research?: ResearchControls;
   ask(question: string, scope?: ResearchScope, modelFileId?: string): Promise<void>;
   cancel(id: string): Promise<void>;
@@ -601,14 +603,14 @@ export function createConversation(options: ConversationOptions) {
   let hoverPoint: { x: number; y: number } | undefined;
   function markedAt(target: EventTarget | null, x: number, y: number) {
     const message = target instanceof Element && target.closest(passageMessage);
-    if (!message) return;
-    return highlights.find(({range}) => message.contains(range.commonAncestorContainer) &&
-      Array.from(range.getClientRects()).some(rect => x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom))?.anchor;
+    if (!message) return [];
+    return highlights.filter(({range}) => message.contains(range.commonAncestorContainer) &&
+      Array.from(range.getClientRects()).some(rect => containsPoint(rect, x, y))).map(({anchor}) => anchor);
   }
   function updateHover() {
     if (!hoverPoint) return;
     const { x, y } = hoverPoint;
-    const anchor = markedAt(panel.ownerDocument.elementFromPoint(x, y), x, y);
+    const [anchor] = markedAt(panel.ownerDocument.elementFromPoint(x, y), x, y);
     const preview = anchor && options.previewText?.(anchor);
     if (preview) hover.show(preview, x, y);
     else hover.hide();
@@ -622,8 +624,14 @@ export function createConversation(options: ConversationOptions) {
     hoverPoint = undefined;
     hover.hide();
   });
+  history.addEventListener("click", event => {
+    if (event.defaultPrevented || !(event.target instanceof Element) ||
+        event.target.closest("button, a, input, textarea") || panel.ownerDocument.getSelection()?.isCollapsed === false) return;
+    const anchors = markedAt(event.target, event.clientX, event.clientY);
+    if (anchors.length && options.openAnchors?.(anchors, panel)) hover.hide();
+  });
   history.addEventListener("contextmenu", event => {
-    const saved = markedAt(event.target, event.clientX, event.clientY);
+    const [saved] = markedAt(event.target, event.clientX, event.clientY);
     const owner = event.target instanceof Element && event.target.closest<HTMLElement>(passageMessage);
     const anchor = owner && selectedAnchor(owner);
     const picked = owner && options.canUseParentAnchor?.() && (anchor || messageAnchor(owner));

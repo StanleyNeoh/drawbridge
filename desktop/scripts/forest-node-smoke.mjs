@@ -34,6 +34,7 @@ try {
   await mkdir(path.join(forest, "_hidden"), { recursive: true });
   await writeFile(path.join(forest, "Reading.md"), "# Research\n\n" + selectText + "\n");
   await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch.\n\nAfter\n");
+  await cp(path.join(desktop, "fixtures", "windows", "forest", "papers", "two-columns.pdf"), path.join(forest, "Overlap.pdf"));
   await writeFile(path.join(forest, "figures", "Chart.png"), png);
   await writeFile(path.join(forest, "_hidden", "Hidden chart.png"), png);
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
@@ -133,17 +134,89 @@ try {
   assert.ok(Math.abs(imageNoteData.anchor.region.width - 0.4375) < 0.02);
   const savedCrop = await readFile(path.join(forest, ".meta", "image-store", imageNoteData.anchor.screenshotId + ".png"));
   assert.deepEqual([...savedCrop.subarray(0, 8)], [...png.subarray(0, 8)]);
+  await button(imagePane, "Select region").click();
+  await page.mouse.move(bounds.x + bounds.width / 3, bounds.y + bounds.height / 4);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 0.85, bounds.y + bounds.height * 0.75);
+  await page.mouse.up();
   await annotate(page, "Explain this", imageQuestion, selectionBox);
   await page.getByText(/mock model cannot interpret/i).first().waitFor();
 
   const conversation = (await getForest()).chats.find(chat => chat.reference?.parent.id === original.id);
   assert.ok(conversation?.reference?.anchor);
+  assert.notDeepEqual(conversation.reference.anchor.region, imageNoteData.anchor.region);
+  await button(explorer, "Renamed.png").click();
+  await page.mouse.click(bounds.x + bounds.width * 0.45, bounds.y + bounds.height * 0.4);
+  const overlap = page.getByRole("dialog", { name: "Anchor destinations" });
+  const markdownBranch = overlap.getByRole("button", { name: /Markdown Document$/ });
+  await markdownBranch.waitFor();
+  await button(overlap, `${conversation.title} · Conversation`).waitFor();
+  await markdownBranch.click();
+  await page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true })
+    .locator(".cm-content").getByText(imageNoteText, { exact: true }).waitFor();
+  await button(explorer, "Renamed.png").click();
+  const currentBounds = await img.boundingBox();
+  await page.mouse.click(currentBounds.x + currentBounds.width * 0.2, currentBounds.y + currentBounds.height * 0.2);
+  await page.getByRole("tabpanel", { name: path.basename(imageNoteData.relativePath), exact: true })
+    .locator(".cm-content").getByText(imageNoteText, { exact: true }).waitFor();
+  assert.equal(await overlap.count(), 0);
   const conversationRow = button(explorer, conversation.title);
   await conversationRow.click({ button: "right" });
   const conversationMenu = page.getByRole("menu");
   await conversationMenu.getByRole("menuitem", { name: "Add Markdown document", exact: true }).waitFor();
   assert.equal(await conversationMenu.getByRole("menuitem", { name: "Change parent", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
+
+  const overlapChatNotes = ["First chat Anchor", "Second chat Anchor"];
+  await page.evaluate(async ({ id, titles }) => {
+    const host = window.drawbridge;
+    const { sessionId } = await host.restoreForest();
+    const parent = (await host.readChat(sessionId, id)).turns[0].question;
+    for (const [index, [from, to]] of [[0, 22], [13, 34]].entries()) {
+      const text = { from, to, quote: parent.text.slice(from, to), prefix: parent.text.slice(0, from), suffix: parent.text.slice(to) };
+      const anchor = { version: 1, kind: "chat-text", chatId: id, messageId: parent.id, revision: parent.revision, text };
+      await host.saveNote(sessionId, anchor, titles[index], "Saved chat note");
+    }
+  }, { id: conversation.id, titles: overlapChatNotes });
+  await button(explorer, "Markdown document · " + overlapChatNotes[1]).waitFor();
+  await conversationRow.click();
+  const question = page.getByRole("tabpanel", { name: conversation.title, exact: true })
+    .locator("[data-passage-message]").filter({ hasText: imageQuestion }).first();
+  const point = await question.evaluate(node => {
+    const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+    const range = document.createRange();
+    range.setStart(text, 16);
+    range.setEnd(text, 17);
+    const { left, top, width, height } = range.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  });
+  await page.mouse.click(point.x, point.y);
+  for (const title of overlapChatNotes) await button(overlap, title + " · Markdown Document").waitFor();
+  await button(overlap, "Close").click();
+
+  const overlapPdfNotes = ["First PDF region", "Second PDF region"];
+  await page.evaluate(async ({ titles, capture }) => {
+    const host = window.drawbridge;
+    const { sessionId, forest } = await host.restoreForest();
+    const file = forest.resources.find(item => item.relativePath === "Overlap.pdf");
+    for (const [index, x] of [0.1, 0.25].entries()) {
+      const anchor = { version: 1, kind: "pdf-region", pageIndex: 0, revision: file.revision,
+        source: { kind: "pdf", resourceId: file.resourceId, relativePath: file.relativePath },
+        region: { x, y: 0.1, width: 0.35, height: 0.25 }, screenshotId: crypto.randomUUID() };
+      await host.saveRegion(sessionId, anchor.screenshotId, Uint8Array.from(atob(capture), char => char.charCodeAt(0)), anchor);
+      await host.saveNote(sessionId, anchor, titles[index], "Saved PDF note");
+    }
+  }, { titles: overlapPdfNotes, capture: png.toString("base64") });
+  await button(explorer, "Overlap.pdf").click();
+  const pdfPane = page.getByRole("tabpanel", { name: "Overlap.pdf", exact: true });
+  await button(pdfPane, overlapPdfNotes[1]).waitFor();
+  const pdfPage = pdfPane.locator("[data-pdf-page='1'] canvas");
+  const pdfRect = await pdfPage.boundingBox();
+  await page.mouse.click(pdfRect.x + pdfRect.width * 0.3, pdfRect.y + pdfRect.height * 0.2);
+  for (const title of overlapPdfNotes) await button(overlap, title + " · Markdown Document").waitFor();
+  await button(overlap, overlapPdfNotes[1] + " · Markdown Document").click();
+  const pdfNote = (await getForest()).notes.find(note => note.title === overlapPdfNotes[1]);
+  await page.getByRole("tabpanel", { name: path.basename(pdfNote.relativePath), exact: true }).waitFor();
 
   const reading = (await getForest()).forest.resources.find(resource => resource.relativePath === "Reading.md");
   assert.ok(reading);

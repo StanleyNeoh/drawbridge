@@ -1,4 +1,6 @@
 import type { ImageRecord } from "../../shared/image-records";
+import type { ImageRegionAnchorV1 } from "../../shared/forest-contracts";
+import { containsPoint } from "../workbench/anchor-destinations";
 import { contextKey } from "../workbench/context-menu";
 import { evidencePulseDuration } from "../workbench/evidence-pulse";
 import { button, element, iconButton, labelIconButton } from "../workbench/elements";
@@ -13,6 +15,8 @@ type ImageActions = {
   recognize?(region: ImageRegion, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
   canUseParentAnchor?(): boolean;
   useParentAnchor?(region: ImageRegion, capture: Blob, revision: ImageRecord["revision"]): Promise<void>;
+  marks?(): Array<{ anchor: ImageRegionAnchorV1; label: string }>;
+  openAnchors?(anchors: readonly ImageRegionAnchorV1[], owner: HTMLElement): boolean;
 };
 const rasterTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -29,8 +33,9 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
   preview.hidden = true;
   preview.draggable = false;
   const box = element("span", "wb-image-selection");
+  const marks = element("div", "wb-image-marks");
   box.hidden = true;
-  surface.append(preview, box);
+  surface.append(preview, marks, box);
   viewport.append(surface);
   const retry = button("Retry", startLoad);
   retry.hidden = true;
@@ -58,7 +63,7 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
   let previewUrl: string | undefined;
   let loadVersion = 0;
   let loading: Promise<boolean>;
-  const geometry = new ResizeObserver(draw);
+  const geometry = new ResizeObserver(() => { draw(); drawMarks(); });
   geometry.observe(surface);
   geometry.observe(preview);
 
@@ -70,17 +75,39 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
       labelIconButton(selectRegion, "Select region", enabled ? "Exit region selection" : "Select region");
     }
   }
-  function draw() {
+  function placeRegion(node: HTMLElement, region: ImageRegion) {
     const image = preview.getBoundingClientRect();
     const stage = surface.getBoundingClientRect();
-    box.hidden = !selection || preview.hidden || !image.width || !image.height;
-    if (box.hidden || !selection) return;
-    Object.assign(box.style, {
-      left: (image.left - stage.left + selection.x * image.width) + "px",
-      top: (image.top - stage.top + selection.y * image.height) + "px",
-      width: selection.width * image.width + "px",
-      height: selection.height * image.height + "px",
+    Object.assign(node.style, {
+      left: (image.left - stage.left + region.x * image.width) + "px",
+      top: (image.top - stage.top + region.y * image.height) + "px",
+      width: region.width * image.width + "px",
+      height: region.height * image.height + "px",
     });
+  }
+  function draw() {
+    box.hidden = !selection || preview.hidden;
+    if (selection && !box.hidden) placeRegion(box, selection);
+  }
+  function drawMarks() {
+    if (preview.hidden) { marks.replaceChildren(); return; }
+    const entries = actions?.marks?.().filter(({anchor}) => anchor.revision === file.revision) ?? [];
+    const controls = entries.map(({anchor, label}) => {
+      const control = element("button", "wb-image-mark");
+      control.type = "button";
+      control.setAttribute("aria-label", label);
+      placeRegion(control, anchor.region);
+      return control;
+    });
+    controls.forEach((control, index) => control.addEventListener("click", event => {
+      const rect = control.getBoundingClientRect();
+      const x = event.detail ? event.clientX : rect.left + rect.width / 2;
+      const y = event.detail ? event.clientY : rect.top + rect.height / 2;
+      const matching = entries.filter((_, candidate) => candidate === index ||
+        containsPoint(controls[candidate].getBoundingClientRect(), x, y));
+      actions?.openAnchors?.(matching.map(({anchor}) => anchor), panel);
+    }));
+    marks.replaceChildren(...controls);
   }
   function showRegion(region?: ImageRegion) {
     clearTimeout(pulseTimer);
@@ -200,6 +227,7 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
     drag = undefined;
     if (selectRegion) selectRegion.disabled = true;
     preview.hidden = true;
+    drawMarks();
     preview.removeAttribute("src");
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = undefined;
@@ -226,6 +254,7 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
       catch { if (request === loadVersion) failed("This image could not be decoded."); return false; }
       if (request !== loadVersion) return false;
       preview.hidden = false;
+      drawMarks();
       status.hidden = true;
       if (selectRegion) selectRegion.disabled = false;
       return true;
@@ -243,6 +272,7 @@ export function createImagePanel(initial: ImageRecord, read: () => Promise<Image
     file = next;
     describe();
     if (changed) startLoad();
+    else drawMarks();
   }, async jump(region: ImageRegion, pulse = false) {
     const current = loading;
     if (!await current || current !== loading || !validRegion(region)) return false;

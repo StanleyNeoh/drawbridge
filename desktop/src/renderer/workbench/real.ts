@@ -14,7 +14,7 @@ import { anchorKey, anchoredFileEntries, renameConversation, confirmRemoval, mak
 import { drawForestTree, explorerMoves, type ExplorerTarget } from "./forest-explorer";
 import { contextKey, contextMenu, contextPoint, type ContextAction } from "./context-menu";
 import { changeParentDialog } from "./change-parent";
-import { chooseAnchorDestination } from "./anchor-destinations";
+import { chooseAnchorDestination, type AnchorDestination } from "./anchor-destinations";
 import { parseUuid, referenceAt, visiblePassageText, type DeletionTarget, type ForestNodeRef } from "../../shared/forest-contracts";
 import { mountMarkdown } from "../markdown";
 import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
@@ -72,6 +72,26 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     const snippets = [...(saved?.notes ?? []), ...(saved?.chats ?? [])].map(text =>
       text.length > 240 ? text.slice(0, 237).trimEnd() + "…" : text);
     return snippets.join("\n\n") || ("text" in anchor ? visiblePassageText(anchor.text).slice(0,240) : "Saved highlight");
+  }
+  function openAnchoredBranches(anchors: readonly PassageAnchorV1[], owner: HTMLElement) {
+    const keys = new Set(anchors.map(anchorKey));
+    const matches = (anchor?: PassageAnchorV1) => anchor !== undefined && keys.has(anchorKey(anchor));
+    const destinations = new Map<string, AnchorDestination>();
+    for (const conversation of session.chats) {
+      if (matches(conversation.reference?.anchor)) destinations.set(conversation.id,
+        { title: chatTitle(conversation), kind: "chat", open: () => open(conversation.id) });
+    }
+    for (const note of session.notes ?? []) {
+      if (matches(note.anchor)) destinations.set(note.id,
+        { title: note.title || note.body, kind: "markdown", open: () => openNote(note) });
+    }
+    for (const file of anchoredFileEntries(session)) {
+      if (matches(file.anchor)) destinations.set(file.id,
+        { title: file.label, kind: file.kind, open: () => open(file.id) });
+    }
+    if (!destinations.size) return false;
+    chooseAnchorDestination(owner, [...destinations.values()]);
+    return true;
   }
   let dock: DockviewApi;
   let disposed = false;
@@ -715,6 +735,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         const screenshotId = selected.anchor.screenshotId;
         void storeCapture(selected).then(() => media?.show({ kind: "ocr", screenshotId })).catch(error => report(String(error)));
       } : undefined,
+      openAnchors: openAnchoredBranches,
       marks() {
         const entries: ReaderMark[] = [];
         for (const c of session.chats) {
@@ -956,6 +977,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         ...anchoredFileEntries(session).map(file => file.anchor),
         ...(session.anchors ?? []).map(h=>h.anchor),
       ].filter((a): a is ChatTextAnchorV1|WholeAnswerAnchorV1 => (a?.kind==="chat-text" || a?.kind==="whole-answer") && a.chatId===id),
+      openAnchors: openAnchoredBranches,
       draftTitle: title(id),
       updateDetails: host.updateChat ? async (label, bookmarked) => {
         await host.updateChat!(id, label, bookmarked);
@@ -1055,6 +1077,12 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         return host.readImage(id);
       }, {
         canUseParentAnchor: () => choosingAnchorIn(id),
+        openAnchors: openAnchoredBranches,
+        marks: () => [...savedPassages().values()].flatMap(({ anchor, notes, chats }) => {
+          if (anchor.kind !== "image-region" || anchor.source.resourceId !== id || (!notes.length && !chats.length)) return [];
+          const label = [...notes, ...chats].map(text => text.split("\n", 1)[0]).join(" · ");
+          return [{ anchor, label }];
+        }),
         async useParentAnchor(region, capture, revision) { await useParentAnchor(imageRegionAnchor(id, region, revision), capture); },
         ...(imageFile.storage === "user" ? {
           async note(region, body, capture, revision) { await savePassage(await captureImage(id, region, capture, revision), body); },

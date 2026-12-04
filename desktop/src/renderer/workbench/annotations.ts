@@ -48,9 +48,9 @@ export function renameConversation(root: HTMLElement, chat: ChatRecordV1 | ChatS
 export function anchoredFileEntries(session: ForestSession) {
   const notes = new Set(session.notes?.map(note => note.id));
   const files = session.forest.resources.filter(file => file.anchor && !notes.has(file.resourceId)).map(file =>
-    ({ id: file.resourceId, label: file.title || file.relativePath, anchor: file.anchor! }));
+    ({ id: file.resourceId, kind: file.kind, label: file.title || file.relativePath, anchor: file.anchor! }));
   return files.concat((session.images ?? []).filter(image => image.anchor).map(image =>
-    ({ id: image.id, label: image.title || image.relativePath, anchor: image.anchor! })));
+    ({ id: image.id, kind: "image" as const, label: image.title || image.relativePath, anchor: image.anchor! })));
 }
 
 export function showAnnotations(root:HTMLElement, session:ForestSession,
