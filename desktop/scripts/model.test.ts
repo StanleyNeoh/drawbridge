@@ -3,11 +3,84 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { modelSettings } from "../src/host/model";
+import { ModelCallHistory } from "../src/host/model-calls";
 import type { ChatProviderRequest } from "../src/shared/provider-contracts";
 import { MockProvider } from "../src/providers/mock-provider";
 import { parseDocumentRevision, type ChatRequestSnapshot } from "../src/shared/forest-contracts";
 import type { ResearchResponse } from "../src/research/prompts/research-reply";
 import { enabledTools, nodeDefinitions, type NodeSourceContext } from "../src/shared/nodes";
+
+test("Conversation traffic keeps the originating Forest and complete credential-free Provider exchange after restart", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-traffic-"));
+  const key = "fixture-credential";
+  const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => key };
+  const request: ChatProviderRequest = { messages: [{ role: "user", text: "Inspect the region." }],
+    evidence: [{ id: "crop", kind: "image", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]) }] };
+  try {
+    const history = new ModelCallHistory(undefined, dir);
+    const host = modelSettings(dir, new MockProvider(), storage, async () => Response.json({
+      choices: [{ finish_reason: "stop", message: { content: '{"answerMarkdown":"A region.","localCitations":[],"toolCalls":[]}' } }],
+      usage: { total_tokens: 42 }, fixture: key,
+    }, { headers: { "x-request-id": "provider-fixture", "set-cookie": `session=${key}` } }), history);
+    host.configure("deepseek-flash", key);
+    let id: string | undefined;
+    const reply = await host.provider.answer(request, new AbortController().signal, async snapshot => { id = snapshot.callId; },
+      { id: "conversation-id", label: "A Conversation" }, dir);
+    expect(reply.status).toBe("completed");
+    expect(id).toBeTruthy();
+    const reopened = new ModelCallHistory(undefined, dir);
+    expect(await reopened.list()).toEqual([]);
+    expect(await reopened.list(dir)).toMatchObject([{ id, status: "completed", model: "deepseek-flash", feature: "Conversation reply", scope: "forest" }]);
+    const record = await reopened.read(id!, dir);
+    expect(record).toMatchObject({ providerRequestId: "provider-fixture", usage: { totalTokens: 42 } });
+    expect(JSON.stringify(record)).toContain("data:image/png;base64,AQID");
+    expect(JSON.stringify(record)).not.toMatch(/fixture-credential|authorization|set-cookie/i);
+    await reopened.clear(dir);
+    expect(await new ModelCallHistory(undefined, dir).list(dir)).toEqual([]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Conversation traffic retains HTTP failures and partial canceled responses in their original Forests", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-traffic-"));
+  const other = mkdtempSync(path.join(tmpdir(), "drawbridge-traffic-"));
+  const storage = { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("encrypted"), decryptString: () => "test-secret" };
+  const controller = new AbortController();
+  const reading = Promise.withResolvers<void>();
+  const request: ChatProviderRequest = { messages: [{ role: "user", text: "Inspect this." }], evidence: [] };
+  let mode = "stream";
+  try {
+    const host = modelSettings(dir, new MockProvider(), storage, async () => {
+      if (mode === "error") return Response.json({ error: "Unavailable" }, { status: 503 });
+      const body = new ReadableStream({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode("data: partial event\n\n"));
+          reading.resolve();
+          controller.signal.addEventListener("abort", () => stream.close(), { once: true });
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    host.configure("deepseek-flash", "test-secret");
+    const ongoing = host.provider.answer(request, controller.signal, undefined, undefined, dir);
+    await reading.promise;
+    mode = "error";
+    expect(await host.provider.answer(request, new AbortController().signal, undefined, undefined, other))
+      .toMatchObject({ status: "failed" });
+    controller.abort();
+    expect(await ongoing).toEqual({ status: "canceled" });
+    const [canceled] = await host.history.list(dir);
+    const [failed] = await host.history.list(other);
+    expect(canceled.status).toBe("canceled");
+    expect(await host.history.read(canceled.id, dir)).toMatchObject({
+      response: { status: 200, body: { kind: "text", text: "data: partial event\n\n" }, partial: true },
+    });
+    expect(failed.status).toBe("failed");
+    expect(await host.history.read(failed.id, other)).toMatchObject({ response: { status: 503, body: { kind: "json", data: { error: "Unavailable" } } } });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
+});
 
 test("live transport restricts destinations, separates credentials, and validates structured replies", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-provider-"));
@@ -55,7 +128,7 @@ test("live transport restricts destinations, separates credentials, and validate
     expect(snapshots[0]).toEqual({ provider: "deepseek", prompt: "What shape?", body: wireBody,
       callId: expect.any(String), calledAt: expect.any(Number) });
     expect(snapshots[1].callId).toBe(snapshots[0].callId);
-    expect(settings.history.read(snapshots[0].callId!)).toMatchObject({ snapshot: snapshots[1], hasResponse: true, provider: "deepseek" });
+    expect(await settings.history.read(snapshots[0].callId!)).toMatchObject({ snapshot: snapshots[1], hasResponse: true, provider: "deepseek" });
     await settings.provider.answer({ ...request, evidence:[{ id:"crop",kind:"image",mimeType:"image/png",bytes:new Uint8Array([1,2,3]) }] }, signal, inspect);
     expect(JSON.stringify(wireBody)).toContain("data:image/png;base64,AQID");
     expect(JSON.parse(snapshots[1].response!).choices[0].message.content).toContain("The disk is round.");
@@ -106,7 +179,7 @@ test("live transport restricts destinations, separates credentials, and validate
     writingReply = "circular";
     expect(await settings.complete("The disk is ", " rather than square.")).toBe("circular");
     expect(wireBody).toMatchObject({ prompt: "The disk is ", suffix: " rather than square." });
-    expect(settings.history.list().at(0)?.endpoint).toBe("beta/completions");
+    expect((await settings.history.list()).at(0)?.endpoint).toBe("beta/completions");
     writingReply = undefined;
     expect(settings.provider.generateLabel).toBeUndefined();
     expect(settings.provider.titleInAnswer).toBe(true);

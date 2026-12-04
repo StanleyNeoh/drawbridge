@@ -617,14 +617,14 @@ async function verifyPanelCollapse(page) {
   await input.press("Enter");
   await button(page, "Question options").click();
   const raw = await openDesktopPanel(app,
-    () => page.getByRole("menuitem", { name: "View raw request", exact: true }).click(), "Model calls");
+    () => page.getByRole("menuitem", { name: "View raw request", exact: true }).click(), "Provider traffic");
   await button(panelGroup(raw.panel), "Collapse panel").click();
   await button(raw.page, "Expand panel").click();
-  const docked = await dockDesktopPanel(app, page, raw.page, raw.panel, "Model calls");
+  const docked = await dockDesktopPanel(app, page, raw.page, raw.panel, "Provider traffic");
   await button(docked, "Raw JSON").click();
   const source = await docked.locator(".wb-verbatim").textContent();
   await button(panelGroup(docked), "Collapse panel").click();
-  await button(rail, "Expand Model calls").click();
+  await button(rail, "Expand Provider traffic").click();
   await button(docked, "Structured JSON").waitFor();
   assert.equal(await docked.locator(".wb-verbatim").textContent(), source);
 }
