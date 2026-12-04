@@ -6,7 +6,7 @@ import { mountWorkbenchDock } from "./workbench/workbench-panel";
 import { element, setButtonIcon } from "./workbench/elements";
 import { mountHeaderMenu } from "./views";
 import { closeModelCalls, showModelCalls } from "./chat/model-calls";
-import { showModelFiles } from "./model-files";
+import { showProviderStore } from "./model-files";
 import { closeWebResearch, showWebResearch } from "./web-research";
 import type { ModelFilesApi } from "../shared/model-files";
 import type { WebResearchApi } from "../shared/web-research";
@@ -142,7 +142,7 @@ function closeHomeWindows() {
 setButtonIcon(documentationButton, "info");
 documentationButton.addEventListener("click", () => showDocumentation());
 views.register({ label: "Documentation", show: () => showDocumentation() });
-views.register({ label: "Model files", show: () => showWorkbenchTool(showModelFiles) });
+views.register({ label: "Provider Store", show: () => showWorkbenchTool(showProviderStore) });
 views.register({ label: "Document and speech tools", available: () => !!workbench && !workbenchPanel.hidden,
   show: () => workbench?.showMediaTools() });
 views.register({
