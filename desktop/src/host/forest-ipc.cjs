@@ -334,14 +334,15 @@ function registerForestHandlers(profile, getWindow, trusted) {
     writeProfile(current.layout, layout);
   });
   return {
-    hasActiveJobs: () => mediaJobs.size > 0 || Array.from(stores.values()).some(entry => entry.jobs.activeAnswers || entry.proposals.size || entry.webResearch.activeCount),
+    hasActiveJobs: () => history.activeCount > 0 || mediaJobs.size > 0 || Array.from(stores.values()).some(entry => entry.jobs.activeAnswers || entry.proposals.size || entry.webResearch.activeCount),
     cancelAll: () => {
       for (const request of mediaJobs.values()) request.abort();
-      return Promise.all(Array.from(stores.values(), entry => {
-      for (const controller of entry.proposals.values()) controller.abort();
-      entry.webResearch.cancelAll();
-      return entry.jobs.cancelAll();
-      }));
+      const jobs = Array.from(stores.values(), entry => {
+        for (const controller of entry.proposals.values()) controller.abort();
+        entry.webResearch.cancelAll();
+        return entry.jobs.cancelAll();
+      });
+      return Promise.all([history.cancelAll(), ...jobs]);
     },
   };
 }

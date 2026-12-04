@@ -2,14 +2,13 @@ import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import type { DeepSeekTransport } from "../providers/deepseek";
 import type { SpeechSocketEvents } from "../providers/deepseek-media";
-import { deepSeekUsage } from "../shared/deepseek-usage";
 import type { ChatRecordV1, ChatRequestSnapshot } from "../shared/forest-contracts";
 import type { ModelCall, ModelCallConversation, ModelCallSummary } from "../shared/model-calls";
 import { savedConversationCalls } from "../shared/model-calls";
 import { chatTitle } from "../shared/chat-summary";
 import type { ModelProvider } from "../shared/provider-contracts";
 import { ForestFiles, missing } from "../store/files";
-import { captureExchange, captureSpeechSocket, type BinaryResponse } from "./provider-exchange";
+import { captureExchange, captureSpeechSocket, safeTrafficSnapshot, type BinaryResponse } from "./provider-exchange";
 
 type Inspect = NonNullable<Parameters<ModelProvider["answer"]>[2]>;
 
@@ -53,15 +52,15 @@ class TrafficStore {
     return files;
   }
 
-  private file(id: string, kind: "record" | "summary") {
+  private file(id: string, kind: "call" | "record" | "summary") {
     return `${this.directory}/${entryName(id)}.${kind}.json`;
   }
 
   private async persist(call: ModelCall) {
     const files = await this.writable();
     if (files) {
-      await files.write(this.file(call.id, "record"), JSON.stringify(call));
-      await files.write(this.file(call.id, "summary"), JSON.stringify(summary(call)));
+      // Publish the list fields and details together. Listing only reads the first line.
+      await files.write(this.file(call.id, "call"), `[${JSON.stringify(summary(call))},\n${JSON.stringify(call)}]`);
     } else this.live.set(call.id, { ...call });
   }
 
@@ -83,11 +82,42 @@ class TrafficStore {
     return call.status === "running" && !this.active.has(call.id) ? { ...call, status: "interrupted" } : call;
   }
 
+  private async listedCalls() {
+    const files = await this.files;
+    if (!files) return [];
+    const names = new Set((await this.entries()).filter(entry => entry.isFile()).map(entry => entry.name));
+    const published = new Set<string>();
+    const calls = await Promise.all([...names].filter(name => name.endsWith(".call.json")).map(async name => {
+      try {
+        const line = await files.readFirstLine(`${this.directory}/${name}`);
+        const call = JSON.parse(line.slice(1, -1)) as ModelCallSummary;
+        if (!call || !validId.test(call.id) || `${entryName(call.id)}.call.json` !== name) return;
+        published.add(name);
+        return call;
+      } catch { return undefined; }
+    }));
+    // Existing split records may have stale or missing summaries. Upgrade from the
+    // full record once, outside the normal list path for already upgraded entries.
+    for (const name of names) {
+      if (!name.endsWith(".record.json")) continue;
+      const stem = name.slice(0, -".record.json".length);
+      const recordFile = `${this.directory}/${name}`;
+      if (!published.has(`${stem}.call.json`)) {
+        const call = await this.readJson<ModelCall>(recordFile).catch(() => undefined);
+        if (!call || !validId.test(call.id) || entryName(call.id) !== stem) continue;
+        calls.push(summary(call));
+        try { await this.persist(call); } catch { continue; }
+      }
+      // Only remove legacy files after their replacement has been published.
+      await files.remove(recordFile).catch(() => {});
+      if (names.has(`${stem}.summary.json`)) await files.remove(`${this.directory}/${stem}.summary.json`).catch(() => {});
+    }
+    return calls.filter((call): call is ModelCallSummary => !!call);
+  }
+
   list() {
     return this.serial(async () => {
-      const names = (await this.entries()).filter(entry => entry.isFile() && entry.name.endsWith(".summary.json"));
-      const saved = await Promise.all(names.map(entry => this.readJson<ModelCallSummary>(`${this.directory}/${entry.name}`).catch(() => undefined)));
-      const calls = [...Array.from(this.live.values(), summary), ...saved.filter(call => call && validId.test(call.id)) as ModelCallSummary[]];
+      const calls = [...Array.from(this.live.values(), summary), ...await this.listedCalls()];
       return calls.map(call => this.recovered(call)).sort((a, b) => b.startedAt - a.startedAt);
     });
   }
@@ -95,7 +125,8 @@ class TrafficStore {
   read(id: string) {
     return this.serial(async () => {
       if (!validId.test(id)) return;
-      const call = this.live.get(id) ?? await this.readJson<ModelCall>(this.file(id, "record"));
+      const call = this.live.get(id) ?? (await this.readJson<[ModelCallSummary, ModelCall]>(this.file(id, "call")))?.[1]
+        ?? await this.readJson<ModelCall>(this.file(id, "record"));
       return call && this.recovered(call);
     });
   }
@@ -124,7 +155,7 @@ class TrafficStore {
       const files = await this.files;
       if (files) {
         for (const entry of await this.entries()) {
-          if (!/\.(record|summary)\.json$/.test(entry.name) && !/^\.drawbridge-[a-f0-9-]+\.tmp$/i.test(entry.name)) continue;
+          if (!/\.(call|record|summary)\.json$/.test(entry.name) && !/^\.drawbridge-[a-f0-9-]+\.tmp$/i.test(entry.name)) continue;
           await files.remove(`${this.directory}/${entry.name}`);
         }
       }
@@ -141,7 +172,8 @@ class TrafficStore {
         const conversation = { id: chat.id, label: chatTitle(chat) };
         for (const turn of chat.turns) {
           for (const call of savedConversationCalls(turn.attempt, conversation)) {
-            if (!existing.has(`${entryName(call.id)}.record.json`)) await this.persist(call);
+            if (call.snapshot) call.snapshot = safeTrafficSnapshot(call.snapshot);
+            if (!existing.has(`${entryName(call.id)}.call.json`) && !existing.has(`${entryName(call.id)}.record.json`)) await this.persist(call);
           }
         }
       }
@@ -154,6 +186,8 @@ class TrafficStore {
 export class ModelCallHistory {
   private readonly stores = new Map<string, TrafficStore>();
   private readonly app: TrafficStore;
+  private readonly shutdown = new AbortController();
+  private readonly pending = new Set<Promise<void>>();
 
   constructor(private readonly changed = () => {}, profile?: string) {
     this.app = new TrafficStore(profile ? realpath(profile).then(root => new ForestFiles(root)) : undefined, false, changed);
@@ -174,6 +208,19 @@ export class ModelCallHistory {
   clear(root?: string) { return this.store(root).clear(); }
   recover(root: string, chats: () => Promise<ChatRecordV1[]>) { return this.store(root).recover(chats); }
 
+  get activeCount() { return this.pending.size; }
+
+  async cancelAll() {
+    this.shutdown.abort();
+    await Promise.all(this.pending);
+  }
+
+  private track() {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.pending.add(promise);
+    return () => { this.pending.delete(promise); resolve(); };
+  }
+
   private entry(origin: TrafficOrigin, provider: ModelCall["provider"]): ModelCall {
     const { root, feature, conversation, initiator = conversation?.label ?? "User" } = origin;
     return { id: randomUUID(), startedAt: Date.now(), feature, initiator, conversation, provider, hasResponse: false,
@@ -183,11 +230,13 @@ export class ModelCallHistory {
   async request<T>(transport: DeepSeekTransport, origin: TrafficOrigin, save: Inspect | undefined,
     run: (capture: { transport: DeepSeekTransport; inspect: Inspect }) => Promise<T>): Promise<T> {
     const store = this.store(origin.root);
+    let done: (() => void) | undefined;
     let next = this.entry(origin, "deepseek");
     let current = next;
+    let safeSnapshot = safeTrafficSnapshot;
     const captures: { call: ModelCall; finish(): Promise<void> }[] = [];
     const inspect: Inspect = async (snapshot, received) => {
-      const saved = { ...snapshot, callId: current.id, calledAt: current.startedAt };
+      const saved = safeSnapshot({ ...snapshot, callId: current.id, calledAt: current.startedAt });
       current.snapshot = saved;
       await save?.(saved, received);
     };
@@ -195,9 +244,13 @@ export class ModelCallHistory {
     let failure: unknown;
     try {
       result = await run({ inspect, transport: (url, init) => {
+        this.shutdown.signal.throwIfAborted();
+        done ??= this.track();
         const call = current = next;
         next = this.entry(origin, "deepseek");
-        const exchange = captureExchange(call, url, init, transport, record => store.start(record), origin.binaryResponse);
+        const signal = init.signal ? AbortSignal.any([init.signal, this.shutdown.signal]) : this.shutdown.signal;
+        const exchange = captureExchange(call, url, { ...init, signal }, transport, record => store.start(record), origin.binaryResponse);
+        safeSnapshot = exchange.safeSnapshot;
         captures.push({ call, finish: exchange.finish });
         return exchange.response;
       } });
@@ -207,39 +260,37 @@ export class ModelCallHistory {
       throw error;
     } finally {
       const status = result && typeof result === "object" && "status" in result ? result.status : undefined;
-      await Promise.all(captures.map(async ({ call, finish }) => {
-        await finish();
-        if (captures.length === 1) {
-          if (status === "canceled") call.status = "canceled";
-          else if (call.status === "completed" && (status === "failed" || failure)) call.status = "failed";
-        }
-        if (call.snapshot?.response) {
-          try {
-            const response = JSON.parse(call.snapshot.response);
-            call.usage = deepSeekUsage(response);
-            if (Array.isArray(response?.choices) || Array.isArray(response?.output)) {
-              if (typeof response.id === "string" && response.id) call.providerRequestId ??= response.id;
-            }
-          } catch { /* An unstructured response has no usage or request ID. */ }
-        }
-        await store.finish(call).catch(() => console.warn("Could not finish Provider traffic record"));
-      }));
+      try {
+        await Promise.all(captures.map(async ({ call, finish }) => {
+          await finish().catch(() => console.warn("Could not finish copying Provider exchange"));
+          if (captures.length === 1) {
+            if (status === "canceled") call.status = "canceled";
+            else if (call.status === "completed" && (status === "failed" || failure)) call.status = "failed";
+          }
+          await store.finish(call).catch(() => console.warn("Could not finish Provider traffic record"));
+        }));
+      } finally { done?.(); }
     }
   }
 
-  async speechSocket<T>(origin: TrafficOrigin, key: string, signal: AbortSignal, run: (events: SpeechSocketEvents) => Promise<T>) {
+  async speechSocket<T>(origin: TrafficOrigin, key: string, signal: AbortSignal,
+    run: (events: SpeechSocketEvents, active: AbortSignal) => Promise<T>) {
+    this.shutdown.signal.throwIfAborted();
+    const active = AbortSignal.any([signal, this.shutdown.signal]);
     const store = this.store(origin.root);
     const call = this.entry(origin, "deepseek");
     const capture = captureSpeechSocket(call, key, record => store.start(record));
+    const done = this.track();
     try {
-      const result = await run(capture.events);
-      await capture.finish(true, signal);
+      const result = await run(capture.events, active);
+      await capture.finish(true, active);
       return result;
     } catch (error) {
-      await capture.finish(false, signal, error);
+      await capture.finish(false, active, error);
       throw error;
     } finally {
       await store.finish(call).catch(() => console.warn("Could not finish Provider traffic record"));
+      done();
     }
   }
 

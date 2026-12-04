@@ -1,6 +1,7 @@
 import type { DeepSeekTransport } from "../providers/deepseek";
 import type { SpeechSocketEvents } from "../providers/deepseek-media";
 import { deepSeekUsage } from "../shared/deepseek-usage";
+import type { ChatRequestSnapshot } from "../shared/forest-contracts";
 import type { ModelCall, TrafficBody, WebSocketFrame } from "../shared/model-calls";
 
 const privateField = /^(?:authorization|proxy-authorization|(?:set-)?cookie|(?:x[-_])?api[-_]?key|access[-_]?token|refresh[-_]?token|password|credential|secret)$/i;
@@ -29,9 +30,27 @@ function binary(buffer: Buffer, mediaType: string, redact: (value: string) => st
 
 function textBody(text: string, mediaType: string, redact: (value: string) => string): Extract<TrafficBody, { kind: "json" | "text" }> {
   if (mediaType.includes("json")) {
-    try { return { kind: "json", data: safeJson(JSON.parse(text), redact) }; } catch { /* Preserve incomplete JSON. */ }
+    try { return { kind: "json", data: safeJson(JSON.parse(text), redact) }; } catch { text = safeFragment(text); }
   }
   return { kind: "text", text: redact(text) };
+}
+
+function safeFragment(text: string) {
+  // A broken JSON value can leave a credential exposed before its closing quote.
+  for (const [field] of text.matchAll(/"(?:[^"\\]|\\.)*"(?=\s*:)/g)) {
+    try { if (privateField.test(JSON.parse(field))) return "[redacted incomplete JSON]"; } catch { /* Ignore invalid field names. */ }
+  }
+  return text;
+}
+
+export function safeTrafficSnapshot({ response, ...snapshot }: ChatRequestSnapshot,
+  redact = (value: string) => value, diagnostic = false): ChatRequestSnapshot {
+  const saved = safeJson(snapshot, redact) as ChatRequestSnapshot;
+  if (response === undefined) return saved;
+  const text = diagnostic ? Buffer.from(response.slice(0, diagnosticBodyLimit)).subarray(0, diagnosticBodyLimit).toString("utf8") : response;
+  const body = textBody(text, "application/json", redact);
+  saved.response = body.kind === "text" ? body.text : JSON.stringify(body.data);
+  return saved;
 }
 
 async function requestBody(body: RequestInit["body"], mediaType: string, redact: (value: string) => string): Promise<TrafficBody | undefined> {
@@ -59,6 +78,46 @@ function requestId(body: unknown) {
   if (typeof fields.id === "string" && fields.id) return fields.id;
 }
 
+function captureSse(text: string, redact: (value: string) => string, call: ModelCall) {
+  const captured: string[] = [];
+  let frame: string[] = [];
+  let terminal = false;
+  function saveFrame(complete: boolean) {
+    if (!frame.length) return;
+    const data = frame.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "").replace(/[\r\n]+$/, ""));
+    const raw = data.join("\n");
+    const payload = textBody(raw, "application/json", redact);
+    let replacement = payload.kind === "text" ? payload.text : raw;
+    if (payload.kind === "json") {
+      const event = payload.data as { type?: string; response?: unknown } | null;
+      call.providerRequestId ??= requestId(event?.response) ?? requestId(event);
+      const usage = deepSeekUsage(event);
+      if (usage) call.usage = { ...call.usage, ...Object.fromEntries(Object.entries(usage).filter(([, count]) => count !== undefined)) };
+      if (complete && event?.response && typeof event.type === "string" && /^response\.(completed|incomplete|failed)$/.test(event.type)) terminal = true;
+      const cleaned = JSON.stringify(payload.data);
+      if (cleaned !== JSON.stringify(JSON.parse(raw))) replacement = cleaned;
+    } else if (complete && raw === "[DONE]") terminal = true;
+    if (raw === replacement) captured.push(redact(frame.join("")));
+    else {
+      const first = frame.findIndex(line => line.startsWith("data:"));
+      captured.push(...frame.flatMap((line, index) => {
+        if (!line.startsWith("data:")) return [redact(line)];
+        if (index !== first) return [];
+        const ending = /[\r\n]+$/.exec(line)?.[0] ?? "";
+        return [replacement.split("\n").map(value => `data: ${value}`).join(ending || "\n") + ending];
+      }));
+    }
+    frame = [];
+  }
+  for (const [line] of text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
+    if (!line) continue;
+    if (/^[\r\n]+$/.test(line)) { saveFrame(true); captured.push(line); }
+    else frame.push(line);
+  }
+  if (frame.length) saveFrame(false);
+  return { body: { kind: "text", text: captured.join("") } as const, terminal };
+}
+
 function leafFilename(name: string) { return name.trim().split(/[\\/]/).at(-1); }
 
 function responseFilename(headers: Headers) {
@@ -72,28 +131,51 @@ function responseFilename(headers: Headers) {
   return name && leafFilename(name);
 }
 
-function responseCapture(response: Response, signal: AbortSignal | null | undefined, redact: (value: string) => string,
-  received: (body: TrafficBody | undefined, partial: boolean) => void, fallback?: BinaryResponse) {
+const diagnosticBodyLimit = 256 * 1024;
+const diagnosticReadTimeout = 1000;
+
+function responseCapture(call: ModelCall, response: Response, signal: AbortSignal | null | undefined,
+  redact: (value: string) => string, fallback?: BinaryResponse) {
   const reader = response.body?.getReader();
   if (!reader) return { response, drain: async () => {} };
   const chunks: Uint8Array[] = [];
+  let size = 0;
+  let limit = response.ok ? Infinity : diagnosticBodyLimit;
+  let draining = false;
+  let truncated = false;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
   const mediaType = response.headers.get("content-type") ?? fallback?.mediaType ?? "";
   const textual = /^(?:text\/)|json|xml|x-www-form-urlencoded/i.test(mediaType);
+  const streaming = /^text\/event-stream(?:;|$)/i.test(mediaType);
   function finish(partial: boolean) {
     if (finished) return;
     finished = true;
+    clearTimeout(deadline);
     signal?.removeEventListener("abort", abort);
     const bytes = Buffer.concat(chunks);
-    const body = bytes.length || !partial
-      ? textual ? textBody(bytes.toString("utf8"), mediaType, redact)
-        : binary(bytes, mediaType || "application/octet-stream", redact, responseFilename(response.headers) ?? fallback?.filename)
-      : undefined;
-    received(body, partial);
+    const sse = streaming && bytes.length ? captureSse(bytes.toString("utf8"), redact, call) : undefined;
+    let body: TrafficBody | undefined = sse?.body;
+    if (!body && (bytes.length || !partial)) {
+      body = textual ? textBody(bytes.toString("utf8"), mediaType, redact)
+        : binary(bytes, redact(mediaType || "application/octet-stream"), redact, responseFilename(response.headers) ?? fallback?.filename);
+    }
+    partial = truncated || (streaming ? !sse?.terminal : partial);
+    Object.assign(call.response!, { body, ...(partial && { partial: true }) });
+    if (body?.kind === "json") {
+      call.providerRequestId ??= requestId(body.data);
+      call.usage = deepSeekUsage(body.data);
+    }
+  }
+  function stop(reason?: unknown) {
+    void reader!.cancel(reason).catch(() => {});
   }
   function abort() {
     finish(true);
-    void reader!.cancel().catch(() => {});
+    stop();
+  }
+  function timeLimit() {
+    deadline ??= setTimeout(() => { truncated = true; finish(true); stop(); }, diagnosticReadTimeout);
   }
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
@@ -101,8 +183,13 @@ function responseCapture(response: Response, signal: AbortSignal | null | undefi
     async pull(target) {
       try {
         const next = await reader.read();
-        if (next.done) { finish(false); target.close(); }
-        else { chunks.push(next.value.slice()); target.enqueue(next.value); }
+        if (finished || next.done) { finish(false); target.close(); return; }
+        const chunk = next.value.subarray(0, limit - size);
+        size += chunk.byteLength;
+        if (chunk.byteLength) chunks.push(chunk.slice());
+        truncated ||= chunk.byteLength !== next.value.byteLength;
+        if (draining && truncated) { finish(true); stop(); target.close(); return; }
+        target.enqueue(next.value);
       } catch (error) {
         finish(true);
         target.error(error);
@@ -110,7 +197,7 @@ function responseCapture(response: Response, signal: AbortSignal | null | undefi
     },
     cancel(reason) {
       finish(true);
-      return reader.cancel(reason);
+      stop(reason);
     },
   }, { highWaterMark: 0 });
   const observed = new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
@@ -120,6 +207,9 @@ function responseCapture(response: Response, signal: AbortSignal | null | undefi
     // HTTP errors are sometimes returned without consuming their body.
     if (finished) return;
     if (!stream.locked) {
+      draining = true;
+      limit = Math.max(size, diagnosticBodyLimit);
+      timeLimit();
       const remaining = stream.getReader();
       try { while (!(await remaining.read()).done) { /* The stream copies received chunks. */ } }
       finally { remaining.releaseLock(); }
@@ -175,12 +265,7 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
       call.response = { status: reply.status, headers: safeHeaders(reply.headers, redact) };
       call.status = reply.ok ? "completed" : "failed";
       try {
-        const captured = responseCapture(reply, init.signal, redact, (body, partial) => {
-          Object.assign(call.response!, { body, ...(partial && { partial: true }) });
-          if (body?.kind !== "json") return;
-          call.providerRequestId ??= requestId(body.data);
-          call.usage = deepSeekUsage(body.data);
-        }, reply.ok ? binaryResponse : undefined);
+        const captured = responseCapture(call, reply, init.signal, redact, reply.ok ? binaryResponse : undefined);
         drain = captured.drain;
         return captured.response;
       } catch {
@@ -196,10 +281,18 @@ export function captureExchange(call: ModelCall, url: string, init: RequestInit,
   const finish = async () => {
     await Promise.all([persisted, copy]);
     await drain?.().catch(() => console.warn("Could not finish copying Provider response payload"));
+    if (call.snapshot?.response !== undefined) {
+      try {
+        const data = JSON.parse(call.snapshot.response) as { choices?: unknown; output?: unknown } | null;
+        call.usage ??= deepSeekUsage(data);
+        if (Array.isArray(data?.choices) || Array.isArray(data?.output)) call.providerRequestId ??= requestId(data);
+      } catch { /* The snapshot contains no structured metadata. */ }
+    }
     if (init.signal?.aborted) call.status = init.signal.reason?.name === "TimeoutError" ? "failed" : "canceled";
     call.finishedAt = Date.now();
   };
-  return { response, finish };
+  return { response, finish, safeSnapshot: (snapshot: ChatRequestSnapshot) =>
+    safeTrafficSnapshot(snapshot, redact, (call.response?.status ?? 0) >= 400) };
 }
 
 export function captureSpeechSocket(call: ModelCall, key: string, start: (record: ModelCall) => Promise<void>) {

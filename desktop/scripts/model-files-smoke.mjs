@@ -73,6 +73,10 @@ try {
     };
     globalThis.fetch = async (href, init) => {
       const url = new URL(href);
+      if (state.closingAccount && ["/user/balance", "/models"].includes(url.pathname)) {
+        state.closingAccount.started++;
+        return new Promise(() => {});
+      }
       if (url.pathname === "/user/balance") return Response.json({ is_available: true, balance_infos: [
         { currency: "USD", total_balance: "2.00", granted_balance: "0.00", topped_up_balance: "2.00" },
       ] });
@@ -242,7 +246,23 @@ try {
   }, { calls: beforeRestart, sessionId: reopenedSession });
   assert.ok(uploadIds.forest && uploadIds.app);
 
-  await closeApp(app);
+  await app.evaluate(({ dialog }) => {
+    globalThis.modelFilesFixture.closingAccount = { started: 0 };
+    dialog.showMessageBox = async (_window, options) => ({
+      response: options.message === "Cancel active requests and close Drawbridge?" ? 1 : 0,
+    });
+  });
+  await page.evaluate(() => { void window.drawbridge.getDeepSeekAccountDetails().catch(() => {}); });
+  await page.waitForFunction(async () => {
+    const calls = await window.drawbridge.listModelCalls();
+    return calls.filter(call => call.feature === "Provider account" && call.status === "running").length === 2;
+  });
+  const closed = app.waitForEvent("close", { timeout: 15000 });
+  await app.evaluate(({ BrowserWindow }) => {
+    if (globalThis.modelFilesFixture.closingAccount.started !== 2) throw new Error("Expected two active account requests");
+    setTimeout(() => BrowserWindow.getAllWindows().find(window => window.webContents.getURL() === "drawbridge://app/index.html").close(), 0);
+  });
+  await closed;
   app = undefined;
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
     "--user-data-dir=" + profile], env, timeout: 15000 });
@@ -262,6 +282,9 @@ try {
     document.title.startsWith("First Forest") || document.querySelector("#forest-status")?.textContent);
   assert.equal(await restarted.locator("#forest-status").textContent(), "");
   const restartedSession = (await restarted.evaluate(() => window.drawbridge.restoreForest())).sessionId;
+  const canceledAccount = await restarted.evaluate(async () => (await window.drawbridge.listModelCalls())
+    .filter(call => call.feature === "Provider account" && call.status === "canceled"));
+  assert.equal(canceledAccount.length, 2);
   const traffic = await showView(restarted, "Provider traffic");
   const searchTraffic = traffic.getByRole("searchbox", { name: "Search Provider traffic" });
   for (const scope of ["app", "forest"]) {
@@ -286,7 +309,7 @@ try {
   assert.ok(await restarted.evaluate(id => window.drawbridge.readModelCall(id, undefined, "app"), uploadIds.app));
   assert.equal(await app.evaluate(() => globalThis.providerRequestsAfterRestart), 0);
   assert.equal(await readFile(upload, "utf8"), uploadBytes);
-  console.log("Provider Store covered account details, file management, and upload overlay focus. Provider traffic kept Home and Forest requests scoped through a Forest switch, Conversation file selection, app restart, and scoped clear.");
+  console.log("Provider Store covered account details, file management, and upload overlay focus. Provider traffic kept Home and Forest requests scoped through a Forest switch, Conversation file selection, normal shutdown, app restart, and scoped clear.");
 } finally {
   if (app) await closeApp(app);
   const resolved = await realpath(scratch);
