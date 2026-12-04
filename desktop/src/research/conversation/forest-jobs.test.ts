@@ -476,3 +476,51 @@ test("a reopened conversation continues the mock reply list and a new chat start
     expect(other.turns[0].attempt).toMatchObject({ status: "completed", answer: { text: expect.stringContaining(mockChatReplies[0]) } });
   });
 });
+
+test("a Markdown branch follows its current link label after reopening the Forest", async () => {
+  await withForest(async (store, dir) => {
+    const requests: ChatProviderRequest[] = [];
+    const provider: ModelProvider = {
+      propose: new MockProvider(0).propose,
+      async answer(request) {
+        requests.push(request);
+        return { status: "completed", answer: { text: "Answer", citations: [] } };
+      },
+    };
+    const jobs = new ForestJobs(store, provider);
+    const source = await store.createMarkdown("redirect-source.md", "Before\n\nSelected text.\n\nAfter\n");
+    const anchor = { version: 1, kind: "markdown-text", source: { ...source, kind: "markdown" }, revision: source.revision,
+      text: { from: 8, to: 22, quote: "Selected text.", prefix: "Before\n\n", suffix: "\n\nAfter\n" } } as const;
+    const { chatId } = await jobs.ask({ kind: "source", anchor }, "Explain the selected text");
+    await idle(jobs);
+    const record = await store.readChat(chatId);
+    const saved = record.reference?.anchor;
+    if (saved?.kind !== "markdown-text") throw new Error("Missing Markdown Anchor");
+    expect(saved.redirectPath).toMatch(/^\.meta\/redirects\/[0-9a-f-]+\.json$/);
+    const { content, resource } = await store.readResource(source.resourceId);
+    expect(content).toBe(`Before\n\n[[${saved.redirectPath}|Selected text.]]\n\nAfter\n`);
+    expect(requests[0].evidence).toMatchObject([{ text: "Before\n\n<focus>Selected text.</focus>\n\nAfter\n" }]);
+
+    const relocated = await mkdtemp(join(tmpdir(), "drawbridge-redirect-"));
+    try {
+      await cp(dir, relocated, { recursive: true });
+      const moved = await ForestStore.open(relocated);
+      const resumed = new ForestJobs(moved, provider);
+      const destination = `.meta/conversation/${chatId}.json`;
+      expect(await moved.resolveMarkdownRedirect(saved.redirectPath)).toEqual([{ path: destination, node: { kind: "chat", id: chatId } }]);
+      const revision = await moved.writeMarkdown(source.resourceId, resource.revision, `Before\n\n[[${saved.redirectPath}|Edited text.]]\n\nAfter\n`);
+      await resumed.ask({ kind: "continue", chatId }, "Explain the edited wording");
+      await idle(resumed);
+      expect(requests[1].evidence).toMatchObject([{ text: "Before\n\n<focus>Edited text.</focus>\n\nAfter\n" }]);
+      await moved.writeMarkdown(source.resourceId, revision, "Before\n\nEdited text.\n\nAfter\n");
+      await resumed.ask({ kind: "continue", chatId }, "Explain the surrounding document");
+      await idle(resumed);
+      expect(requests[2].evidence).toMatchObject([{ text: "Before\n\nEdited text.\n\nAfter\n" }]);
+      expect((await moved.readChat(chatId)).reference).toEqual(record.reference);
+      await rm(join(relocated, destination));
+      expect(await moved.resolveMarkdownRedirect(saved.redirectPath)).toEqual([{ path: destination }]);
+    } finally {
+      await rm(relocated, { recursive: true, force: true });
+    }
+  });
+});

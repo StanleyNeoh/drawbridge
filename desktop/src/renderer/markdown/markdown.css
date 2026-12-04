@@ -249,3 +249,4 @@
 @media (forced-colors: active) {
   ::highlight(md-saved-passage) { background-color: Mark; color: MarkText; }
 }
+.md-preview .md-anchor-link { color: var(--accent); text-decoration: underline; }

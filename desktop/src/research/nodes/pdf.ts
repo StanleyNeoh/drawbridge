@@ -26,7 +26,7 @@ export function pdfPageText(content: Uint8Array, pageIndex: number) {
   });
 }
 
-async function renderFocus(page: PDFPageProxy, region: PdfRegionAnchorV1["region"], signal: AbortSignal) {
+async function renderPage(page: PDFPageProxy, signal: AbortSignal, region?: PdfRegionAnchorV1["region"]) {
   const fullSize = page.getViewport({ scale: 1 });
   const scale = Math.min(2, 1800 / Math.max(fullSize.width, fullSize.height));
   const viewport = page.getViewport({ scale });
@@ -38,7 +38,7 @@ async function renderFocus(page: PDFPageProxy, region: PdfRegionAnchorV1["region
   try {
     await render.promise;
     signal.throwIfAborted();
-    drawImageFocus(canvas, region);
+    if (region) drawImageFocus(canvas, region);
     return canvas.toBuffer("image/png");
   } finally {
     signal.removeEventListener("abort", cancel);
@@ -70,11 +70,13 @@ export async function retrievePdf({ result, file, content, revision, original, l
         stop = Math.max(stop, original.pageIndex + 1);
       }
     }
-    if (original?.kind === "pdf-region" && original.pageIndex >= start && original.pageIndex < stop) {
-      const page = original.pageIndex + 1;
-      const bytes = await renderFocus(await pdf.getPage(page), original.region, signal);
+    const selectedRegion = original?.kind === "pdf-region" && original.pageIndex >= start && original.pageIndex < stop
+      ? original : undefined;
+    if (selectedRegion) {
+      const page = selectedRegion.pageIndex + 1;
+      const bytes = await renderPage(await pdf.getPage(page), signal, selectedRegion.region);
       const id = "source-" + (result.payload.length + 1);
-      result.history.sources.push({ id, kind: "local", anchor: original });
+      result.history.sources.push({ id, kind: "local", anchor: selectedRegion });
       result.payload.push({ id, kind: "image", mimeType: "image/png", page, bytes });
     }
     for (let index = start; index < stop; index++) {
@@ -90,7 +92,22 @@ export async function retrievePdf({ result, file, content, revision, original, l
         pageText += item.str;
         if (item.hasEOL) ends.add(pageText.length);
       }
-      if (!pageText.trim()) { result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (no text layer)"); continue; }
+      if (!pageText.trim()) {
+        const label = file.relativePath + " p. " + page.pageNumber;
+        if (!mode || expansion) {
+          result.history.skipped.push(label + " (no text layer)");
+        } else if (selectedRegion?.pageIndex !== index) {
+          try {
+            const bytes = await renderPage(page, signal);
+            const id = "source-" + (result.payload.length + 1);
+            result.payload.push({ id, kind: "image", mimeType: "image/png", page: page.pageNumber, bytes, focus: false });
+          } catch {
+            signal.throwIfAborted();
+            result.history.skipped.push(label + " (page image unavailable)");
+          }
+        }
+        continue;
+      }
       const selection = selected?.pageIndex === index ? selected.text : undefined;
       if (selection && pageText.slice(selection.from, selection.to) !== selection.quote) {
         result.history.skipped.push(file.relativePath + " p. " + (index + 1) + " (passage unavailable)");

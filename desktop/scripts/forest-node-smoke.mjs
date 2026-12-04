@@ -33,6 +33,7 @@ try {
   await mkdir(path.join(forest, "figures"), { recursive: true });
   await mkdir(path.join(forest, "_hidden"), { recursive: true });
   await writeFile(path.join(forest, "Reading.md"), "# Research\n\n" + selectText + "\n");
+  await writeFile(path.join(forest, "Redirect.md"), "Before\n\nA passage with a branch.\n\nAfter\n");
   await writeFile(path.join(forest, "figures", "Chart.png"), png);
   await writeFile(path.join(forest, "_hidden", "Hidden chart.png"), png);
   app = await _electron.launch({ executablePath, args: [desktop, "--drawbridge-hidden",
@@ -73,6 +74,34 @@ try {
   }
 
   await choose(forest, "Open forest");
+  const navigation = page.getByRole("navigation", { name: "Research forest" });
+  await button(navigation, "Redirect.md").click();
+  const redirectPane = page.getByRole("tabpanel", { name: "Redirect.md", exact: true });
+  await button(redirectPane, "Preview").click();
+  await redirectPane.getByRole("article").getByText("A passage with a branch.", { exact: true }).evaluate(paragraph => {
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  const redirectQuestion = "What does the linked passage say?";
+  await annotate(page, "Explain this", redirectQuestion);
+  const redirectSource = (await getForest()).forest.resources.find(resource => resource.relativePath === "Redirect.md");
+  const redirectBranch = (await getForest()).chats.find(chat => chat.reference?.parent.id === redirectSource.resourceId);
+  assert.match(redirectBranch.reference.anchor.redirectPath, /^\.meta\/redirects\//);
+  await button(navigation, "Redirect.md").click();
+  const anchorLink = redirectPane.getByRole("link", { name: "A passage with a branch.", exact: true });
+  await anchorLink.click();
+  await page.getByRole("tabpanel", { name: redirectBranch.title, exact: true }).locator(".wb-sent-question").filter({ hasText: redirectQuestion }).waitFor();
+  const redirectPath = path.join(forest, redirectBranch.reference.anchor.redirectPath);
+  const destinations = await readFile(redirectPath, "utf8");
+  await writeFile(redirectPath, JSON.stringify([".meta/conversation/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa.json"]));
+  await button(navigation, "Redirect.md").click();
+  await anchorLink.click();
+  const unavailable = page.getByRole("dialog", { name: "Anchor destinations" });
+  await unavailable.getByText(/Unavailable/).waitFor();
+  await button(unavailable, "Close").click();
+  await writeFile(redirectPath, destinations);
   await verifyImage("Chart.png");
   const explorer = page.getByRole("navigation", { name: "Research forest" });
   assert.equal(await button(explorer, "Hidden chart.png").count(), 0);
@@ -242,6 +271,11 @@ try {
   await verifyImage("Renamed.png");
   assert.equal((await getForest()).images.find(file => file.relativePath === "figures/Renamed.png")?.id, original.id);
   const copiedSession = await getForest();
+  await button(explorer, "Redirect.md").click();
+  const copiedRedirectPane = page.getByRole("tabpanel", { name: "Redirect.md", exact: true });
+  if (!await copiedRedirectPane.getByRole("link", { name: "A passage with a branch.", exact: true }).count()) await button(copiedRedirectPane, "Preview").click();
+  await copiedRedirectPane.getByRole("link", { name: "A passage with a branch.", exact: true }).click();
+  await page.getByRole("tabpanel", { name: redirectBranch.title, exact: true }).locator(".wb-sent-question").filter({ hasText: redirectQuestion }).waitFor();
   const copiedNote = copiedSession.notes.find(entry => entry.id === data.id);
   assert.deepEqual(copiedSession.forest.resources.find(resource => resource.resourceId === data.id)?.parent,
     { kind: "image", id: original.id });

@@ -5,6 +5,7 @@ import type { ChatSummary } from "../../shared/chat-summary";
 import { windowHeading } from "./window-heading";
 
 export function anchorKey(anchor: PassageAnchorV1) {
+  if (anchor.kind === "markdown-text" && anchor.redirectPath) return JSON.stringify([anchor.kind, anchor.source.resourceId, anchor.redirectPath]);
   const where = "source" in anchor ? anchor.source.resourceId : [anchor.chatId, anchor.messageId];
   const page = "pageIndex" in anchor ? anchor.pageIndex : null;
   const range = "text" in anchor ? [anchor.text.from, anchor.text.to] : "region" in anchor

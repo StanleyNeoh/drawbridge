@@ -14,6 +14,7 @@ import { anchorKey, anchoredFileEntries, renameConversation, confirmRemoval, mak
 import { drawForestTree, explorerMoves, type ExplorerTarget } from "./forest-explorer";
 import { contextKey, contextMenu, contextPoint, type ContextAction } from "./context-menu";
 import { changeParentDialog } from "./change-parent";
+import { chooseAnchorDestination } from "./anchor-destinations";
 import { parseUuid, referenceAt, visiblePassageText, type DeletionTarget, type ForestNodeRef } from "../../shared/forest-contracts";
 import { mountMarkdown } from "../markdown";
 import type { MarkdownAnchorV1 } from "../../shared/forest-contracts";
@@ -470,7 +471,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         if (!document) return false;
         try {
           const { editor, revision } = await document;
-          return await editor.jump(anchor.text, revision() === anchor.revision, pulse);
+          return await editor.jump(anchor.text, revision() === anchor.revision, pulse, anchor.redirectPath);
         } catch (error) {
           if (!pulse) report(String(error));
           return false;
@@ -645,10 +646,11 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         if (panel.title !== tabTitle) panel.api.setTitle(tabTitle);
         readers.get(file.resourceId)?.relocate(file.relativePath);
         const document = documents.get(file.resourceId);
-        if (document) void document.then(({ editor, relocate, refreshParent }) => {
+        if (document) void document.then(async ({ editor, relocate, refreshParent, revision }) => {
           if (relocate(file.relativePath)) editor.relocate(file.relativePath);
           refreshParent();
-        }, () => {});
+          if (file.revision !== revision()) await editor.syncExternalText();
+        }).catch(() => {});
       }
       for (const [id, view] of imagePanels) {
         const file = image(id);
@@ -779,7 +781,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         onPassageContext: deletionContext,
         savedPassages() {
           return [...savedPassages().values()].map(entry => entry.anchor)
-            .filter((anchor): anchor is MarkdownAnchorV1 => anchor.kind === "markdown-text" && anchor.source.resourceId === writing.resourceId)
+            .filter((anchor): anchor is MarkdownAnchorV1 => anchor.kind === "markdown-text" && !anchor.redirectPath && anchor.source.resourceId === writing.resourceId)
             .map(anchor => ({anchor, preview: previewText(anchor), sameRevision: revision === anchor.revision}));
         },
         async externalText() {
@@ -789,6 +791,17 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           if (disk.resource.revision === revision || typeof disk.content !== "string") return;
           revision = disk.resource.revision;
           return disk.content;
+        },
+        async followAnchor(path) {
+          let destinations: Awaited<ReturnType<ForestWorkbenchApi["resolveMarkdownRedirect"]>>;
+          try { destinations = await host.resolveMarkdownRedirect(path); }
+          catch { destinations = []; }
+          if (closed) return;
+          if (destinations.some(({ node }) => node && !valid(node.id))) await update();
+          if (closed) return;
+          chooseAnchorDestination(panel, (destinations.length ? destinations : [{ path }]).map(({ path, node }) =>
+            node && valid(node.id) ? { title: title(node.id), kind: node.kind, open: () => open(node.id) }
+              : { title: path }));
         },
         async openLink(href) {
           if (href.startsWith("drawbridge:chat/")) {

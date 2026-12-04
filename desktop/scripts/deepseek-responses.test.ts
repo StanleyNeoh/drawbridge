@@ -16,7 +16,10 @@ const storage = {
 const dataUrl = "data:image/png;base64,AQID";
 const request: ChatProviderRequest = {
   includeTitle: true,
-  evidence: [{ kind: "image", id: "region", mimeType: "image/png", bytes: Uint8Array.from([1, 2, 3]) }],
+  evidence: [
+    { kind: "image", id: "region", mimeType: "image/png", bytes: Uint8Array.from([1, 2, 3]) },
+    { kind: "image", id: "scan", mimeType: "image/png", page: 2, focus: false, bytes: Uint8Array.from([1, 2, 3]) },
+  ],
   messages: [
     { role: "user", text: "Use the uploaded figure.", modelFile: { id: "file-api-image", filename: "diagram.png" } },
     { role: "assistant", text: "I can compare those sources." },
@@ -63,6 +66,7 @@ test("explicit Flash Responses persists and sends correct text, image and upload
       const body = JSON.parse(String(init.body));
       expect(body).toMatchObject({ stream: true, title: { enabled: true }, text: { format: { type: "json_object" } }, input: [
         { role: "user", content: [{ type: "input_text", text: "<focus>Selected image (region)</focus>" }, { type: "input_image", image_url: dataUrl }] },
+        { role: "user", content: [{ type: "input_text", text: "PDF page 2 (scan)" }, { type: "input_image", image_url: dataUrl }] },
         { role: "user", content: [{ type: "input_image", file_id: "file-api-image" }, { type: "input_text", text: "Use the uploaded figure." }] },
         { role: "assistant", content: "I can compare those sources." },
         { role: "user", content: [{ type: "input_file", file_id: "file-api-document" }, { type: "input_text", text: "Use the source document." }] },

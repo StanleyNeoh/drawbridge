@@ -55,7 +55,7 @@ export class MockProvider implements ModelProvider {
       ...(request.research ? { research: request.research } : {}),
       ...(request.contextStatus?.length ? { contextStatus: [...request.contextStatus] } : {}),
       evidence: request.evidence.map(item => item.kind === "text" ? { ...item } :
-        { id: item.id, kind: item.kind, mimeType: item.mimeType, page: item.page, bytes: `[image omitted: ${item.bytes.byteLength} bytes]` }),
+        { id: item.id, kind: item.kind, mimeType: item.mimeType, page: item.page, ...(item.focus === false && { focus: false }), bytes: `[image omitted: ${item.bytes.byteLength} bytes]` }),
     } };
     if (!signal.aborted) await inspect?.(snapshot);
     const reply = await this.reply(request, prompt, signal);
@@ -90,7 +90,10 @@ export class MockProvider implements ModelProvider {
     const lead = `Mock response to “${question}”.\n\n${sample}`;
     const excerpt = request.evidence.find(item => item.kind === "text" && item.text.trim());
     const image = request.evidence.find(item => item.kind === "image");
-    if (!excerpt && image) return { status: "completed", answer: { text: lead + "\n\nThe mock model cannot interpret the selected page image.", citations: [] } };
+    if (!excerpt && image) {
+      const label = image.focus === false ? "supplied image" : "selected page image";
+      return { status: "completed", answer: { text: lead + "\n\nThe mock model cannot interpret the " + label + ".", citations: [] } };
+    }
     if (!excerpt || excerpt.kind !== "text") return { status: "completed", answer: { text: lead, citations: [] } };
     const prefix = lead + "\n\n### Source excerpt\n\n";
     const text = prefix + excerpt.text.replace(/<\/?focus>/g, "");

@@ -35,7 +35,10 @@ test("uses the Messages file beta header and restores the streamed answer and us
     { type: "message_stop" },
   ].map(event => "data: " + JSON.stringify(event) + "\r\n\r\n").join("");
   const inspected: Array<string | undefined> = [];
-  const answer = await answerDeepSeekMessages(request, new AbortController().signal, {
+  const scan: ChatProviderRequest = { ...request, evidence: [
+    { kind: "image", id: "scan", mimeType: "image/png", page: 2, focus: false, bytes: Uint8Array.from([1, 2, 3]) },
+  ] };
+  const answer = await answerDeepSeekMessages(scan, new AbortController().signal, {
     model: "deepseek-flash", key: "fixture", structured: false,
     async inspect(snapshot) { inspected.push(snapshot.response); },
     async transport(url, init) {
@@ -44,6 +47,8 @@ test("uses the Messages file beta header and restores the streamed answer and us
       expect(new Headers(init.headers).get("x-api-key")).toBe("fixture");
       expect(JSON.parse(String(init.body))).toMatchObject({
         stream: true, messages: [{ role: "user", content: [
+          { type: "text", text: "PDF page 2 (scan)" },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "AQID" } },
           { type: "document", source: { type: "file", file_id: id } }, { type: "text", text: "Explain this file" },
         ] }],
       });

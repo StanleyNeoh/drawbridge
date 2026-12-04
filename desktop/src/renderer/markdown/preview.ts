@@ -3,6 +3,7 @@ import katex from "katex";
 import { normalizeMathDelimiters } from "@assistant-ui/react-markdown/preprocess";
 import { diffChars } from "diff";
 import type { QuotedRange } from "../../shared/forest-contracts";
+import { markdownAnchorLinks } from "../../shared/markdown-anchors";
 
 // Parse math before Markdown escapes, but let a code span or fenced block consume its contents.
 const formulas = /(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\((.+?)\\\)|\$(?!\s)((?:\\.|[^$\n\\])+?)(?<!\s)\$(?!\d))/y;
@@ -79,17 +80,36 @@ const tags: Record<string, string> = {
   TableHeader: "tr", TableRow: "tr", Superscript: "sup", Subscript: "sub",
 };
 
-export function researchPreview(text: string) {
+export function researchPreview(text: string, followAnchor?: (path: string) => void) {
   const article = document.createElement("article");
   article.className = "md-preview";
-  renderResearchPreview(article, text);
+  renderResearchPreview(article, text, followAnchor);
   return article;
 }
 
 /** Render only document content. Provider text cannot create HTML, execute links or fetch remote images. */
-export function renderResearchPreview(article: HTMLElement, text: string) {
+export function renderResearchPreview(article: HTMLElement, text: string, followAnchor?: (path: string) => void) {
   article.replaceChildren();
   const runs: Run[] = [];
+  const links = new Map((followAnchor ? markdownAnchorLinks(text) : []).map(link => [link.from, link]));
+  // Mask link syntax for the Markdown parser while retaining the original offsets.
+  let input = "";
+  let last = 0;
+  for (const link of links.values()) {
+    input += text.slice(last, link.from) + "x".repeat(link.to - link.from);
+    last = link.to;
+  }
+  input += text.slice(last);
+  const previewParser = links.size ? markdown.configure({
+    defineNodes: ["AnchorLink"],
+    parseInline: [{
+      name: "AnchorLink", before: "Escape",
+      parse(context, _char, position) {
+        const link = links.get(position);
+        return link ? context.addElement(context.elt("AnchorLink", link.from, link.to)) : -1;
+      },
+    }],
+  }) : markdown;
   function literal(parent: HTMLElement, from: number, to: number) {
     if (from >= to) return;
     const node = document.createTextNode(text.slice(from, to));
@@ -99,6 +119,19 @@ export function renderResearchPreview(article: HTMLElement, text: string) {
   function render(token: Token, parent: HTMLElement) {
     const { name, from, to } = token;
     if (name.endsWith("Mark") || name === "TableDelimiter" || name === "CodeInfo") return;
+    if (name === "AnchorLink") {
+      const link = links.get(from)!;
+      const element = document.createElement("a");
+      element.className = "md-anchor-link";
+      element.href = "#";
+      element.textContent = link.label;
+      element.addEventListener("click", event => { event.preventDefault(); followAnchor?.(link.path); });
+      parent.append(element);
+      if (element.firstChild && link.label.length === link.labelTo - link.labelFrom) {
+        runs.push({ node: element.firstChild, from: link.labelFrom, to: link.labelTo });
+      } else runs.push({ node: element, from: link.labelFrom, to: link.labelTo });
+      return;
+    }
     if (name === "Formula") {
       const formula = text.slice(from, to);
       const width = formula.startsWith("$") && !formula.startsWith("$$") ? 1 : 2;
@@ -143,7 +176,7 @@ export function renderResearchPreview(article: HTMLElement, text: string) {
     }
     if (!structural) literal(block, end, to);
   }
-  render(markdown.parse(text).topNode, article);
+  render(previewParser.parse(input).topNode, article);
   mappings.set(article, { text, runs });
 }
 

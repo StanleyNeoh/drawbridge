@@ -63,7 +63,9 @@ export async function retrieve(store: ResearchStore, result: ResearchResult, fil
     result.payload.push({ id, kind: "text", location, text: modelText ?? readable ?? anchor.text.quote });
   }
   const { resource, content } = await store.readResource(file.resourceId);
-  if (resource.revision !== (original?.revision ?? file.revision)) { result.history.skipped.push(file.relativePath + " (revision changed)"); return; }
+  const currentMarkdown = resource.kind === "markdown" && root?.kind === "markdown" && !expansion &&
+    (!original || original.kind === "markdown-text" && original.redirectPath);
+  if (!currentMarkdown && resource.revision !== (original?.revision ?? file.revision)) { result.history.skipped.push(file.relativePath + " (revision changed)"); return; }
   await sourceRetrieval[file.kind]({ store, result, file, revision: resource.revision, content, original, pages, root,
     sourcePage, expansion, limit, question, signal, add });
 }

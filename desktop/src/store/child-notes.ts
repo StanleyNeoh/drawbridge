@@ -9,6 +9,8 @@ import { imageMetadataDirectory, parseImageRecord } from "../shared/image-record
 import { ForestFiles, missing } from "./files";
 import { chatDirectory } from "./layout";
 import { writeChanged } from "./resource-metadata";
+import type { MarkdownAnchorPublication } from "./forest-store";
+import { isDeepStrictEqual } from "node:util";
 import { atOrBelow, movedPath, refreshAnchorPath } from "./relocation";
 import * as records from "./records";
 
@@ -73,7 +75,7 @@ export async function readChildNoteMetadata(files: ForestFiles, value: string) {
 
 type PublishPlan = {
   version: 1; note: NoteRecordV1; parentPath?: string; childFolder?: ForestRelativePath;
-  path: ForestRelativePath; expectedBodyDigest?: string;
+  path: ForestRelativePath; expectedBodyDigest?: string; markdown?: MarkdownAnchorPublication;
 };
 type ChildFolderMove = { from: ForestRelativePath; to: ForestRelativePath };
 
@@ -97,7 +99,8 @@ export function childFolderMoves(value: unknown, from: ForestRelativePath, to: F
 
 export class ChildNotes {
   constructor(private files: ForestFiles, private manifest: () => Promise<ForestManifestV1>,
-    private saveManifest: (value: ForestManifestV1) => Promise<void>) {}
+    private saveManifest: (value: ForestManifestV1) => Promise<void>,
+    private publishMarkdownAnchor: (forest: ForestManifestV1, publication: MarkdownAnchorPublication) => Promise<boolean>) {}
 
   private async assignedFolder(forest: ForestManifestV1, note: NoteRecordV1) {
     const { anchor } = note;
@@ -169,6 +172,10 @@ export class ChildNotes {
         } });
       } else {
         if (previous) throw new Error("The note destination is occupied");
+        if (plan.markdown && !await this.publishMarkdownAnchor(forest, plan.markdown)) {
+          await this.files.remove(pendingPath);
+          throw new Error("The Markdown selection has changed. Select it again.");
+        }
         await this.files.write(plan.path, bytes, { createOnly: true });
       }
     }
@@ -208,10 +215,15 @@ export class ChildNotes {
     const directory = parent.kind === "chat" ? chatDirectory : parent.kind === "image" ? imageMetadataDirectory : `.meta/${parent.kind}`;
     const parentPath = `${directory}/${parent.id}.json`;
     if (value.parentPath !== undefined && value.parentPath !== parentPath) throw new Error("Invalid pending parent path");
-    await this.publish({ version: 1, note, path, childFolder, parentPath: value.parentPath, expectedBodyDigest: value.expectedBodyDigest });
+    const markdown = value.markdown;
+    if (markdown && (!isDeepStrictEqual(records.anchor(markdown.anchor), note.anchor) ||
+        markdown.destination !== noteMetadataPath(note.id) || typeof markdown.text !== "string")) {
+      throw new Error("Invalid pending Markdown Anchor transaction");
+    }
+    await this.publish({ version: 1, note, path, childFolder, parentPath: value.parentPath, expectedBodyDigest: value.expectedBodyDigest, markdown });
   }
 
-  async create(note: NoteRecordV1) {
+  async create(note: NoteRecordV1, markdown?: MarkdownAnchorPublication) {
     if (!note.body.trim()) throw new Error("Enter a note body");
     const forest = await this.manifest();
     if (noteParent(note).id === note.id || forest.resources.some(item => item.resourceId === note.id) ||
@@ -224,7 +236,7 @@ export class ChildNotes {
     for (const suffix of candidates) {
       const path = inside(folder.path, name + suffix + ".md");
       if (await occupied(this.files, path) || forest.resources.some(item => !item.deleted && equalPath(item.relativePath, path))) continue;
-      const plan: PublishPlan = { version: 1, note, path, childFolder: folder.path, parentPath: folder.parentPath };
+      const plan: PublishPlan = { version: 1, note, path, childFolder: folder.path, parentPath: folder.parentPath, markdown };
       await this.files.write(pendingPath, json(plan), { createOnly: true });
       await this.publish(plan);
       return;

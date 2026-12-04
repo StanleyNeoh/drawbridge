@@ -16,6 +16,29 @@ function frames(events: Array<Record<string, unknown> | "[DONE]">) {
 
 const signal = () => new AbortController().signal;
 
+test("a text-only model receives the readable PDF pages and reports omitted page images", async () => {
+  const result = await answerDeepSeek({
+    messages: [{ role: "user", text: "Summarize this PDF." }],
+    evidence: [
+      { id: "text-page", kind: "text", text: "Readable PDF text.", location: { kind: "pdf", page: 1 } },
+      { id: "scan", kind: "image", mimeType: "image/png", bytes: Uint8Array.of(1, 2, 3), page: 2, focus: false },
+    ],
+  }, signal(), {
+    model: "deepseek-v4-pro", readKey: () => "fixture", structured: true,
+    async transport(_url, init) {
+      const { messages } = JSON.parse(String(init.body));
+      expect(JSON.parse(messages[1].content)).toEqual({
+        sourceContext: [{ sourceId: "text-page", kind: "pdf", text: "Readable PDF text.", location: { kind: "pdf", page: 1 } }],
+        unavailable: ["PDF page 2 (this model cannot read images)"],
+      });
+      expect(messages[2]).toEqual({ role: "user", content: "Summarize this PDF." });
+      const content = JSON.stringify({ answerMarkdown: "Summary of the text page.", localCitations: [], toolCalls: [] });
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+    },
+  });
+  expect(result).toMatchObject({ status: "completed", answer: { text: "Summary of the text page." } });
+});
+
 test("assembles a fragmented Chat Completions stream with UTF-8, a native title and final usage", async () => {
   const stream = frames([
     { choices: [{ delta: { content: "Résumé " } }] },

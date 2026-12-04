@@ -4,6 +4,7 @@ import type { DeepSeekTransport } from "./deepseek";
 import { latestReminder, serverEvents } from "./deepseek-sse";
 import { messagesResearchAnswer } from "./deepseek-web";
 import { flashSearchTools } from "./deepseek-web";
+import { contextImageLabel, deepSeekImageContext } from "./deepseek-image-context";
 
 const endpoint = "anthropic/v1/messages" as const;
 const hostedTools = flashSearchTools.map(({ type }) => ({ type, name: type }));
@@ -41,8 +42,8 @@ export async function answerDeepSeekMessages(request: ChatProviderRequest, signa
 }): Promise<ProviderReply<ChatProviderAnswer>> {
   const { model, key, structured, safetyCheck, transport, inspect } = options;
   const hosted = options.hosted && model === "deepseek-flash";
-  const images = request.evidence.filter(source => source.kind === "image");
-  if (images.length && model !== "deepseek-flash") return { status: "completed", answer: {
+  const { images, unavailable, blocked } = deepSeekImageContext(request, model);
+  if (blocked) return { status: "completed", answer: {
     text: "This model cannot read the selected image. Choose DeepSeek Flash or select text.", citations: [],
   } };
   const timeout = AbortSignal.timeout(60_000);
@@ -56,8 +57,9 @@ export async function answerDeepSeekMessages(request: ChatProviderRequest, signa
     else inputs.push({ role, content });
   }
   if (textSources.length) message("user", [{ type: "text", text: "Source excerpts\n" + textContext }]);
+  if (unavailable?.length) message("user", [{ type: "text", text: "Source context unavailable\n" + JSON.stringify(unavailable) }]);
   for (const image of images) message("user", [
-    { type: "text", text: "[Selected image " + image.id + "]" },
+    { type: "text", text: image.focus === false ? contextImageLabel(image) : "[Selected image " + image.id + "]" },
     { type: "image", source: { type: "base64", media_type: image.mimeType, data: Buffer.from(image.bytes).toString("base64") } },
   ]);
   for (const entry of request.messages) {
