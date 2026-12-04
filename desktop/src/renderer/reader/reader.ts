@@ -1,7 +1,7 @@
 import workerAsset from "pdfjs-dist/build/pdf.worker.mjs" with { type: "file" };
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, PDFWorker } from "pdfjs-dist/types/src/display/api";
 import { parseUuid, type PdfTextAnchorV1, type PdfRegionAnchorV1, type ResourceRecord } from "../../shared/forest-contracts";
-import type { PdfPageRange } from "../../shared/nodes";
+import type { PdfAnchorContext, PdfPageRange } from "../../shared/nodes";
 import { button, element, iconButton, labelIconButton, setButtonIcon } from "../workbench/elements";
 import { exactRange, selectedQuote } from "../workbench/selection";
 import { passageHover } from "../workbench/passage-hover";
@@ -27,8 +27,8 @@ type Sheet = {
 interface ReaderOptions {
   file: ResourceRecord;
   load(): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
-  sourceContext(): PdfPageRange | undefined;
-  saveSourceContext(range: PdfPageRange | null): Promise<void>;
+  sourceContext(): PdfAnchorContext | PdfPageRange | undefined;
+  saveSourceContext(context: PdfAnchorContext | null): Promise<void>;
   saved?: ReaderState;
   save(state: ReaderState): void;
   ask(selection?: Selection): Promise<void>;
@@ -125,36 +125,50 @@ export function createReader(options: ReaderOptions) {
     run(() => options.ask(selected));
   });
   ask.addEventListener("pointerdown", event => event.preventDefault());
-  const rangeSettings = iconButton("PDF source context", "settings", () => {
-    if (pdf) showSourceContext(pdf.numPages);
+  const rangeSettings = iconButton("PDF Anchor Context", "settings", () => {
+    if (pdf) showSourceContext();
   });
   rangeSettings.disabled = true;
   bar.append(prev, current, count, next, zoom, bookmark, list, region, ask, rangeSettings, wheelMode);
 
-  function showSourceContext(totalPages: number) {
-    const range = options.sourceContext();
+  function showSourceContext() {
+    const saved = options.sourceContext();
+    const context = saved && "mode" in saved ? saved : undefined;
     const dialog = element("dialog", "wb-note-dialog wb-chat-details");
-    dialog.setAttribute("aria-label", "PDF source context");
+    dialog.setAttribute("aria-label", "PDF Anchor Context");
     const form = element("form");
     const message = element("p");
     message.setAttribute("role", "alert");
-    const field = (label: string, value: number) => {
-      const input = element("input");
-      input.type = "number"; input.required = true; input.min = "1"; input.max = String(totalPages);
-      input.value = String(value);
+    function field(label: string, input: HTMLInputElement) {
       const caption = element("label", undefined, label);
       caption.append(input);
       form.append(caption);
       return input;
-    };
-    const from = field("First page", range?.from ?? 1);
-    const to = field("Last page", range?.to ?? totalPages);
-    const saveRange = element("button", "wb-button", "Save page range");
+    }
+    function offset(label: string, value: number) {
+      const input = element("input");
+      input.type = "number";
+      input.required = true;
+      input.min = "0";
+      input.max = String(Number.MAX_SAFE_INTEGER);
+      input.value = String(value);
+      return field(label, input);
+    }
+    const whole = element("input");
+    whole.type = "checkbox";
+    whole.checked = context?.mode === "all-pages";
+    field("Whole PDF", whole);
+    const before = offset("Pages before the Anchor", context?.mode === "page-window" ? context.before : 0);
+    const after = offset("Pages after the Anchor", context?.mode === "page-window" ? context.after : 0);
+    const syncOffsets = () => { before.disabled = after.disabled = whole.checked; };
+    whole.addEventListener("change", syncOffsets);
+    syncOffsets();
+    const saveRange = element("button", "wb-button", "Save Anchor Context");
     saveRange.type = "submit";
-    const defaults = button("Use forest defaults", () => void apply(null));
-    defaults.disabled = !range;
+    const defaults = button("Reset to Anchor page", () => void apply(null));
+    defaults.disabled = !context;
     const cancel = button("Cancel", () => dialog.close());
-    async function apply(next: PdfPageRange | null) {
+    async function apply(next: PdfAnchorContext | null) {
       saveRange.disabled = defaults.disabled = cancel.disabled = true;
       message.textContent = "";
       try {
@@ -163,27 +177,24 @@ export function createReader(options: ReaderOptions) {
       } catch (reason) {
         message.textContent = reason instanceof Error ? reason.message : String(reason);
         saveRange.disabled = cancel.disabled = false;
-        defaults.disabled = !range;
+        defaults.disabled = !context;
       }
     }
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (saveRange.disabled) return;
-      if (to.valueAsNumber < from.valueAsNumber) {
-        message.textContent = "Last page must be at or after the first page.";
-        to.focus();
-        return;
-      }
-      void apply({ kind: "pdf", from: from.valueAsNumber, to: to.valueAsNumber });
+      void apply(whole.checked ? { kind: "pdf", mode: "all-pages" }
+        : { kind: "pdf", mode: "page-window", before: before.valueAsNumber, after: after.valueAsNumber });
     });
     const actions = element("div", "wb-passage-buttons");
     actions.append(saveRange, defaults, cancel);
     form.append(actions, message);
-    dialog.append(element("h2", undefined, "PDF source context"), form);
+    dialog.append(element("h2", undefined, "PDF Anchor Context"), form);
     dialog.addEventListener("cancel", event => { if (saveRange.disabled) event.preventDefault(); });
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
     panel.append(dialog);
-    dialog.showModal(); from.focus();
+    dialog.showModal();
+    whole.focus();
   }
   scroll.addEventListener("contextmenu", event => {
     const sheet = sheetAt(event.target);

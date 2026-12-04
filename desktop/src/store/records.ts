@@ -3,7 +3,7 @@ import {
   type ChatParentV1, type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
   type PassageAnchorV1, type TreeRecordV1,
 } from "../shared/forest-contracts";
-import { validateToolPreferences, type PdfPageRange } from "../shared/nodes";
+import { validateToolPreferences, type PdfAnchorContext } from "../shared/nodes";
 import { isConversationContextMode } from "../shared/nodes/conversation";
 import { parseImageSource } from "../shared/image-records";
 
@@ -21,12 +21,20 @@ function versioned(value: unknown): asserts value is Record<string, unknown> {
   parseUuid(value.id);
 }
 
-export function pdfPageRange(value: unknown): PdfPageRange {
+export function pdfAnchorContext(value: unknown): PdfAnchorContext {
   object(value);
-  const { kind, from, to } = value;
-  check(kind === "pdf" && typeof from === "number" && Number.isSafeInteger(from) && from > 0 &&
-    typeof to === "number" && Number.isSafeInteger(to) && to >= from);
-  return { kind, from, to };
+  const { kind, mode, before, after } = value;
+  check(kind === "pdf");
+  if (mode === "all-pages") return { kind, mode };
+  check(mode === "page-window" && typeof before === "number" && Number.isSafeInteger(before) && before >= 0 &&
+    typeof after === "number" && Number.isSafeInteger(after) && after >= 0);
+  return { kind, mode, before, after };
+}
+
+function checkPdfSourceContext(value: unknown) {
+  object(value);
+  if (value.mode === undefined && "from" in value && "to" in value) return;
+  pdfAnchorContext(value);
 }
 
 function settings(value: unknown, partial = false) {
@@ -50,7 +58,7 @@ function settings(value: unknown, partial = false) {
     const context = value.sourceContext;
     switch (context.kind) {
       case "pdf":
-        pdfPageRange(context);
+        checkPdfSourceContext(context);
         break;
       case "markdown":
         check(context.mode === "whole-file");
@@ -119,7 +127,7 @@ export function manifest(input: unknown): { record: ForestManifestV1; migrated: 
     parseDocumentRevision(resource.revision);
     if (resource.sourceContext !== undefined) {
       check(ref.kind === "pdf");
-      pdfPageRange(resource.sourceContext);
+      checkPdfSourceContext(resource.sourceContext);
     }
     const path = process.platform === "win32" ? ref.relativePath.toLowerCase() : ref.relativePath;
     const identity = ref.kind === "pdf" ? path + "\0" + resource.revision : path;

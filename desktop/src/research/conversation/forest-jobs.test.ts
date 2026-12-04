@@ -103,11 +103,11 @@ test("a follow-up and retry keep the Conversation's saved passage and its Parent
   });
 });
 
-test("a Conversation created at a PDF region sends the capture and the Parent page range on follow-up", async () => {
+test("a Conversation created at a PDF region sends the capture and the Parent page window on follow-up", async () => {
   await withForest(async (store, dir) => {
     await cp(fileURLToPath(new URL("../../../assets/Returning to a source.pdf", import.meta.url)), join(dir, "Guide.pdf"));
     const file = (await store.snapshot()).forest.resources.find(item => item.relativePath === "Guide.pdf")!;
-    await store.updatePdfSourceContext(file.resourceId, { kind: "pdf", from: 1, to: 1 }, file.revision);
+    await store.updatePdfSourceContext(file.resourceId, { kind: "pdf", mode: "page-window", before: 0, after: 0 }, file.revision);
     const requests: ChatProviderRequest[] = [];
     const mock = new MockProvider(0);
     const jobs = new ForestJobs(store, {

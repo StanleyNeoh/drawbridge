@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtemp, readFile, writeFile, rm, copyFile } from "node:fs/promises";
+import { mkdtemp, writeFile, rm, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -144,14 +144,6 @@ test("PDF retrieval records exact page spans and distinguishes image-only pages"
     expect(result.history.sources.length).toBeGreaterThan(0);
     expect(result.history.sources[0]).toMatchObject({ kind: "local", anchor: { kind: "pdf-text", pageIndex: 0, revision: file.revision } });
     expect(result.history.skipped.some(line => line.includes("no text layer"))).toBe(true);
-    store.readScreenshot = async () => { throw new Error("Out-of-range screenshot read"); };
-    const restricted = emptyResearch();
-    await retrieve(store, restricted, file, { version: 1, kind: "pdf-region", pageIndex: 0, source: first.anchor.source,
-      revision: file.revision, region: { x: 0, y: 0, width: 1, height: 1 },
-      screenshotId: parseUuid("00000000-0000-4000-8000-000000000001") },
-    "resource", "paper", new AbortController().signal, undefined, 0, undefined, { kind: "pdf", from: 2, to: 2 });
-    expect(restricted.payload).toEqual([]);
-    expect(restricted.history.skipped).toContain("paper.pdf (focus is outside the configured page range)");
     expect(validatedCitations("abc", [
       { claim: { from: 0, to: 3 }, evidenceIds: ["missing"] },
       { claim: { from: 0, to: 4 }, evidenceIds: ["source-1"] },
@@ -159,80 +151,31 @@ test("PDF retrieval records exact page spans and distinguishes image-only pages"
   });
 });
 
-test("reopened PDF roots apply the saved all-pages and page-window defaults", async () => {
-  await withStore(async (store, root) => {
-    await copyFile(fileURLToPath(new URL("../../../fixtures/windows/forest/papers/mixed-scan.pdf", import.meta.url)), join(root, "paper.pdf"));
-    const file = (await store.snapshot()).forest.resources[0];
-    const mock = new MockProvider(0);
-    const requests: ChatProviderRequest[] = [];
-    const provider: ModelProvider = { propose: mock.propose.bind(mock), answer(request, signal) {
-      requests.push(request);
-      return mock.answer(request, signal);
-    } };
-    const jobs = new ForestJobs(store, provider);
-    await jobs.ask(file.resourceId, "Default context");
-    await wait(() => jobs.activeCount === 0);
-    expect(requests[0].research?.source).toEqual({ kind: "pdf", mode: "page-window", before: 0, after: 0 });
-    expect((requests[0].contextStatus ?? []).join(" ")).not.toContain("no text layer");
-    await store.updateResearchSettings(null, { pageWindow: { before: 0, after: 0, allPages: true },
-      toolPreferences: { pdf: { expand_source_context: false } } });
-    const reopened = new ForestJobs(await ForestStore.open(root), provider);
-    await reopened.ask(file.resourceId, "Whole PDF context");
-    await wait(() => reopened.activeCount === 0);
-    expect(requests[1].research?.source).toEqual({ kind: "pdf", mode: "all-pages" });
-    expect(requests[1].research?.tools).not.toContain("expand_source_context");
-    expect(requests[1].contextStatus?.join(" ")).toContain("no text layer");
-  });
-});
-
-test("a migrated PDF range follows the node and bounds direct questions and model expansion", async () => {
+test("a legacy absolute PDF range cannot limit an unanchored request", async () => {
   await withStore(async (store, root) => {
     await copyFile(fileURLToPath(new URL("../../../fixtures/windows/forest/papers/mixed-scan.pdf", import.meta.url)), join(root, "paper.pdf"));
     const file = (await store.snapshot()).forest.resources[0];
     const treeId = parseUuid("20000000-0000-4000-8000-000000000001");
-    const range = { kind: "pdf", from: 1, to: 1 } as const;
-    await store.saveTree({ version: 1, id: treeId, root: file, title: "My library title", overrides: { sourceContext: range } });
-    await store.updateResearchSettings(null, { pageWindow: { before: 0, after: 0, allPages: true } });
-
+    await store.saveTree({ version: 1, id: treeId, root: file, title: "My library title",
+      overrides: { sourceContext: { kind: "pdf", from: 1, to: 1 } } });
     const reopened = await ForestStore.open(root);
-    const path = join(root, ".meta", "pdf", file.resourceId + ".json");
-    expect(JSON.parse(await readFile(path, "utf8")).sourceContext).toEqual(range);
-    expect(await reopened.readTree(treeId)).toMatchObject({ title: "My library title", overrides: {} });
-    expect((await reopened.readTree(treeId)).overrides.sourceContext).toBeUndefined();
     const requests: ChatProviderRequest[] = [];
     const jobs = new ForestJobs(reopened, {
       propose: new MockProvider(0).propose,
       async answer(request) {
         requests.push(request);
-        if (requests.length === 2) return { status: "completed", answer: { text: "", citations: [], research: {
-          answerMarkdown: "", localCitations: [], toolCalls: [
-            { name: "expand_source_context", sourceId: "source-1", range: { unit: "page", from: 2, to: 2 } },
-          ],
-        } } };
-        return { status: "completed", answer: { text: "Read the scoped PDF.", citations: [] } };
+        return { status: "completed", answer: { text: "Read the PDF.", citations: [] } };
       },
     });
-    const first = await jobs.ask(file.resourceId, "Read the PDF.");
+    await jobs.ask(file.resourceId, "Read the whole PDF.");
     await wait(() => jobs.activeCount === 0);
-    await reopened.renameFile("paper.pdf", "moved.pdf");
-    await jobs.ask(null, "Read more.", first.chatId);
-    await wait(() => jobs.activeCount === 0);
-    for (const request of requests) {
-      expect(request.research?.source).toEqual(range);
-      expect(request.evidence).toMatchObject([{ location: { kind: "pdf", page: 1 } }]);
-    }
-    expect(requests[2].contextStatus).toEqual(["source-1 page 2–2 (outside source scope)"]);
-    expect((await reopened.readResource(file.resourceId)).resource).toMatchObject({ relativePath: "moved.pdf", sourceContext: range });
-
-    await reopened.updatePdfSourceContext(file.resourceId, null);
-    const restored = await ForestStore.open(root);
-    expect((await restored.readManifest()).resources.find(entry => entry.resourceId === file.resourceId)?.sourceContext).toBeUndefined();
-    expect(JSON.parse(await readFile(path, "utf8"))).not.toHaveProperty("sourceContext");
-    expect((await restored.readManifest()).settings.pageWindow?.allPages).toBe(true);
+    expect(requests[0].research?.source).toEqual({ kind: "pdf", mode: "all-pages" });
+    expect(requests[0].evidence[0]).toMatchObject({ location: { kind: "pdf", page: 1 } });
+    expect(requests[0].contextStatus?.join(" ")).toContain("p. 2");
   });
 });
 
-test("all-pages PDF roots send full pages beyond the excerpt limit with the saved focus", async () => {
+test("PDF requests use saved offsets after reopening, allow a same-Turn override, and preserve the focus", async () => {
   await withStore(async (store, root) => {
     const pageCount = 26;
     const focus = "Focus near the end of the page.";
@@ -265,23 +208,53 @@ test("all-pages PDF roots send full pages beyond the excerpt limit with the save
     if (source?.kind !== "local" || source.anchor.kind !== "pdf-text") throw new Error("Missing text on the final PDF page");
     const from = source.anchor.text.quote.indexOf(focus);
     expect(from).toBeGreaterThan(6000);
-    await store.updateResearchSettings(null, { pageWindow: { before: 0, after: 0, allPages: true } });
+    await store.updatePdfSourceContext(file.resourceId, { kind: "pdf", mode: "page-window", before: 2, after: 1 }, file.revision);
+    const reopened = await ForestStore.open(root);
     const requests: ChatProviderRequest[] = [];
-    const jobs = new ForestJobs(await ForestStore.open(root), {
+    const jobs = new ForestJobs(reopened, {
       propose: new MockProvider(0).propose,
       async answer(request) {
         requests.push(request);
-        return { status: "completed", answer: { text: "Read the complete document.", citations: [] } };
+        if (requests.length === 1) return { status: "completed", answer: { text: "", citations: [], research: {
+          answerMarkdown: "", localCitations: [], toolCalls: [
+            { name: "request_anchor_context", range: { from: 1, to: 2 } },
+          ],
+        } } };
+        return { status: "completed", answer: { text: "Read the requested pages.", citations: [] } };
       },
     });
-    await jobs.ask({ kind: "source", anchor: { ...source.anchor,
+    const branch = await jobs.ask({ kind: "source", anchor: { ...source.anchor,
       text: { from, to: from + focus.length, quote: focus, prefix: "", suffix: "" } } }, "Consider the highlighted sentence.");
     await wait(() => jobs.activeCount === 0);
-    expect(requests[0].evidence.map(item => item.kind === "text" ? item.location : undefined)).toEqual(
-      Array.from({ length: pageCount }, (_, index) => ({ kind: "pdf", page: index + 1 })),
-    );
-    expect(requests[0].evidence[0]).toMatchObject({ text: expect.stringContaining(focus) });
-    expect(requests[0].evidence.at(-1)).toMatchObject({ text: expect.stringContaining(`<focus>${focus}</focus>`) });
+    const saved = await reopened.readChat(branch.chatId);
+    expect(saved.turns).toHaveLength(1);
+    expect(saved.turns[0].attempt).toMatchObject({ id: branch.attemptId, status: "completed" });
+    expect(requests[1].messages).toEqual(requests[0].messages);
+    await jobs.ask(null, "Continue from the saved page window.", branch.chatId);
+    await wait(() => jobs.activeCount === 0);
+    const pagesIn = (request: ChatProviderRequest) =>
+      request.evidence.map(item => item.kind === "text" && item.location?.kind === "pdf" ? item.location.page : undefined);
+    expect(requests[0].research?.tools).toContain("request_anchor_context");
+    expect(pagesIn(requests[0])).toEqual([24, 25, 26]);
+    expect(pagesIn(requests[1])).toEqual(Array.from({ length: pageCount }, (_, index) => index + 1));
+    expect(pagesIn(requests[2])).toEqual([24, 25, 26]);
+    for (const request of requests) {
+      expect(request.evidence.at(-1)).toMatchObject({ text: expect.stringContaining(`<focus>${focus}</focus>`) });
+    }
+    await reopened.updatePdfSourceContext(file.resourceId, { kind: "pdf", mode: "all-pages" }, file.revision);
+    const whole = new ForestJobs(await ForestStore.open(root), {
+      propose: new MockProvider(0).propose,
+      async answer(request) {
+        requests.push(request);
+        return { status: "completed", answer: { text: "Read the whole PDF.", citations: [] } };
+      },
+    });
+    await whole.ask(null, "Use the saved whole-PDF setting.", branch.chatId);
+    await wait(() => whole.activeCount === 0);
+    expect(pagesIn(requests[3])).toEqual(Array.from({ length: pageCount }, (_, index) => index + 1));
+    await whole.ask(null, "A separate Conversation.");
+    await wait(() => whole.activeCount === 0);
+    expect(requests[4].research?.tools).not.toContain("request_anchor_context");
   });
 });
 

@@ -1,4 +1,4 @@
-import type { ConversationContextMode, ConversationSourceContext, NodeSourceContext, PdfPageRange, ToolPreferences } from "./nodes";
+import type { ConversationContextMode, ConversationSourceContext, NodeSourceContext, PdfAnchorContext, PdfPageRange, ToolPreferences } from "./nodes";
 
 declare const uuidBrand: unique symbol;
 declare const pathBrand: unique symbol;
@@ -60,7 +60,7 @@ export function parseResourceRef(value: unknown): ResourceRef {
 export interface ResourceRecord extends ResourceRef, Partial<ForestReference> {
   revision: DocumentRevision;
   title?: string;
-  sourceContext?: PdfPageRange;
+  sourceContext?: PdfAnchorContext | PdfPageRange;
   // Keep the identity of an explicitly deleted source for saved research.
   deleted?: true;
 }
@@ -316,7 +316,7 @@ export interface TreeRecordV1 {
   id: UUID;
   title: string;
   root: ResourceRef | { kind: "chat"; chatId: UUID };
-  overrides: Partial<ForestSettings> & { sourceContext?: NodeSourceContext };
+  overrides: Partial<ForestSettings> & { sourceContext?: NodeSourceContext | PdfPageRange };
   carriedApproval?: Extract<SearchApproval, { kind: "tree" }>;
 }
 

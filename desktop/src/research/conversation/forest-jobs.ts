@@ -14,6 +14,7 @@ import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheat
 import { enabledTools, nodeDefinitions } from "../../shared/nodes";
 import { createCheatsheet } from "../../shared/tools/create-cheatsheet";
 import { expandSourceContext } from "../../shared/tools/expand-source-context";
+import { requestAnchorContext, type RequestedPdfPages } from "../../shared/tools/request-anchor-context";
 import { webSearch } from "../../shared/tools/web-search";
 import { expandContext } from "../tools/expand-source-context";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
@@ -295,6 +296,26 @@ export class ForestJobs {
       }
       const toolCalls = reply.answer.research?.toolCalls ?? [];
       if (toolCalls.some(call => !request.research.tools.includes(call.name))) throw new Error("The model returned a disabled tool.");
+      const contextRequest = toolCalls.find(call => call.name === requestAnchorContext.name);
+      if (contextRequest) {
+        if (round === 4) break;
+        if (toolCalls.length !== 1) throw new Error("An Anchor Context request must be sent on its own.");
+        const { range } = requestAnchorContext.schema.parse(contextRequest);
+        const updated = await this.requestFor(chat, job, range);
+        Object.assign(research.history, {
+          sources: updated.research.history.sources,
+          skipped: updated.research.history.skipped,
+        });
+        (research.history.toolActivity ??= []).push({
+          label: `Anchor Context · PDF pages ${range.from}–${range.to}`,
+          status: updated.research.payload.length ? "completed" : "skipped",
+        });
+        research.payload = updated.research.payload;
+        request = { ...request, evidence: research.payload, research: updated.request.research };
+        hostedHistory.length = 0;
+        await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));
+        continue;
+      }
       const calls = toolCalls.filter(call => call.name === expandSourceContext.name);
       if (!calls.length) return title ? { ...reply, answer: { ...reply.answer, title } } : reply;
       if (round === 4) break;
@@ -305,11 +326,11 @@ export class ForestJobs {
       research.history.skipped = [...new Set([...seen, ...research.history.skipped])];
       await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));
     }
-    research.history.skipped.push("Source expansion limit reached");
+    research.history.skipped.push("Context request limit reached");
     return { status: "failed", code: "unavailable" } as const;
   }
 
-  private async requestFor(chat: ChatRecordV1, job: Job) {
+  private async requestFor(chat: ChatRecordV1, job: Job, requestedPages?: RequestedPdfPages) {
     const turn = chat.turns.find(item => item.question.id === job.questionId)!;
     const research = emptyResearch();
     const manifest = await this.store.readManifest();
@@ -320,8 +341,10 @@ export class ForestJobs {
       record.resourceId === reference.parent.id && record.kind === kind) : undefined;
     const parent = reference?.parent.kind === "chat" ? await this.store.readChat(reference.parent.id) : undefined;
     const overrides = parent?.sourceContext ?? file?.sourceContext;
-    const source = nodeDefinitions[kind].sourceContext.resolve(overrides, manifest.settings);
     const anchor = reference?.anchor;
+    const source = requestedPages ? { kind: "pdf", mode: "requested-pages", ...requestedPages } as const
+      : kind === "pdf" && !anchor ? { kind: "pdf", mode: "all-pages" } as const
+      : nodeDefinitions[kind].sourceContext.resolve(overrides, manifest.settings);
     const history = conversationContext(chat, job.questionId, parent, anchor, source.kind === "chat" ? source.mode : undefined);
     if (file && eligible(file, policy(manifest.settings, tree))) {
       try {

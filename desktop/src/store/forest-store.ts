@@ -26,7 +26,7 @@ import { deleteUserImagesAt, imageFilename, imageResources, observeUserImage, re
 import { discardInterruptedScreenshot, explorerManagedImages, hasImageStorage, prepareManagedImages, readImageRecord, readManagedScreenshot,
   saveManagedScreenshot, writeImageRecord } from "./managed-images";
 import { ChildNotes, childFolderMoves, noteParent } from "./child-notes";
-import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfPageRange } from "../shared/nodes";
+import { isNodeKind, validateToolPreferences, type ConversationContextMode, type PdfAnchorContext } from "../shared/nodes";
 
 const manifestPath = ".meta/forest.json";
 const backupPath = ".meta/forest.bak";
@@ -185,7 +185,7 @@ export class ForestStore {
       if (tree.root.kind === "pdf" && context.kind === "pdf") {
         const file = pdfs.get(tree.root.resourceId);
         if (!file) continue;
-        file.sourceContext ??= context;
+        if ("mode" in context) file.sourceContext ??= context;
       } else if (tree.root.kind === "chat" && context.kind === "chat") {
         const chat = await this.readChat(tree.root.chatId).catch(() => undefined);
         if (!chat) continue;
@@ -228,13 +228,13 @@ export class ForestStore {
     });
   }
 
-  updatePdfSourceContext(id: string, range: PdfPageRange | null, revision?: string) {
+  updatePdfSourceContext(id: string, context: PdfAnchorContext | null, revision?: string) {
     return this.serial(async () => {
       const forest = await this.manifest();
       const resource = forest.resources.find(record => record.resourceId === parseUuid(id));
       if (!resource || resource.deleted || resource.kind !== "pdf") throw new Error("PDF document is unavailable.");
-      if (range && revision !== resource.revision) throw new Error("The PDF changed. Reopen the range settings.");
-      const sourceContext = range === null ? undefined : records.pdfPageRange(range);
+      if (context && revision !== resource.revision) throw new Error("The PDF changed. Reopen its Anchor Context settings.");
+      const sourceContext = context === null ? undefined : records.pdfAnchorContext(context);
       await writeResourceMetadata(this.files, { ...resource, sourceContext });
     });
   }
