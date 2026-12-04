@@ -2,7 +2,7 @@ import type { EffectiveSourceContext, NodeDefinition } from "./types";
 
 export const pdf: NodeDefinition = {
   label: "PDF",
-  tools: ["web_search", "expand_source_context", "create_cheatsheet"],
+  tools: ["expand_source_context", "create_cheatsheet"],
   sourceContext: {
     label: "Page range",
     expansionUnit: "page",
