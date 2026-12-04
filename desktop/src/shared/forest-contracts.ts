@@ -217,9 +217,15 @@ export interface ChatRequestSnapshot {
   response?: string;
 }
 
+export interface ConversationMarkdownEdit {
+  status: "pending" | "accepted" | "discarded";
+  baseRevision: DocumentRevision;
+  edits: Array<TextRange & { before: string; replacement: string; preview?: { before: string; replacement: string } }>;
+}
+
 export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; requests?: ChatRequestSnapshot[]; statusMessage?: string } & (
   | { status: "queued" | "running" }
-  | { status: "completed"; finishedAt: string; answer: ChatMessage; cheatsheet?: ResourceRef; markdownFile?: ResourceRef }
+  | { status: "completed"; finishedAt: string; answer: ChatMessage; cheatsheet?: ResourceRef; markdownFile?: ResourceRef; markdownEdit?: ConversationMarkdownEdit }
   | { status: "failed"; finishedAt: string; code: ProviderFailure }
   | { status: "canceled" | "interrupted"; finishedAt: string }
 );

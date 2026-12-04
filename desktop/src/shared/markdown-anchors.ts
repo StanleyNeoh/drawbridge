@@ -36,8 +36,23 @@ export function markdownAnchorLinks(text: string): MarkdownAnchorLink[] {
   return links;
 }
 
+export function renderMarkdownAnchorLabels(text: string, active?: string) {
+  let rendered = "";
+  let from = 0;
+  const links = markdownAnchorLinks(text).map(link => {
+    rendered += text.slice(from, link.from);
+    const visible = { from: rendered.length, to: rendered.length + link.label.length };
+    rendered += link.label;
+    from = link.to;
+    return { ...link, visible };
+  });
+  return { text: rendered + text.slice(from), links, focus: links.find(link => link.path === active)?.visible };
+}
+
+export const escapeMarkdownAnchorLabel = (label: string) => label.replace(/[\\\]]/g, "\\$&");
+
 export function formatMarkdownAnchorLink(path: string, label: string) {
-  return `[[${path}|${label.replace(/[\\\]]/g, "\\$&")}]]`;
+  return `[[${path}|${escapeMarkdownAnchorLabel(label)}]]`;
 }
 
 export function markdownWithAnchorLabels(text: string) {

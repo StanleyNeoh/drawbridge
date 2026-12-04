@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const name = "propose_markdown_edits";
-const target = {
+export const markdownEditTarget = {
   before: z.string().min(1),
   range: z.strictObject({ from: z.int().nonnegative(), to: z.int().positive() })
     .refine(range => range.to > range.from, "The target range is empty or reversed").optional(),
@@ -22,7 +22,7 @@ open, choose a descriptive filename beside the source file. Include the exact se
 in before. Include at most one extraction per request. Drawbridge creates the new file
 from the section and offers the relative link as a change for review.`,
   schema: z.array(z.union([
-    z.strictObject({ ...target, replacement: z.string() }),
-    z.strictObject({ ...target, kind: z.literal("extract"), path: z.string().min(1) }),
+    z.strictObject({ ...markdownEditTarget, replacement: z.string() }),
+    z.strictObject({ ...markdownEditTarget, kind: z.literal("extract"), path: z.string().min(1) }),
   ])).max(40),
 } as const;

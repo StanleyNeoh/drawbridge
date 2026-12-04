@@ -62,6 +62,7 @@ export interface ForestWorkbenchApi {
   prepareLibrary(): Promise<void>;
   complete(prefix: string, suffix?: string): Promise<string>;
   writeMarkdown(id: string, revision: ResourceRecord["revision"], text: string): Promise<ResourceRecord["revision"]>;
+  reviewMarkdownEdit(chatId: string, attemptId: string, decision: "accept" | "discard"): Promise<void>;
   recoverMarkdown(id: string, text: string): Promise<ResourceRecord>;
   proposeMarkdown(id: string, revision: ResourceRecord["revision"], selection: MarkdownTaskSelection | string, instruction: string, requestId: string): Promise<MarkdownTaskAnswer>;
   cancelProposal(requestId: string): Promise<void>;
@@ -121,6 +122,7 @@ interface ConversationOptions {
   branch?(anchor: ChatTextAnchorV1): void;
   explain?(anchor:ChatTextAnchorV1, question:string): Promise<void>;
   note?(anchor: PassageAnchorV1, body:string): Promise<void>;
+  reviewMarkdownEdit(attemptId: string, decision: "accept" | "discard"): Promise<void>;
   retry?(questionId: string, attemptId: string): Promise<void>;
   updateDetails?(label?: string, bookmarked?: boolean): Promise<void>;
   updateSourceContext(mode: ConversationContextMode | null): Promise<void>;
@@ -224,6 +226,7 @@ function ConversationReplyDetails() {
   }
 
   if (!turn || !attempt) return null;
+  const proposal = attempt.status === "completed" ? attempt.markdownEdit : undefined;
   const savedFile = attempt.status === "completed" ? attempt.markdownFile ?? attempt.cheatsheet : undefined;
   return <>
     {savedFile ? <div className="wb-cheatsheet-result">
@@ -232,6 +235,24 @@ function ConversationReplyDetails() {
         {attempt.status === "completed" && attempt.markdownFile ? "Open Markdown document" : "Open cheat sheet"}
       </button>
     </div> : null}
+    {proposal?.status === "pending" ? <section className="md-proposal wb-inline-edit" aria-label="Proposed Markdown edits">
+      <h4>Proposed Markdown edits</h4>
+      {proposal.edits.map(edit => {
+        const { before, replacement } = edit.preview ?? edit;
+        return <div className="wb-inline-edit-diff" key={edit.from}>
+          <del aria-label="Original text">{before}</del>
+          {replacement && <ins aria-label="Proposed replacement">{replacement}</ins>}
+        </div>;
+      })}
+      <div className="md-proposal-actions">
+        <button type="button" className="wb-button" disabled={changing}
+          onClick={() => void changeAttempt(() => options.reviewMarkdownEdit(attempt.id, "accept"))}>Accept edits</button>
+        <button type="button" className="wb-button" disabled={changing}
+          onClick={() => void changeAttempt(() => options.reviewMarkdownEdit(attempt.id, "discard"))}>Discard edits</button>
+      </div>
+    </section> : proposal ? <p className="wb-reply-status" role="status">
+      {proposal.status === "accepted" ? "Markdown edits accepted." : "Markdown edits discarded."}
+    </p> : null}
     {answer ? branches.map(({ chat, unread }) => {
       const anchor = chat.reference?.anchor;
       if (!anchor || !("messageId" in anchor) || anchor.messageId !== answer.id) return null;

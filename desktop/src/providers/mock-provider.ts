@@ -8,6 +8,7 @@ import type {
 import { branchAnswerFixture, markdownEditsFixture } from "../shared/provider-fixtures";
 import mockChatReplies from "./mock-chat-replies.json";
 import { cheatsheetRequestPrefix } from "../research/writing/cheatsheet";
+import { editInline } from "../shared/tools/edit-inline";
 import { createMarkdownFile } from "../shared/tools/create-markdown-file";
 import { markdownTarget, parseMarkdownEdits } from "../research/writing/edits";
 
@@ -31,6 +32,11 @@ function failure(instruction: string): ProviderFailure | undefined {
 
 function instructionOf(messages: ProviderMessage[]): string {
   return messages.findLast(message => message.role === "user")?.text ?? "";
+}
+
+function requestedReplacements(instruction: string) {
+  return [...instruction.matchAll(/replace\s+"([^"]+)"\s+with\s+"([^"]*)"/gi)]
+    .map(([, before, replacement]) => ({ before, replacement }));
 }
 
 // Runs in the trusted host. Its entire input is the supplied request and abort signal.
@@ -84,6 +90,12 @@ export class MockProvider implements ModelProvider {
         toolCalls: [{ name: createMarkdownFile.name, title, markdown }] } } };
     }
 
+    if (request.research?.tools.includes(editInline.name)) {
+      const changes = requestedReplacements(question);
+      if (changes.length) return { status: "completed", answer: { text: "", citations: [],
+        research: { answerMarkdown: "", localCitations: [], toolCalls: [{ name: editInline.name, changes }] } } };
+    }
+
     // The persisted transcript keeps retries and reopened conversations deterministic.
     const previousAnswers = request.messages.filter(message => message.role === "assistant").length;
     const sample = mockChatReplies[previousAnswers % mockChatReplies.length];
@@ -123,8 +135,7 @@ export class MockProvider implements ModelProvider {
     const target = before && markdownTarget(request.document.text, before, undefined, request.selection);
     const answer: MarkdownProviderAnswer = { text: "Select a passage to suggest an edit.", baseRevision: request.document.revision, edits: [] };
     // A repeatable whole-file request also exercises changes outside the starting selection.
-    for (const match of instruction.matchAll(/replace\s+"([^"]+)"\s+with\s+"([^"]*)"/gi)) {
-      const [, original, replacement] = match;
+    for (const { before: original, replacement } of requestedReplacements(instruction)) {
       const range = markdownTarget(request.document.text, original, undefined, request.selection);
       if (!range) continue;
       const { from: start, to: end } = range;

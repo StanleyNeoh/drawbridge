@@ -28,8 +28,8 @@ export function validateToolPreferences(value: unknown): asserts value is ToolPr
   for (const [kind, tools] of Object.entries(value)) {
     if (!isNodeKind(kind) || !tools || typeof tools !== "object" || Array.isArray(tools)) throw new Error("Invalid tool preferences");
     for (const [name, enabled] of Object.entries(tools)) {
-      const legacyPdfExpansion = kind === "pdf" && name === "expand_source_context";
-      if ((!legacyPdfExpansion && !supportsTool(kind, name)) || typeof enabled !== "boolean") throw new Error("Invalid tool preference");
+      const legacyExpansion = kind !== "image" && name === "expand_source_context";
+      if ((!legacyExpansion && !supportsTool(kind, name)) || typeof enabled !== "boolean") throw new Error("Invalid tool preference");
     }
   }
 }

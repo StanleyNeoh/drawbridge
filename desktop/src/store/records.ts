@@ -270,6 +270,25 @@ export function chat(value: unknown): StoredChat {
       message(attempt.answer);
       if (attempt.cheatsheet !== undefined) check(parseResourceRef(attempt.cheatsheet).kind === "markdown");
       if (attempt.markdownFile !== undefined) check(parseResourceRef(attempt.markdownFile).kind === "markdown");
+      if (attempt.markdownEdit !== undefined) {
+        const proposal = attempt.markdownEdit;
+        object(proposal);
+        check(proposal.status === "pending" || proposal.status === "accepted" || proposal.status === "discarded");
+        parseDocumentRevision(proposal.baseRevision);
+        check(Array.isArray(proposal.edits) && proposal.edits.length > 0 && proposal.edits.length <= 40);
+        let previousEnd = 0;
+        for (const edit of proposal.edits) {
+          object(edit);
+          const { from, to, before, replacement } = edit;
+          check(typeof from === "number" && typeof to === "number" && Number.isSafeInteger(from) && Number.isSafeInteger(to) &&
+            from >= previousEnd && to > from && typeof before === "string" && before.length === to - from && typeof replacement === "string");
+          if (edit.preview !== undefined) {
+            object(edit.preview);
+            check(typeof edit.preview.before === "string" && typeof edit.preview.replacement === "string");
+          }
+          previousEnd = to;
+        }
+      }
     }
     else if (attempt.status === "failed") check(typeof attempt.code === "string" &&
       ["invalid-key", "timeout", "rate-limit", "content-filter", "unavailable"].includes(attempt.code));

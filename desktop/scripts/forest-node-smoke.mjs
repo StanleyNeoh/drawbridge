@@ -151,6 +151,36 @@ try {
   await button(chooser, sharedName + " · Markdown Document").click();
   await page.getByRole("tabpanel", { name: sharedName, exact: true }).getByText(sharedNoteBody, { exact: true }).waitFor();
   assert.equal(JSON.parse(await readFile(redirectPath, "utf8")).length, 4);
+
+  await button(navigation, "Redirect.md").click();
+  await enlargedLink.press("Enter");
+  await button(chooser, redirectBranch.title + " · Conversation").click();
+  const editConversation = page.getByRole("tabpanel", { name: redirectBranch.title, exact: true });
+  async function askInlineEdit(question) {
+    const input = editConversation.getByRole("textbox", { name: "Question", exact: true });
+    await input.fill(question);
+    await button(editConversation, "Send question").click();
+  }
+  const editQuestion = 'Replace "A passage with a branch." with "A revised passage."';
+  const originalText = await readFile(path.join(forest, "Redirect.md"), "utf8");
+  await askInlineEdit(editQuestion);
+  const inlineReview = editConversation.getByRole("region", { name: "Proposed Markdown edits" });
+  await inlineReview.getByText("A revised passage.", { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText);
+  await button(inlineReview, "Discard edits").click();
+  await editConversation.getByText("Markdown edits discarded.", { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText);
+  await askInlineEdit(editQuestion);
+  await button(inlineReview, "Accept edits").click();
+  await editConversation.getByText("Markdown edits accepted.", { exact: true }).waitFor();
+  assert.equal(await readFile(path.join(forest, "Redirect.md"), "utf8"), originalText.replace("A passage with a branch.", "A revised passage."));
+  await askInlineEdit("Summarize the revised document");
+  await page.waitForFunction(async ({ sessionId, id }) => {
+    const chat = await window.drawbridge.readChat(sessionId, id);
+    const last = chat.turns.at(-1);
+    return last.question.text === "Summarize the revised document" && last.attempt.status === "completed" &&
+      last.attempt.requests[0].body.evidence[0].text === "Before\n\n<focus>A revised passage. Further</focus> details.\n\nAfter\n";
+  }, { sessionId: (await getForest()).sessionId, id: redirectBranch.id });
   await verifyImage("Chart.png");
   const explorer = page.getByRole("navigation", { name: "Research forest" });
   assert.equal(await button(explorer, "Hidden chart.png").count(), 0);

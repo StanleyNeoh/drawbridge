@@ -242,6 +242,7 @@ function registerForestHandlers(profile, getWindow, trusted) {
       return await prepareMarkdownTask(current.store, resource, reply.answer, controller.signal);
     } finally { current.proposals.delete(requestId); }
   });
+  bound("review-markdown-edit", (current, ...args) => current.store.reviewMarkdownEdit(...args));
   bound("cancel-proposal", (current, requestId) => current.proposals.get(requestId)?.abort());
   bound("ask", async (current, id, question, chatId, scope, modelFileId, markdownApproval) => {
     const file = modelFileId === undefined ? undefined : await model.attachment(modelFileId);

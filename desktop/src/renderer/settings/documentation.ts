@@ -25,7 +25,7 @@ for (const chapter of guide.split(/^## /m).slice(1)) {
   });
 }
 
-const toolPages: Page[] = (Object.keys(toolDefinitions) as ToolName[]).map(name => {
+const toolPages: Page[] = (Object.keys(toolDefinitions) as ToolName[]).filter(name => name !== "expand_source_context").map(name => {
   const { label, description, instructions, schema } = toolDocumentation(name);
   const schemaSource = JSON.stringify(schema, null, 2);
   return {

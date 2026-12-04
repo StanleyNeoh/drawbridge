@@ -13,10 +13,11 @@ import { MockProvider } from "../../providers/mock-provider";
 import { cheatsheetRequest, isRasterise, parseRasterise } from "../writing/cheatsheet";
 import { enabledTools, nodeDefinitions } from "../../shared/nodes";
 import { createMarkdownFile } from "../../shared/tools/create-markdown-file";
-import { expandSourceContext } from "../../shared/tools/expand-source-context";
+import { editInline } from "../../shared/tools/edit-inline";
 import { ocrToMarkdown } from "../../shared/tools/ocr-to-markdown";
+import { proposeMarkdownEdits } from "../../shared/tools/propose-markdown-edits";
 import { requestAnchorContext, type RequestedPdfPages } from "../../shared/tools/request-anchor-context";
-import { expandContext } from "../tools/expand-source-context";
+import { prepareConversationMarkdownEdit } from "../writing/edits";
 import { publishCheatsheet, type CheatsheetStore } from "../tools/create-cheatsheet";
 import { ImageOcrFailure, saveImageOcr, type ImageOcrStore, type RecognizeImage } from "../tools/ocr-to-markdown";
 import { conversation, conversationContext } from "../nodes/conversation";
@@ -222,7 +223,7 @@ export class ForestJobs {
     try {
       const running = await this.transition(job, attempt => ({ ...attempt, status: "running" }));
       if (!running.turns.some(turn => turn.attempt.id === job.attemptId && turn.attempt.status === "running")) return;
-      const { request, messages, research, file } = await this.requestFor(chat, job);
+      const { request, messages, research, markdown, file } = await this.requestFor(chat, job);
       if (job.nativeTitle && running.labelOrigin === "pending") request.includeTitle = true;
       if (job.controller.signal.aborted) return;
       job.controller.signal.throwIfAborted();
@@ -250,11 +251,18 @@ export class ForestJobs {
         return;
       }
       const markdownCalls = reply.answer.research?.toolCalls.filter(call => call.name === createMarkdownFile.name) ?? [];
+      const editCalls = reply.answer.research?.toolCalls.filter(call => call.name === editInline.name) ?? [];
       const ocrCalls = reply.answer.research?.toolCalls.filter(call => call.name === ocrToMarkdown.name) ?? [];
-      if (markdownCalls.length + ocrCalls.length > 1) throw new Error("Create one Markdown Document per Turn.");
+      if (markdownCalls.length + editCalls.length + ocrCalls.length > 1) throw new Error("Use one Markdown tool call per Turn.");
       const output = markdownCalls[0];
       const ocr = ocrCalls[0];
-      const text = reply.answer.text.trim() ? reply.answer.text : output || ocr ? "Markdown file saved." : undefined;
+      const anchor = running.reference?.anchor;
+      const redirectPath = anchor?.kind === "markdown-text" ? anchor.redirectPath : undefined;
+      const markdownEdit = editCalls.length && markdown
+        ? prepareConversationMarkdownEdit(markdown, editCalls[0], redirectPath) : undefined;
+      if (editCalls.length && !markdownEdit) throw new Error("The Parent Markdown Document is unavailable.");
+      const text = reply.answer.text.trim() ? reply.answer.text
+        : output || ocr ? "Markdown file saved." : markdownEdit ? "Suggested edits are ready for review." : undefined;
       if (!text) throw new Error("The model did not return an answer.");
       const clarify = this.provider.clarifyCitations;
       const checkedRevisions = new Map<string, Promise<string | undefined>>();
@@ -292,7 +300,7 @@ export class ForestJobs {
           });
       }
       await this.transition(job, attempt => ({ ...attempt, status: "completed", finishedAt: now(), ...(markdownFile && { markdownFile }),
-        evidence: research.history, answer: response }), reply.answer.title);
+        evidence: research.history, answer: response, ...(markdownEdit && { markdownEdit }) }), reply.answer.title);
     } catch (error) {
       const question = chat.turns.find(turn => turn.question.id === job.questionId)?.question.text ?? "";
       const statusMessage = isRasterise(question) ? "Could not save cheatsheet. " + (error instanceof Error ? error.message : "Try again.")
@@ -306,7 +314,6 @@ export class ForestJobs {
     inspect: NonNullable<Parameters<ModelProvider["answer"]>[2]>) {
     const signal = job.controller.signal;
     const origin = { id: chat.id, label: chatTitle(chat) };
-    const hostedHistory: NonNullable<ChatProviderRequest["hostedHistory"]> = [];
     let title: string | undefined;
     for (let round = 0; round <= 4; round++) {
       signal.throwIfAborted();
@@ -314,7 +321,6 @@ export class ForestJobs {
         ...request,
         ...(round > 0 && { includeTitle: false }),
         ...(research.history.skipped.length ? { contextStatus: research.history.skipped } : {}),
-        ...(hostedHistory.length ? { hostedHistory } : {}),
       }, signal, inspect, origin);
       if (reply.status !== "completed") return reply;
       if (!round) title = reply.answer.title;
@@ -340,19 +346,10 @@ export class ForestJobs {
         });
         research.payload = updated.research.payload;
         request = { ...request, evidence: research.payload, research: updated.request.research };
-        hostedHistory.length = 0;
         await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));
         continue;
       }
-      const calls = toolCalls.filter(call => call.name === expandSourceContext.name);
-      if (!calls.length) return title ? { ...reply, answer: { ...reply.answer, title } } : reply;
-      if (round === 4) break;
-      if (reply.answer.hostedContinuation) hostedHistory.push(reply.answer.hostedContinuation);
-      const seen = new Set(research.history.skipped);
-      for (const call of calls.slice(0, 8)) await expandContext(this.store, research, chat, call, signal);
-      if (calls.length > 8) seen.add("Only eight source ranges can be requested per reply");
-      research.history.skipped = [...new Set([...seen, ...research.history.skipped])];
-      await this.transition(job, attempt => ({ ...attempt, evidence: research.history }));
+      return title ? { ...reply, answer: { ...reply.answer, title } } : reply;
     }
     research.history.skipped.push("Context request limit reached");
     return { status: "failed", code: "unavailable" } as const;
@@ -374,9 +371,10 @@ export class ForestJobs {
       : kind === "pdf" && !anchor ? { kind: "pdf", mode: "all-pages" } as const
       : nodeDefinitions[kind].sourceContext.resolve(overrides, manifest.settings);
     const history = conversationContext(chat, job.questionId, parent, anchor, source.kind === "chat" ? source.mode : undefined);
+    let markdown: Awaited<ReturnType<typeof retrieve>>;
     if (file && eligible(file, policy(manifest.settings, tree))) {
       try {
-        await retrieve(this.store, research, file, anchor && "source" in anchor ? anchor : undefined,
+        markdown = await retrieve(this.store, research, file, anchor && "source" in anchor ? anchor : undefined,
           "resource", turn.question.text, job.controller.signal, undefined,
           turn.sourcePage ?? chat.turns[0]?.sourcePage ?? chat.turns[0]?.scope?.sourcePage, undefined, source);
       } catch {
@@ -396,9 +394,10 @@ export class ForestJobs {
     }
     const request: ChatProviderRequest & { research: NonNullable<ChatProviderRequest["research"]> } = {
       messages, evidence: research.payload,
-      research: { kind, source, tools: enabledTools(kind, manifest.settings.toolPreferences) },
+      research: { kind, source, tools: enabledTools(kind, manifest.settings.toolPreferences).filter(name =>
+        name !== proposeMarkdownEdits.name && (name !== editInline.name || markdown !== undefined)) },
     };
-    return { request, messages: refs, research, file };
+    return { request, messages: refs, research, markdown, file };
   }
 }
 

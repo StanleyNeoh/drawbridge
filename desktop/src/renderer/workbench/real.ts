@@ -988,6 +988,11 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         await host.setConversationSourceContext(id, mode);
         await update();
       },
+      async reviewMarkdownEdit(attemptId, decision) {
+        await host.reviewMarkdownEdit(id, attemptId, decision);
+        await update();
+        await readConversation(id, true);
+      },
       retry: conversation && host.retry ? async (questionId,attemptId) => { await host.retry!(conversation.id,questionId,attemptId); await update(); } : undefined,
       research: {
         openImage: (url, chatId, attemptId) => host.openWebEvidence(chatId, attemptId, url, "image-result"),
