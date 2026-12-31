@@ -9,7 +9,7 @@ import {
 } from "react";
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { flushSync } from "react-dom";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 import { field, inkButton, mono, paper } from "./surfaces";
 import { canPreload } from "./href";
 

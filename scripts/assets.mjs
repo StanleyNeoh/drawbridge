@@ -15,7 +15,7 @@ const out = resolve("public/runtime");
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 await cp(join(workbench, "assets"), out, { recursive: true });
-await cp(join(pdf, "legacy/build/pdf.worker.min.mjs"), join(out, "pdf.worker.min.mjs"));
+await cp(join(pdf, "build/pdf.worker.min.mjs"), join(out, "pdf.worker.min.mjs"));
 await cp(join(pdf, "standard_fonts"), join(out, "standard_fonts"), { recursive: true });
 await cp(join(root, "LICENSE"), join(out, "Drawbridge-LICENSE.txt"));
 

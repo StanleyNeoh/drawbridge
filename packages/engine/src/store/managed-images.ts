@@ -7,7 +7,6 @@ import { ForestFiles, missing } from "./files";
 import { readJournal } from "./forest-writes";
 import { atOrBelow, moveJournal, movePlan } from "./relocation";
 
-const legacyDirectory = ".meta/screenshots";
 const indexPath = `${imageMetadataDirectory}/index.json`;
 const metadataPath = (id: UUID) => `${imageMetadataDirectory}/${id}.json`;
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
@@ -36,11 +35,6 @@ function idsIn(directory: Awaited<ReturnType<typeof entries>>, extension: string
     if (!entry.isFile() || !entry.name.endsWith(extension)) return [];
     try { return [parseUuid(entry.name.slice(0, -extension.length))]; } catch { return []; }
   }).sort();
-}
-
-export async function hasImageStorage(files: ForestFiles) {
-  const directories = await Promise.all([legacyDirectory, imageStoreDirectory, imageMetadataDirectory].map(path => entries(files, path)));
-  return directories.some(directory => directory.some(entry => /\.(png|json)$/i.test(entry.name)));
 }
 
 export async function readImageRecord(files: ForestFiles, id: UUID) {
@@ -106,10 +100,6 @@ export async function rebuildImageIndex(files: ForestFiles) {
 export async function prepareManagedImages(files: ForestFiles) {
   await files.directory(imageStoreDirectory);
   await files.directory(imageMetadataDirectory);
-  for (const id of idsIn(await entries(files, legacyDirectory), ".png")) {
-    const existing = await readImageRecord(files, id).catch(error => { if (!missing(error)) throw error; });
-    if (!existing?.deleted) await publish(files, id, await files.read(`${legacyDirectory}/${id}.png`));
-  }
   // A crash after publishing PNG bytes leaves their UUID available for metadata recovery.
   for (const id of idsIn(await entries(files, imageStoreDirectory), ".png")) {
     try { await managedRecord(files, id); }

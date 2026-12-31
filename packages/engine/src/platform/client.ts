@@ -106,7 +106,10 @@ export async function client() {
     const start = performance.now();
     let opened = false;
     try {
-      if (name === "example") await ensureSample(args[0] === "reading-research" ? args[0] : undefined);
+      if (name === "example") {
+        if (args[0] !== "forest-ecology" && args[0] !== "reading-research") throw new Error("Unknown example Forest.");
+        await ensureSample(args[0]);
+      }
       if (name === "set-model" && typeof args[1] === "string") await keys.prepare(args[1].trim());
       const value = await handler(caller, ...args);
       if ((name === "choose" || name === "restore" || name === "example") && value) {

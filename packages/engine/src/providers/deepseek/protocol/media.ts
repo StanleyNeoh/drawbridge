@@ -1,9 +1,8 @@
 import { openAsBlob } from "node:fs";
 import { basename } from "node:path";
 import { z } from "zod";
-import type { DeepSeekTransport } from "./requests";
 import type { MediaRequest, MediaResult } from "../../../shared/model-media";
-import type { WebSocketCaptureEvents } from "../../traffic";
+import type { ProviderTransport, WebSocketCaptureEvents } from "../../traffic";
 import { deepSeekTraffic } from "./traffic";
 
 const origin = "https://api.deepseek.com/v1/tools/";
@@ -109,7 +108,7 @@ export function streamedSpeech(key: string, text: string, voice: "stella" | "tid
   });
 }
 
-export async function runDeepSeekMedia(transport: DeepSeekTransport, key: string, signal: AbortSignal, request: MediaRequest,
+export async function runDeepSeekMedia(transport: ProviderTransport, key: string, signal: AbortSignal, request: MediaRequest,
   source?: Source, stream?: { connect?: SpeechSocketConnect; events: WebSocketCaptureEvents }): Promise<MediaResult> {
   const headers = { Authorization: "Bearer " + key };
   if (request.kind === "speak") {

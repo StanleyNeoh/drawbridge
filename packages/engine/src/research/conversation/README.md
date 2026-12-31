@@ -1,6 +1,6 @@
 # Conversation jobs
 
-The Electron main process owns one `ConversationJobs` instance per open forest. A renderer submits a question using the host bridge and receives a chat, question and attempt UUID. The host commits the question and queued attempt through `ForestStore` before it starts the provider. A closed, hidden or moved editor tab can reopen the same chat by UUID while its job runs.
+The Workbench host owns one `ConversationJobs` instance per open forest. A renderer submits a question using the host bridge and receives a chat, question and attempt UUID. The host commits the question and queued attempt through `ForestStore` before it starts the provider. A closed, hidden or moved editor tab can reopen the same chat by UUID while its job runs.
 
 Send and Retry use the current Conversation and its immediate Parent only. A Parent Conversation contributes messages through the Anchor or saved cutoff according to its context setting. A Parent Document can supply Evidence. The same history determines which attachments to validate and what to disclose when the Provider changes. Tools use the immediate Parent.
 

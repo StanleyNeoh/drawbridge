@@ -37,7 +37,7 @@ import {
 } from "@/renderer/components/ui/avatar";
 import { TooltipIconButton } from "@/renderer/components/tooltip-icon-button";
 import { useAttachmentState } from "./attachment-state";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 
 type AttachmentPreviewProps = {
   src: string;

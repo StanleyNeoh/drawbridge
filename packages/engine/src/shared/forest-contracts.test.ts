@@ -1,3 +1,5 @@
+import { ForestFiles } from "../store/files";
+import { readStorageManifest } from "../store/resource-metadata";
 import workspaceLocations from "../../configs/workspace-locations.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -14,10 +16,7 @@ import {
   parseForestRelativePath,
   parseResourceRef,
   parseUuid,
-  type ChatParentV1,
   type ChatRecordV1,
-  type ForestManifestV1,
-  type NoteRecordV1,
   type PdfRegionAnchorV1,
   type QuotedRange,
   type UUID,
@@ -25,7 +24,7 @@ import {
 import type { ProviderMessage } from "./provider-contracts";
 import { branchAnswerFixture, markdownEditsFixture, providerTimeoutFixture } from "./provider-fixtures";
 
-const fixture = fileURLToPath(new URL("../../" + workspaceLocations.fixtures.legacyPortable + "/", import.meta.url));
+const fixture = fileURLToPath(new URL("../../" + workspaceLocations.fixtures.portable + "/", import.meta.url));
 
 function revisionOf(text: string) {
   const digest = createHash("sha256").update(text.replace(/\r\n?/g, "\n")).digest("hex");
@@ -54,11 +53,11 @@ async function readRecords<Record extends { version: 1; id: UUID }>(folder: stri
 }
 
 async function openFixture(folder: string) {
-  const manifest = await readRecord<ForestManifestV1>(join(folder, ".meta", "forest.json"));
-  const chats = await readRecords<ChatRecordV1 & { parent: ChatParentV1 | null }>(join(folder, ".chats"));
-  const notes = await readRecords<NoteRecordV1>(join(folder, ".meta", "notes"));
+  const manifest = await readStorageManifest(new ForestFiles(folder), await readRecord(join(folder, ".meta", "forest.json")));
+  const chats = await readRecords<ChatRecordV1>(join(folder, ".meta", "conversation"));
+  const notes = manifest.resources.filter(resource => resource.kind === "markdown" && resource.parent);
   const documents = new Map<UUID, string>();
-  assert.equal(manifest.version, 1);
+  assert.equal(manifest.version, 2);
   parseUuid(manifest.id);
   for (const resource of manifest.resources) {
     const ref = parseResourceRef(resource);
@@ -111,7 +110,7 @@ test("forest records, links, and anchor passages survive a copy to a different p
     const standaloneRoot = standaloneTree.root;
     assert.ok(standaloneRoot.kind === "chat");
     const standalone = chats.find(chat => chat.id === standaloneRoot.chatId);
-    assert.ok(standalone && standalone.parent === null);
+    assert.ok(standalone && standalone.reference === undefined);
     assert.equal(standalone.turns[0].attempt.status, "interrupted");
 
     const cheatsheet = documents.get(manifest.resources[1].resourceId);
@@ -120,18 +119,18 @@ test("forest records, links, and anchor passages survive a copy to a different p
     const linkedChatId = parseChatLink(href);
     assert.equal(chatLink(linkedChatId), href);
     const nested = chats.find(chat => chat.id === linkedChatId);
-    assert.ok(nested?.parent?.kind === "branch" && nested.bookmarked);
-    const branchAnchor = nested.parent.anchor;
+    assert.ok(nested?.reference?.anchor?.kind === "chat-text" && nested.bookmarked);
+    const branchAnchor = nested.reference.anchor;
     const branch = chats.find(chat => chat.id === branchAnchor.chatId);
-    assert.ok(branch?.parent?.kind === "branch");
-    const rootAnchor = branch.parent.anchor;
+    assert.ok(branch?.reference?.anchor?.kind === "chat-text");
+    const rootAnchor = branch.reference.anchor;
     const primary = chats.find(chat => chat.id === rootAnchor.chatId);
-    assert.ok(primary?.parent?.kind === "source");
-    const sameRootChats = chats.filter(chat => chat.treeId === tree.id && chat.parent?.kind === "source");
+    assert.ok(primary?.reference?.parent.kind === "markdown");
+    const sameRootChats = chats.filter(chat => chat.treeId === tree.id && chat.reference?.parent.kind === "markdown");
     assert.equal(sameRootChats.length, 2);
     for (const chat of sameRootChats) {
-      assert.ok(chat.parent?.kind === "source" && chat.parent.anchor.kind === "markdown-text");
-      const { revision, source, text } = chat.parent.anchor;
+      assert.ok(chat.reference?.parent.kind === "markdown" && chat.reference.anchor?.kind === "markdown-text");
+      const { revision, source, text } = chat.reference.anchor;
       const document = documents.get(source.resourceId);
       assert.deepEqual(source, tree.root);
       assert.ok(document);
@@ -151,7 +150,7 @@ test("forest records, links, and anchor passages survive a copy to a different p
       ...inheritedMessages(branch, branchAnchor.messageId),
       { role: "user", text: nested.turns[0].question.text },
     ], branchAnswerFixture.request.messages);
-    assert.deepEqual(notes[0].anchor, primary.parent.anchor);
+    assert.deepEqual(notes[0].anchor, primary.reference.anchor);
     const missingSource = notes[1].anchor;
     assert.ok(missingSource?.kind === "pdf-text");
     assert.equal(missingSource.text.quote, "compounded growth");

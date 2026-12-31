@@ -1,7 +1,6 @@
 import { modelCatalog } from "../../shared/model-catalog";
 import { Badge, Button, Select, ToggleButton } from "@fluentui/react-components";
 import { useState } from "react";
-import { deepSeekUsage } from "../../shared/deepseek-usage";
 import { savedConversationCalls, type ModelCall, type ModelCallSummary, type ModelCallUsage, type TrafficBody } from "../../shared/model-calls";
 import { mountFluentSurface } from "../components/fluent/theme";
 import { workbenchPanel } from "../workbench/workbench-panel";
@@ -24,8 +23,7 @@ const usageFields = [
 export const initiator = (call: ModelCallSummary) => call.initiator ?? call.conversation?.label ?? "User";
 export const provider = (call: ModelCallSummary) => call.provider ? modelCatalog[call.provider]?.label ?? "Unknown" : "Unknown";
 export const scopeLabel = (call: ModelCallSummary) => call.scope === "app" ? "App-wide" : "Forest";
-export const sourceLabel = (call: ModelCallSummary) => call.source === "legacy" ? "Legacy saved data"
-  : call.source === "mock" || call.provider === "mock" ? "Local mock" : "Provider request";
+export const sourceLabel = (call: ModelCallSummary) => call.provider === "mock" ? "Local mock" : "Provider request";
 export const stamp = (time: number) => Number.isFinite(time) ? clock.format(new Date(time)) : "";
 
 function BinaryPayload({ body }: { body: Extract<TrafficBody, { kind: "binary" }> }) {
@@ -60,12 +58,11 @@ function Exchange({ record, saved, side }: { record?: ModelCall; saved?: ModelCa
   const frames = response ? record?.response?.frames : undefined;
   const close = response ? record?.response?.close : undefined;
   const snapshot = record?.snapshot ?? saved?.snapshot;
-  const answer = record?.savedText ?? saved?.savedText;
-  const text = record?.snapshot?.response ?? saved?.snapshot?.response ?? answer;
+  const text = record?.snapshot?.response ?? saved?.snapshot?.response;
   const savedBody = response ? text : snapshot?.body;
   const usingSaved = !exchange?.body && !frames?.length && savedBody !== undefined;
-  const usage = record?.usage ?? (snapshot?.provider === "deepseek" && text !== undefined ? deepSeekUsage(parseJson(text)) : undefined);
-  const data = response && usingSaved && text !== undefined && answer === undefined ? parseJson(text) : undefined;
+  const usage = record?.usage;
+  const data = response && usingSaved && text !== undefined ? parseJson(text) : undefined;
   const html = text !== undefined && /^\s*(?:<!doctype html\b|<[a-z][\w-]*(?:\s|\/?>))/i.test(text);
   const stream = response && exchange?.body?.kind === "text" && Object.entries(exchange.headers)
     .some(([name, value]) => name.toLowerCase() === "content-type" && /^text\/event-stream(?:;|$)/i.test(value));
@@ -184,7 +181,7 @@ export function openTrafficDetail(source: HTMLElement, initial: ModelCallSummary
   showHistory: (source: HTMLElement) => void, onClose: () => void) {
   const host = window.drawbridge;
   let closed = false;
-  let attemptId = initial.attempt?.id ?? selection?.attemptId;
+  const attemptId = initial.attempt?.id ?? selection?.attemptId;
   const conversation = initial.conversation;
   let version = 0;
   let side = selection?.payload ?? "Request";
@@ -234,14 +231,10 @@ export function openTrafficDetail(source: HTMLElement, initial: ModelCallSummary
   }
 
   async function readSavedAttempt() {
-    if (!conversation || !sessionId || initial.scope !== "forest") return;
+    if (!conversation || !sessionId || initial.scope !== "forest" || !attemptId) return;
     const chat = await host.readChat(sessionId, conversation.id);
-    for (const { attempt } of chat.turns) {
-      if (attemptId && attempt.id !== attemptId) continue;
-      const entries = savedConversationCalls(attempt, conversation);
-      // Older traffic can be joined by request ID when it has no Attempt attribution.
-      if (attemptId || entries.some(call => call.id === initial.id)) return { id: attempt.id, status: attempt.status, entries };
-    }
+    const attempt = chat.turns.flatMap(turn => [turn.attempt, ...turn.previousAttempts ?? []]).find(a => a.id === attemptId);
+    if (attempt) return { status: attempt.status, entries: savedConversationCalls(attempt, conversation) };
   }
 
   async function refresh(readTraffic = true) {
@@ -254,8 +247,7 @@ export function openTrafficDetail(source: HTMLElement, initial: ModelCallSummary
       let captureFailed = false;
       const selectedRecord = readTraffic ? await host.readModelCall(selected.id, sessionId, initial.scope).catch(() => { captureFailed = true; return trafficRecord; }) : trafficRecord;
       if (closed || token !== version) return;
-      // The downloaded legacy record can supply the Saved copy while its Conversation is unavailable.
-      if (selectedRecord || trafficRecord?.provenance !== "saved") trafficRecord = selectedRecord;
+      trafficRecord = selectedRecord;
       if (!captureFailed && !trafficRecord && selected.provenance !== "saved") {
         panel.close();
         return;
@@ -282,26 +274,19 @@ export function openTrafficDetail(source: HTMLElement, initial: ModelCallSummary
         savedReadDelay = savedAttemptPending && settledSavedReads <= maxSavedReadRetries
           ? savedReadInterval * 2 ** Math.max(0, settledSavedReads - 1) : 0;
       }
-      const discoveredAttempt = matched && !attemptId;
-      // Keep the resolved Attempt and its known copies if a read fails or Retry replaces it.
-      if (matched) {
-        attemptId = matched.id;
-        savedCalls = matched.entries;
-      }
-      const savedRecord = savedCalls.find(call => call.id === selected.id) ?? (record?.provenance === "saved" ? record : undefined);
+      if (matched) savedCalls = matched.entries;
+      const savedRecord = savedCalls.find(call => call.id === selected.id);
       if (!captureFailed && !trafficRecord && !savedRecord && !(matched === null && savedReadDelay)) {
         panel.close();
         return;
       }
-      if ((readTraffic || discoveredAttempt) && (attemptId || savedCalls.length > 1)) {
+      if (readTraffic && attemptId) {
         const latest = await host.listModelCalls(sessionId).catch(() => undefined);
         if (closed || token !== version) return;
         if (latest) history = latest.filter(call => call.scope === initial.scope);
         else captureFailed = true;
       }
-      // A downloaded legacy Saved copy is a fallback; a fresh Conversation read
-      // supersedes it. Real captured traffic remains the authoritative record.
-      record = trafficRecord?.provenance === "saved" ? savedRecord ?? trafficRecord : trafficRecord ?? savedRecord;
+      record = trafficRecord ?? savedRecord;
       current = record ?? selected;
       calls = callsInAttempt(current, history, savedCalls, attemptId);
       if (activeAuxiliaryReads && !activeAttempt) auxiliaryFailures = 0;

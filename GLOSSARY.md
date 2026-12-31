@@ -32,7 +32,7 @@ A purchase that grants a **Group assignment** for a fixed duration from confirme
 A record of why an account has a **Usage group** and for how long. A manual assignment takes priority over a Subscription or Pass, which takes priority over the default group. A manual assignment leaves the billing period unchanged.
 
 **Account exception**:
-A temporary or ongoing override of an account’s daily AI allowance or hosted quota, or a separate grant for the original hosted destination. A quota override alone grants no storage access.
+A temporary or ongoing override of an account’s daily AI allowance or shared hosted quota. Only a **Usage group** grants access to a hosted destination.
 
 **Forest**:
 A portable workspace containing **Forest Nodes** and the relationships between them. Each Forest has a unique identity and exactly one **Workspace location**.

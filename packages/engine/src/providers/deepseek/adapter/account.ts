@@ -1,10 +1,9 @@
 import { deepSeekTraffic } from "../protocol/traffic";
 import { readDeepSeekAccount } from "../protocol/account";
-import type { DeepSeekTransport } from "../protocol/requests";
-import type { ProviderTrafficRecorder } from "../../traffic";
+import type { ProviderTransport, ProviderTrafficRecorder } from "../../traffic";
 import type { ProviderCredentials } from "../../credentials";
 
-export function createProviderAccount(settings: ProviderCredentials, transport: DeepSeekTransport, history: ProviderTrafficRecorder) {
+export function createProviderAccount(settings: ProviderCredentials, transport: ProviderTransport, history: ProviderTrafficRecorder) {
   function accountDetails(root?: string) {
     const { key, signal } = settings.currentCredential();
     return readDeepSeekAccount(transport, key, signal, request =>

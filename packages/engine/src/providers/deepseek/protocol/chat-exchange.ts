@@ -1,7 +1,6 @@
 import type { ChatProviderAnswer, ChatProviderRequest, ProviderReply } from "../../../shared/provider-contracts";
 import { exchangeChat as exchange, type ChatProtocol, type ChatTransport as SharedChatTransport } from "../../chat/exchange";
 import { deepSeekImageContext } from "./image-context";
-export type DeepSeekTransport = SharedChatTransport["transport"];
 export type ChatTransport = Omit<SharedChatTransport, "provider" | "baseUrl">;
 
 export async function exchangeChat<Payload>(request: ChatProviderRequest, signal: AbortSignal, options: ChatTransport,

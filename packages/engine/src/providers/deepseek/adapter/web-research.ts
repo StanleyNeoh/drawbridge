@@ -1,10 +1,9 @@
 import { deepSeekTraffic } from "../protocol/traffic";
 import { deepSeekWebResearch } from "../protocol/web-research";
-import type { DeepSeekTransport } from "../protocol/requests";
-import type { ProviderTrafficRecorder } from "../../traffic";
+import type { ProviderTransport, ProviderTrafficRecorder } from "../../traffic";
 import type { ProviderCredentials } from "../../credentials";
 
-export function createProviderWebResearch(settings: ProviderCredentials, transport: DeepSeekTransport, history: ProviderTrafficRecorder) {
+export function createProviderWebResearch(settings: ProviderCredentials, transport: ProviderTransport, history: ProviderTrafficRecorder) {
   const { credential } = settings;
   function webResearch(root?: string): ReturnType<typeof deepSeekWebResearch> {
     const origin = { root, feature: "Web research", responseMetadata: deepSeekTraffic };

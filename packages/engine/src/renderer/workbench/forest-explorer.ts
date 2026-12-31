@@ -13,7 +13,6 @@ export type ExplorerTarget = DeletionTarget | { kind: "file"; path: string; id?:
 interface ExplorerActions {
   openDirectory(): void;
   open(id: string): void;
-  edit(note: NoteRecordV1): void;
   jump(anchor: PassageAnchorV1): void;
   unsupportedFile(path: string): void;
   context(event: MouseEvent, target: ExplorerTarget, trigger?: HTMLElement): void;
@@ -139,7 +138,7 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
   }
   const attached = new Map<string, ChatSummary[]>();
   const indexedParents = new Map<string, string>();
-  for (const [parent, children] of Object.entries(session.links ?? {})) {
+  for (const [parent, children] of Object.entries(session.links)) {
     for (const child of children) indexedParents.set(child.id, parent);
   }
   const standalone: ChatSummary[] = [];
@@ -156,24 +155,18 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     const entries = annotations.get(owner) ?? [];
     entries.push(annotation); annotations.set(owner, entries);
   }
-  for (const note of session.notes ?? []) {
+  for (const note of session.notes) {
     const label = note.title || markdownWithoutTags(note.body).text;
-    const item = note.relativePath
-      ? row(note.id, label, "MD", () => actions.open(note.id), { kind: "file", id: note.id, path: note.relativePath, note })
-      : row(note.id, label, "MD", () => actions.edit(note), { kind: "note", id: note.id });
+    const item = row(note.id, label, "MD", () => actions.open(note.id), { kind: "file", id: note.id, path: note.relativePath, note });
     item.setAttribute("aria-label", "Markdown document · " + label);
-    const annotation: Annotation = { id: note.id, item };
-    if (note.relativePath) {
-      item.disabled = !available.has(note.id);
-      item.title = note.relativePath + (item.disabled ? " (missing)" : "");
-      annotation.linkedNote = true;
-      linkedNotes.set(note.id, annotation);
-    }
-    const owner = indexedParents.get(note.id) ?? note.parent?.id ??
-      (note.anchor && ("source" in note.anchor ? note.anchor.source.resourceId : note.anchor.chatId));
+    item.disabled = !available.has(note.id);
+    item.title = note.relativePath + (item.disabled ? " (missing)" : "");
+    const annotation: Annotation = { id: note.id, item, linkedNote: true };
+    linkedNotes.set(note.id, annotation);
+    const owner = indexedParents.get(note.id) ?? note.parent.id;
     if (owner) addAnnotation(owner, annotation);
   }
-  for (const mark of session.anchors ?? []) {
+  for (const mark of session.anchors) {
     const anchor = mark.anchor;
     const label = "text" in anchor ? visiblePassageText(anchor.text) : anchor.kind === "pdf-region" ? "Page " + (anchor.pageIndex+1) + " region" : "Whole answer";
     const item = row(mark.id, label, "highlight", () => actions.jump(anchor), {kind:"highlight", id:mark.id});
@@ -242,7 +235,7 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
     item.title = file.relativePath + (item.disabled ? " (missing)" : "");
     addFile(file.resourceId, file.relativePath, item, file.parent?.id);
   }
-  const images = session.images ?? [];
+  const images = session.images;
   const userImages = images.filter(file => file.storage === "user");
   const imagePaths = new Set<string>(userImages.map(file => file.relativePath));
   for (const file of userImages.sort((a, b) => a.relativePath.localeCompare(b.relativePath))) {

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { expect, spyOn, test } from "bun:test";
 import type { Connection, Profile, Project } from "../../../cloud/src/index";
-import { canWrite, storageLabel, workspaceLabel } from "../shared/workspace-location";
+import { storageLabel, workspaceLabel } from "../shared/workspace-location";
 import { unpackLibrary, type Tree } from "./archives";
 import { cloneFiles } from "./cloud-library";
 import { database } from "./database";
@@ -10,44 +10,41 @@ import * as files from "./files";
 import { located, remoteForest, RemoteForest, workspaceLocation } from "./remote-forest";
 import { getEntry, initializeForest, reload } from "./volume";
 
-const connection: Connection = { id: "personal", kind: "s3", label: "Research" };
+const connection: Connection = { id: "personal", kind: "s3", label: "Research", writable: true };
 const profile = { account: { id: "owner" }, uploadLimit: 1024 * 1024 } as Profile;
 const project: Project = {
-  id: "project", title: "Research", revision: 1, connection: connection.id, bytes: 128, updatedAt: 0,
+  id: "project", title: "Research", revision: 1, bytes: 128, updatedAt: 0,
   location: { kind: "remote", provider: "s3", connectionId: connection.id },
 };
 const manifest = ".meta/forest.json";
 function contents(): Tree {
   return new Map([
-    [manifest, new Blob([JSON.stringify({ id: crypto.randomUUID(), children: [{ id: "branch" }] })])],
+    [manifest, new Blob([JSON.stringify({ version: 2, id: crypto.randomUUID(), children: [{ id: "branch" }] })])],
     [".meta/forest.bak", new Blob(["previous"])],
     ["Notes.md", new Blob(["one"])],
   ]);
 }
 
-test("location belongs to the session, including projects saved by older Cloud versions", () => {
+test("remote projects require a matching explicit location and write policy", () => {
   expect(workspaceLocation("/mounts/disk/Notes")).toEqual({ kind: "local" });
   expect(workspaceLocation("/libraries/old/Notes")).toEqual({ kind: "local" });
-  const { location, ...legacy } = project;
+  const { location, ...incomplete } = project;
+  expect(() => located(incomplete as Project, connection)).toThrow("storage connection");
+  expect(() => located(project, { ...connection, writable: undefined } as unknown as Connection)).toThrow("storage connection");
   for (const [kind, name] of [["hosted", "Drawbridge Cloud"], ["s3", "Personal S3"], ["drive", "Google Drive"]] as const) {
-    const result = located(legacy as Project, { ...connection, kind });
+    const destination: Connection = kind === "hosted" ? { ...connection, kind, usedBytes: 0, limitBytes: null } : { ...connection, kind };
+    const result = located({ ...project, location: { ...location, provider: kind } }, destination);
     expect(result.location).toEqual({ kind: "remote", connectionId: connection.id, provider: kind });
     expect(workspaceLabel(result.location)).toBe(name);
   }
   expect(() => located(project, undefined)).toThrow("storage connection");
-  expect(() => located(project, { ...connection, kind: "hosted" })).toThrow("storage connection");
+  expect(() => located(project, { ...connection, kind: "hosted", usedBytes: 0, limitBytes: null })).toThrow("storage connection");
   expect(() => located({ ...project, location: { ...location, connectionId: "other" } }, connection)).toThrow("storage connection");
 });
 
 test("each hosted destination has an independent write flag and a recognizable label", () => {
-  const original: Connection = { id: "hosted", label: "Drawbridge workspace", kind: "hosted" };
-  const lab: Connection = { id: "lab", label: "Lab", kind: "hosted", writable: false };
-  expect(canWrite(original, true)).toBe(true);
-  expect(canWrite(original, false)).toBe(false);
-  expect(canWrite(lab, true)).toBe(false);
-  expect(canWrite({ ...lab, writable: true }, false)).toBe(true);
-  expect(canWrite(connection, false)).toBe(true);
-  expect(storageLabel(original)).toBe("Drawbridge Cloud");
+  const lab: Connection = { id: "lab", label: "Lab", kind: "hosted", writable: false, usedBytes: 0, limitBytes: null };
+  expect(located({ ...project, location: { ...project.location, provider: "hosted", connectionId: lab.id } }, lab).location.connectionId).toBe(lab.id);
   expect(storageLabel(lab)).toBe("Drawbridge Cloud · Lab");
   expect(storageLabel(connection)).toBe("Personal S3 · Research");
 });
@@ -69,17 +66,20 @@ test("cloning replaces the Forest identity and backup, preserving relationships 
   expect(await copy.get(".meta/forest.bak")!.text()).toBe(await copy.get(manifest)!.text());
   expect(await source.get(".meta/forest.bak")!.text()).toBe("previous");
   expect(copy.get("Notes.md")).toBe(source.get("Notes.md"));
+  source.set(manifest, new Blob([JSON.stringify({ ...original, version: 1 })]));
+  await expect(cloneFiles(source)).rejects.toThrow("Unsupported forest manifest version");
+  source.set(manifest, new Blob([JSON.stringify(original)]));
   source.set(".meta/write-forest.pending.json", new Blob(["{}"]));
   await expect(cloneFiles(source)).rejects.toThrow("Finish saving");
 });
 
-test("a remote volume and its sidecars never enter the device library, even on upgrade", async () => {
+test("a remote volume and its sidecars never enter the device library, during initialization", async () => {
   await reload();
   const session = new RemoteForest(profile, connection, project, contents());
   const root = session.root;
   try {
     await initializeForest(root, async () => {
-      await files.writeFile(root + "/upgrade", "migrated");
+      await files.writeFile(root + "/initialized", "ready");
       await files.mkdir(root + "/.meta/provider-traffic");
     });
     session.activate();
@@ -147,7 +147,7 @@ test("a failed remote save retains the edit for retry and cannot rebind its loca
   const session = new RemoteForest(profile, connection, project, contents());
   const send = spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(Response.json({ error: "Try again" }, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ ...project, revision: 2, connection: "other" }))
+    .mockResolvedValueOnce(Response.json({ ...project, revision: 2, location: { ...project.location, connectionId: "other" } }))
     .mockResolvedValueOnce(Response.json({ ...project, revision: 2 }));
   try {
     session.activate();

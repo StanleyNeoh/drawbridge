@@ -1,9 +1,10 @@
+import { requireSupportedManifest } from "../shared/forest-format";
 import { modelCatalog } from "../shared/model-catalog";
 import { parseFileLinkId, parseMarkdownRedirectPath } from "../shared/markdown-anchors";
 import { markdownSuggestionSettings } from "../shared/markdown-suggestions";
 import {
-  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
-  type ChatParentV1, type ChatRecordV1, type ForestManifestV1, type ForestSettings, type NoteRecordV1,
+  parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid,
+  type ChatRecordV1, type ForestManifest, type ForestSettings, type NoteDraft,
   type PassageAnchorV1, type TreeRecordV1,
 } from "../shared/forest-contracts";
 import { isConversationContextMode, validateToolPreferences, type PdfAnchorContext } from "../nodes/shared";
@@ -36,7 +37,6 @@ export function pdfAnchorContext(value: unknown): PdfAnchorContext {
 
 export function checkPdfSourceContext(value: unknown) {
   object(value);
-  if (value.mode === undefined && "from" in value && "to" in value) return;
   pdfAnchorContext(value);
 }
 
@@ -57,34 +57,9 @@ function settings(value: unknown, partial = false) {
   }
   if ("toolPreferences" in value) {
     object(value.toolPreferences);
-    for (const preferences of Object.values(value.toolPreferences)) {
-      object(preferences);
-      delete preferences.web_search;
-      delete preferences.create_cheatsheet;
-    }
     validateToolPreferences(value.toolPreferences);
   }
-  if ("sourceContext" in value) {
-    check(partial);
-    object(value.sourceContext);
-    const context = value.sourceContext;
-    switch (context.kind) {
-      case "pdf":
-        checkPdfSourceContext(context);
-        break;
-      case "markdown":
-        check(context.mode === "whole-file");
-        break;
-      case "image":
-        check(context.mode === "region" || context.mode === "whole-image");
-        break;
-      case "chat":
-        check(isConversationContextMode(context.mode));
-        break;
-      default:
-        throw new Error("Invalid source context");
-    }
-  }
+  check(!("sourceContext" in value));
   if (!partial || "webSearch" in value) check(value.webSearch === "ask" || value.webSearch === "automatic" || value.webSearch === "off");
   if (!partial || "otherResources" in value) check(value.otherResources === "ask" || value.otherResources === "allow" || value.otherResources === "deny");
   if (!partial || "model" in value) {
@@ -114,8 +89,6 @@ export function tree(value: unknown): TreeRecordV1 {
   if (value.root.kind === "chat") parseUuid(value.root.chatId);
   else parseResourceRef(value.root);
   settings(value.overrides, true);
-  const sourceContext = (value.overrides as TreeRecordV1["overrides"]).sourceContext;
-  check(!sourceContext || sourceContext.kind === value.root.kind);
   if (value.carriedApproval !== undefined) {
     object(value.carriedApproval);
     check(value.carriedApproval.kind === "tree" && value.carriedApproval.treeId === value.id);
@@ -130,12 +103,10 @@ export function defaultSettings(): ForestSettings {
     model: { provider: "mock", modelId: "deterministic" } };
 }
 
-export function manifest(input: unknown): { record: ForestManifestV1; migrated: boolean } {
-  object(input);
-  // The pre-v1 manifest carried resource and tree lists without forest-wide preferences.
-  const migrated = input.version === 0;
-  const value = migrated ? { ...input, version: 1, settings: input.settings ?? defaultSettings() } : input;
-  versioned(value);
+export function manifest(value: unknown): ForestManifest {
+  object(value);
+  requireSupportedManifest(value);
+  parseUuid(value.id);
   forestSettings(value);
   check(Array.isArray(value.resources) && Array.isArray(value.trees));
   const ids = new Set<string>();
@@ -160,7 +131,7 @@ export function manifest(input: unknown): { record: ForestManifestV1; migrated: 
     check(!ids.has(record.id));
     ids.add(record.id);
   }
-  return { record: value as unknown as ForestManifestV1, migrated };
+  return value as unknown as ForestManifest;
 }
 
 export function anchor(value: unknown): PassageAnchorV1 {
@@ -205,9 +176,9 @@ function message(value: unknown) {
   parseUuid(value.id);
   parseDocumentRevision(value.revision);
   check(typeof value.text === "string" && typeof value.createdAt === "string");
-  if (value.modelFile !== undefined) modelFileReference(value.modelFile);
+  check(!("modelFile" in value));
   if (value.modelFiles !== undefined) {
-    check(Array.isArray(value.modelFiles) && value.modelFile === undefined);
+    check(Array.isArray(value.modelFiles));
     for (const file of value.modelFiles) modelFileReference(file);
   }
 }
@@ -220,20 +191,9 @@ function modelFileReference(file: unknown) {
   check(file.content === undefined || file.content === "image" || file.content === "document");
 }
 
-type StoredChat = ChatRecordV1 & { parent?: ChatParentV1 | null };
-
-export function normalizeChat(chat: StoredChat, root?: TreeRecordV1["root"]): ChatRecordV1 {
-  if (chat.parent === undefined) return chat;
-  const { parent, ...record } = chat;
-  if (record.reference) return record;
-  if (parent) return { ...record, reference: referenceAt(parent.anchor) };
-  if (root && root.kind !== "chat") return { ...record, reference: { parent: { kind: root.kind, id: root.resourceId } } };
-  return record;
-}
-
 const evidence = evidenceRecord(anchor);
 
-export function chat(value: unknown, recoverEvidence?: () => string): StoredChat {
+export function chat(value: unknown, recoverEvidence?: () => string): ChatRecordV1 {
   versioned(value);
   parseUuid(value.treeId);
   if (value.sourceContext !== undefined) {
@@ -243,16 +203,8 @@ export function chat(value: unknown, recoverEvidence?: () => string): StoredChat
   check(value.label === undefined || typeof value.label === "string");
   check(value.labelOrigin === undefined || value.labelOrigin === "pending" || value.labelOrigin === "manual" || value.labelOrigin === "generated");
   check(value.bookmarked === undefined || typeof value.bookmarked === "boolean");
-  if (value.folder !== undefined) {
-    check(value.parent === undefined || value.parent === null);
-    parseForestRelativePath(value.folder);
-  }
-  if (value.reference === undefined && value.parent !== undefined && value.parent !== null) {
-    object(value.parent);
-    const location = anchor(value.parent.anchor);
-    check(value.parent.kind === "branch" ? location.kind === "chat-text" && location.chatId !== value.id
-      : value.parent.kind === "source" && ["pdf-region", "pdf-text", "markdown-text", "image-region"].includes(location.kind));
-  }
+  check(!("parent" in value));
+  if (value.folder !== undefined) parseForestRelativePath(value.folder);
   if (value.reference !== undefined) {
     object(value.reference);
     const parent = parseForestNodeRef(value.reference.parent);
@@ -294,8 +246,8 @@ export function chat(value: unknown, recoverEvidence?: () => string): StoredChat
         check(Array.isArray(attempt.requests));
         for (const snapshot of attempt.requests) {
           object(snapshot);
-          if (snapshot.callId !== undefined) parseUuid(snapshot.callId);
-          if (snapshot.calledAt !== undefined) check(typeof snapshot.calledAt === "number" && Number.isFinite(snapshot.calledAt));
+          parseUuid(snapshot.callId);
+          check(typeof snapshot.calledAt === "number" && Number.isFinite(snapshot.calledAt));
           check(Object.hasOwn(modelCatalog, snapshot.provider as string) && typeof snapshot.prompt === "string");
           object(snapshot.body);
           if (snapshot.response !== undefined) check(typeof snapshot.response === "string");
@@ -332,10 +284,10 @@ export function chat(value: unknown, recoverEvidence?: () => string): StoredChat
       else check(attempt.status === "interrupted" || attempt.status === "canceled");
     }
   }
-  return value as unknown as StoredChat;
+  return value as unknown as ChatRecordV1;
 }
 
-export function note(value: unknown): NoteRecordV1 {
+export function note(value: unknown): NoteDraft {
   versioned(value);
   const location = value.anchor === undefined ? undefined : anchor(value.anchor);
   if (value.parent !== undefined) {
@@ -350,7 +302,6 @@ export function note(value: unknown): NoteRecordV1 {
       check(matching);
     }
   } else check(location);
-  if (value.relativePath !== undefined) parseForestRelativePath(value.relativePath);
   check(typeof value.body === "string" && (value.title === undefined || typeof value.title === "string"));
-  return value as unknown as NoteRecordV1;
+  return value as unknown as NoteDraft;
 }

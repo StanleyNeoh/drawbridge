@@ -29,7 +29,6 @@ export function createPdfDocumentPanel(file: ResourceRecord, host: Pick<ForestWo
 
   async function storeCapture({ anchor, capture }: { anchor: PdfAnchor; capture?: Blob }) {
     if (anchor.kind !== "pdf-region" || !capture) return;
-    if (!host.saveRegion) throw new Error("Image storage is unavailable.");
     await host.saveRegion(anchor.screenshotId, new Uint8Array(await capture.arrayBuffer()), anchor);
   }
 
@@ -47,9 +46,9 @@ export function createPdfDocumentPanel(file: ResourceRecord, host: Pick<ForestWo
       } else entries.set(key, { id, label, anchor, open, unread });
     }
     for (const chat of session.chats) add(chat.reference?.anchor, chat.id, chatTitle(chat), () => options.open(chat.id), options.unread(chat.id));
-    for (const note of session.notes ?? []) add(note.anchor, note.id, note.title || note.body, () => options.openNote(note));
+    for (const note of session.notes) add(note.anchor, note.id, note.title || note.body, () => options.openNote(note));
     for (const child of anchoredFileEntries(session)) add(child.anchor, child.id, child.label, () => options.open(child.id));
-    for (const mark of session.anchors ?? []) add(mark.anchor, mark.id, "Highlight", () => options.showAnnotations(mark.anchor));
+    for (const mark of session.anchors) add(mark.anchor, mark.id, "Highlight", () => options.showAnnotations(mark.anchor));
     return [...entries.values()];
   }
 

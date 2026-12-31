@@ -22,11 +22,10 @@ export type ModelFileIdentity = Pick<ModelFileReference, "id" | "provider"> & { 
 
 export interface ModelFileReferences {
   modelFiles?: readonly ModelFileReference[];
-  modelFile?: ModelFileReference;
 }
 
-export function messageModelFiles({ modelFiles, modelFile }: ModelFileReferences): readonly ModelFileReference[] {
-  return modelFiles ?? (modelFile ? [modelFile] : []);
+export function messageModelFiles({ modelFiles }: ModelFileReferences): readonly ModelFileReference[] {
+  return modelFiles ?? [];
 }
 
 export type ModelFileSelection = Pick<ModelFileReference, "id" | "provider"> & { revision: number };

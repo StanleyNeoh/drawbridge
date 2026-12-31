@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ProviderAccountDetails } from "../../../shared/model-account";
-import type { DeepSeekTransport } from "./requests";
+import type { ProviderTransport } from "../../traffic";
 
 const amount = z.string().regex(/^-?\d+(?:\.\d+)?$/);
 const balanceSchema = z.object({
@@ -24,8 +24,8 @@ const modelsSchema = z.object({
   })),
 });
 
-export async function readDeepSeekAccount(transport: DeepSeekTransport, key: string, credential: AbortSignal,
-  run: <T>(request: (transport: DeepSeekTransport) => Promise<T>) => Promise<T> = request => request(transport),
+export async function readDeepSeekAccount(transport: ProviderTransport, key: string, credential: AbortSignal,
+  run: <T>(request: (transport: ProviderTransport) => Promise<T>) => Promise<T> = request => request(transport),
 ): Promise<ProviderAccountDetails> {
   const signal = AbortSignal.any([credential, AbortSignal.timeout(15_000)]);
   function get<T>(endpoint: "models" | "user/balance", schema: z.ZodType<T>) {

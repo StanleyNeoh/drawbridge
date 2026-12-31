@@ -70,7 +70,7 @@ export interface ChatProviderAnswer {
 
 export interface MarkdownProviderRequest {
   document: { text: string; revision: DocumentRevision; relativePath?: ForestRelativePath };
-  selection: MarkdownTaskSelection | { quote: string };
+  selection: MarkdownTaskSelection;
   messages: ProviderMessage[];
 }
 

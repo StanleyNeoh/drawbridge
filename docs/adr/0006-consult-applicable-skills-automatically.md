@@ -7,7 +7,7 @@ Users should be able to describe the work without knowing which skills are insta
 | Designing module boundaries, placing seams where behavior varies, or testing through a public interface | `codebase-design` |
 | Assigning responsibilities, directing dependencies, splitting interfaces, or checking substitutability | `arch-solid` |
 | Choosing a pattern for a concrete problem, such as adapting a Provider protocol or switching algorithms | `design-patterns` |
-| Dividing work among Electron main, preload, and renderer processes, or changing IPC or process isolation | `electron-development` |
+| Changing the boundary between the Workbench and the Tauri host, including IPC, process isolation or native permissions | `codebase-design`, `arch-solid` |
 | Designing React component interfaces, explicit variants, or shared state ownership | `vercel-composition-patterns` |
 | Improving React rendering, async work, or bundle performance | `vercel-react-best-practices` |
 | Designing desktop controls, menus, shortcuts, window behavior, or accessibility | `desktop-ui-design` |

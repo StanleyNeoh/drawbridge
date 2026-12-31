@@ -21,9 +21,9 @@ const request: ChatProviderRequest = {
     { kind: "image", id: "scan", mimeType: "image/png", page: 2, focus: false, bytes: Uint8Array.from([1, 2, 3]) },
   ],
   messages: [
-    { role: "user", text: "Use the uploaded figure.", modelFile: { provider: "deepseek" as const, id: "file-api-image", filename: "diagram.png" } },
+    { role: "user", text: "Use the uploaded figure.", modelFiles: [{ provider: "deepseek" as const, id: "file-api-image", filename: "diagram.png" }] },
     { role: "assistant", text: "I can compare those sources." },
-    { role: "user", text: "Use the source document.", modelFile: { provider: "deepseek" as const, id: "file-api-document", filename: "notes.pdf" } },
+    { role: "user", text: "Use the source document.", modelFiles: [{ provider: "deepseek" as const, id: "file-api-document", filename: "notes.pdf" }] },
   ],
 };
 
@@ -70,8 +70,8 @@ test("the Flash Responses adapter sends correct text, image and uploaded file bl
       fixtureEcho: dataUrl,
     });
   };
-  const messages = request.messages.map(message => message.modelFile ? {
-    ...message, modelFile: { ...message.modelFile, content: message.modelFile.id === "file-api-image" ? "image" as const : "document" as const },
+  const messages = request.messages.map(message => message.modelFiles ? {
+    ...message, modelFiles: message.modelFiles.map(file => ({ ...file, content: file.id === "file-api-image" ? "image" as const : "document" as const })),
   } : message);
   expect(await answerDeepSeek({ ...request, messages }, new AbortController().signal, {
     model: "deepseek-flash", readKey: storage.decryptString, structured: true, responses: true, transport,
@@ -93,13 +93,14 @@ test("hosted Flash Responses preserves terminal citations and only replays compa
   const article = "https://example.com/source";
   const page = { type: "web_search_call", status: "completed", kind: "read_link", signature: "signed-page",
     action: { type: "open_page", url: article }, page: { url: article, title: "Source page" } };
-  const expansion = '<drawbridge>\n{"localCitations":[],"toolCalls":[{"name":"expand_source_context","sourceId":"root","range":{"unit":"line","from":5,"to":7}}]}\n</drawbridge>';
+  const expansion = '<drawbridge>\n{"localCitations":[],"toolCalls":[{"name":"request_anchor_context","range":{"from":5,"to":7}}]}\n</drawbridge>';
   const outputText = 'Source claim.\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>';
   const old: HostedContinuation[] = [
     { endpoint: "chat/completions", model: "deepseek-flash", items: [{ incompatible: "chat" }] },
     { endpoint: "responses", model: "deepseek-v4-pro", items: [{ incompatible: "pro" }] },
   ];
-  const openRequest: ChatProviderRequest = { messages: [{ role: "user", text: "What does the source say?" }], evidence: [], includeTitle: true };
+  const openRequest: ChatProviderRequest = {
+    research: { kind: "pdf", source: { kind: "pdf", mode: "all-pages" }, tools: ["request_anchor_context", "create_markdown_file"] }, messages: [{ role: "user", text: "What does the source say?" }], evidence: [], includeTitle: true };
   let round = 0;
   const options: Parameters<typeof answerDeepSeek>[2] = {
     model: "deepseek-flash", readKey: storage.decryptString, structured: false, hosted: true, responses: true, clientContext: true,

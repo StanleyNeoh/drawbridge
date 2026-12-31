@@ -61,11 +61,7 @@ test("ordered Provider files survive a portable Forest copy and use Flash file b
       model: "deepseek-flash", credentials: { deepseek: Buffer.from("opaque-first").toString("base64") },
     });
     const store = await ForestStore.open(forest);
-    const manifestPath = path.join(forest, ".meta", "forest.json");
-    const manifest = await store.readManifest();
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, settings: {
-      ...manifest.settings, toolPreferences: { chat: { web_search: false } },
-    } }));
+    await store.updateResearchSettings(null, { webSearch: "off" });
     const jobs = new ConversationJobs(store, settings.provider);
     const references = [second, first].map(({ id }) => ({ id, provider: "deepseek" as const }));
     const attached = await settings.resolveAttachments(references);
@@ -80,23 +76,21 @@ test("ordered Provider files survive a portable Forest copy and use Flash file b
     expect(copied.turns[0].question.modelFiles).toEqual(attached);
 
     const turn = copied.turns[0];
-    const { modelFiles: _attachments, ...legacyQuestion } = turn.question;
     await reopened.saveChat({ ...copied, turns: [{ ...turn,
-      question: { ...legacyQuestion, modelFile: attached[1] },
+      question: { ...turn.question, modelFiles: [attached[1]] },
       attempt: { id: turn.attempt.id, startedAt: turn.attempt.startedAt, status: "canceled", finishedAt: new Date().toISOString() },
     }] });
     sent.length = 0;
-    const legacyJobs = new ConversationJobs(reopened, settings.provider);
-    const legacyRetry = await legacyJobs.retry(copied.id, turn.question.id, turn.attempt.id, async files => {
+    const retryJobs = new ConversationJobs(reopened, settings.provider);
+    const retryReceipt = await retryJobs.retry(copied.id, turn.question.id, turn.attempt.id, async files => {
       expect(files).toEqual([attached[1]]);
       await settings.resolveAttachments(files);
     });
-    await legacyJobs.settled();
+    await retryJobs.settled();
     const retried = (await reopened.readChat(copied.id)).turns[0];
-    expect(retried.attempt.id).toBe(legacyRetry.attemptId);
+    expect(retried.attempt.id).toBe(retryReceipt.attemptId);
     expect(retried.attempt.status).toBe("completed");
-    expect(retried.question.modelFile).toEqual(attached[1]);
-    expect(retried.question.modelFiles).toBeUndefined();
+    expect(retried.question.modelFiles).toEqual([attached[1]]);
     expect(sent).toEqual([[{ type: "file", file_id: first.id }, { type: "text", text: "Summarise these files." }]]);
     await settings.configure("deepseek-flash", "fixture-second");
     await expect(settings.resolveAttachments([references[1]])).rejects.toThrow("unavailable to this DeepSeek account");

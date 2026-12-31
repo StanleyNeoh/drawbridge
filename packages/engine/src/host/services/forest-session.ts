@@ -39,7 +39,7 @@ interface ForestDependencies {
   workspaceLocation?: WorkspacePorts["workspaceLocation"];
   profile: string;
   model: Pick<ReturnType<typeof modelSettings>, "provider" | "filesAccount" | "media" | "webResearch">;
-  history: Pick<ModelCallHistory, "recover"> & Partial<Pick<ModelCallHistory, "binaryCapture">>;
+  history: Pick<ModelCallHistory, "binaryCapture">;
   ForestStore: Pick<typeof ForestStore, "open">;
   ConversationJobs: typeof ConversationJobs;
   ForestDiscovery: typeof ForestDiscovery;
@@ -90,7 +90,6 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
       const entry: OpenForest = { store, jobs, discovery: new ForestDiscovery(store), webResearchRecords: new WebResearchRecords(root),
         lock, sessions: new Set() };
       await jobs.recoverInterrupted();
-      await history.recover(root, async () => (await store.snapshot()).chats).catch(() => console.warn("Could not recover Provider traffic"));
       forests.set(root, entry);
       return entry;
     } catch (error) { lock.close(); throw error; }
@@ -120,7 +119,7 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
       const previous = active;
       active = next;
       if (previous) {
-        history.binaryCapture?.(previous.root, false);
+        history.binaryCapture(previous.root, false);
         void retire(previous).catch(() => console.warn("Could not drain Forest work after switching"));
       }
       return result;
@@ -226,7 +225,7 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
       }
       const previous = active;
       active = undefined;
-      history.binaryCapture?.(previous.root, false);
+      history.binaryCapture(previous.root, false);
       await retire(previous);
     }),
     describe, lastFolder, current, assertCurrent, perform,

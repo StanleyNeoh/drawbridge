@@ -28,9 +28,9 @@ function manualRead<T>(value: T) {
 
 function forest(name: string, pending: boolean, withReaders: boolean, factories?: Partial<ForestPanelFactories>, withAnchorDraft = false) {
   const session: ForestSession = {
-    location: { kind: "local" },
+    location: { kind: "local" }, images: [], notes: [], anchors: [], links: {},
     sessionId: crypto.randomUUID(), name, directory: name, warnings: [], availableResourceIds: [], folders: [], otherFiles: [],
-    forest: { version: 1, id: id(1), settings: { webSearch: "ask", otherResources: "ask", exclusions: { resourceIds: [], directories: [] },
+    forest: { version: 2, id: id(1), settings: { webSearch: "ask", otherResources: "ask", exclusions: { resourceIds: [], directories: [] },
       model: { provider: "mock", modelId: "mock" } }, resources: [], trees: [] },
     chats: [summarizeChat(conversation("A", pending ? "queued" : "completed", "Initial answer A")),
       summarizeChat(conversation("B", "completed", "Initial answer B"))],
@@ -94,7 +94,7 @@ function forest(name: string, pending: boolean, withReaders: boolean, factories?
         panels: { [draftId]: { id: draftId, contentComponent: "forest-entry", title: "Anchored conversation" } },
         activeGroup: group,
       };
-      return { version: 1, explorerOpen: false, drafts: { [draftId]: anchorDraft }, dock };
+      return { version: 2, drafts: { [draftId]: anchorDraft }, dock };
     },
     async saveLayout() {},
     async createEntry(folder, name, kind) {

@@ -1,14 +1,13 @@
 import { deepSeekTraffic } from "../protocol/traffic";
 import { deepSeekFiles } from "../protocol/files";
-import type { DeepSeekTransport } from "../protocol/requests";
 import type { ModelFileIdentity } from "../../../shared/model-files";
 import { UnavailableModelFile, type AttachmentRequest } from "../../../shared/provider";
 import type { ConversationSelection } from "../../../shared/provider-contracts";
 import { resolveConversationFiles } from "../../conversation-files";
-import type { ProviderTrafficRecorder, TrafficOrigin } from "../../traffic";
+import type { ProviderTransport, ProviderTrafficRecorder, TrafficOrigin } from "../../traffic";
 import type { ProviderCredentials } from "../../credentials";
 
-export function createProviderFiles(settings: ProviderCredentials, transport: DeepSeekTransport, history: ProviderTrafficRecorder) {
+export function createProviderFiles(settings: ProviderCredentials, transport: ProviderTransport, history: ProviderTrafficRecorder) {
   const { credential } = settings;
   function fileRequest<T>(origin: TrafficOrigin, run: (files: ReturnType<typeof deepSeekFiles>) => Promise<T>) {
     return history.request(transport, { ...origin, responseMetadata: deepSeekTraffic }, undefined, ({ transport }) => run(deepSeekFiles(transport, credential)));

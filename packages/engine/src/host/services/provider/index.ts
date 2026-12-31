@@ -1,4 +1,4 @@
-import type { DeepSeekTransport } from "../../../providers/deepseek/protocol/requests";
+import type { ProviderTransport } from "../../../providers/traffic";
 import { proposeEdits } from "../../../research/writing/edits";
 import type { SpeechSocketConnect } from "../../../providers/deepseek/protocol/media";
 import { AnthropicProvider } from "../../../providers/anthropic/provider";
@@ -19,14 +19,14 @@ import type { ProviderFailure } from "../../../shared/forest-contracts";
 export type AnswerFinished = (provider: ModelProviderId, status: "completed" | "failed" | "canceled", code?: ProviderFailure) => void;
 
 export function modelSettings(
-  profile: string, mock: MockProviderModel | undefined, safeStorage: CredentialStorage,
-  transport: DeepSeekTransport = (url, init) => fetch(url, init),
+  profile: string, mock: MockProviderModel | undefined, vault: CredentialStorage,
+  transport: ProviderTransport = (url, init) => fetch(url, init),
   history = new ModelCallHistory(),
   connectSpeech?: SpeechSocketConnect,
   registered: Partial<Record<ModelProviderId, Provider>> = {},
   answerFinished?: AnswerFinished,
 ) {
-  const settings = createProviderSettings(profile, safeStorage);
+  const settings = createProviderSettings(profile, vault);
   const registry: Record<ModelProviderId, Provider> = {
     anthropic: registered.anthropic ?? new AnthropicProvider(settings, transport, history),
     openrouter: registered.openrouter ?? new OpenRouterProvider(settings, transport, history),

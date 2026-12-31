@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { refreshAnchorPath,
   parseDocumentRevision, parseForestRelativePath, parseResourceRef, parseUuid,
-  type ForestManifestV1, type ForestNodeRef, type ForestRelativePath, type NoteRecordV1, type PassageAnchorV1,
+  type ForestManifest, type ForestNodeRef, type ForestRelativePath, type NoteDraft, type NoteRecordV1, type PassageAnchorV1,
   type ResourceRecord, type UUID,
 } from "../shared/forest-contracts";
 import { chatTitle } from "../shared/chat-summary";
@@ -10,7 +10,6 @@ import { imageMetadataDirectory, parseImageRecord } from "../shared/image-record
 import { filesystemEntryIdentity, ForestFiles, missing, parseFilesystemEntryIdentity, type FilesystemEntryIdentity } from "./files";
 import { chatDirectory } from "./layout";
 import { writeChanged } from "./resource-metadata";
-import { assertEditableMarkdown, document, markdownReplacement } from "./document";
 import type { ForestRecords } from "./forest-records";
 import { json, readJournal, stageJournal } from "./forest-writes";
 import { MarkdownCursorUnavailable, type MarkdownAnchors, type MarkdownAnchorPublication } from "./markdown-anchors";
@@ -19,10 +18,7 @@ import { atOrBelow, movedPath, parseDirectoryFingerprint, type DirectoryFingerpr
 import * as records from "./records";
 import { saveRegionCapture, validRegionPng } from "./managed-images";
 
-export const legacyNotesDirectory = ".meta/notes";
-const backupDirectory = ".meta/notes-v1-backup";
 const pendingPath = ".meta/child-note.pending.json";
-const notePath = (id: string) => `${legacyNotesDirectory}/${parseUuid(id)}.json`;
 export const noteMetadataPath = (id: string) => `.meta/markdown/${parseUuid(id)}.json`;
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const revision = (value: string) => parseDocumentRevision("sha256:" + digest(value.replace(/\r\n?/g, "\n")));
@@ -31,7 +27,7 @@ function link(anchor: PassageAnchorV1) {
   return "source" in anchor ? { kind: anchor.source.kind, id: anchor.source.resourceId } : { kind: "chat" as const, id: anchor.chatId };
 }
 
-export function noteParent(note: Pick<NoteRecordV1, "anchor" | "parent">): ForestNodeRef {
+export function noteParent(note: Pick<NoteDraft, "anchor" | "parent">): ForestNodeRef {
   if (note.parent) return note.parent;
   if (note.anchor) return link(note.anchor);
   throw new Error("The note has no parent");
@@ -80,20 +76,16 @@ export async function readChildNoteMetadata(files: ForestFiles, value: string) {
 }
 
 type PublishPlan = {
-  version: 1; note: NoteRecordV1; parentPath?: string; childFolder?: ForestRelativePath;
-  path: ForestRelativePath; expectedBodyDigest?: string; markdown?: MarkdownAnchorPublication; capture?: string;
-  identity?: FilesystemEntryIdentity; recoveryId?: UUID;
+  version: 1; note: NoteDraft; parentPath?: string; childFolder: ForestRelativePath;
+  path: ForestRelativePath; markdown?: MarkdownAnchorPublication; capture?: string;
+  identity: FilesystemEntryIdentity; recoveryId?: UUID;
 };
-type BranchRecovery = { externalPath: ForestRelativePath; draftPath: ForestRelativePath };
-type PublicationResult = { status: "saved" | "selection-unavailable" } | { status: "conflict"; recovery: BranchRecovery };
 const stagedBody = (id: UUID) => `.meta/child-markdown-${id}.tmp`;
 function recoveryPath(plan: PublishPlan, recoveryId: UUID) {
   const name = posix.basename(plan.path).replace(/\.(?:md|markdown)$/i, "");
-  // A recovered update must also be visible when the Branch lives in a hidden child folder.
-  return inside(plan.expectedBodyDigest ? "" : folderOf(plan.path), name + ".recovered-" + recoveryId + ".md");
+  return inside(folderOf(plan.path), name + ".recovered-" + recoveryId + ".md");
 }
-class BranchBodyChanged extends Error {}
-type ChildFolderMove = { from: ForestRelativePath; to: ForestRelativePath; identity?: FilesystemEntryIdentity; revision?: DirectoryFingerprint };
+type ChildFolderMove = { from: ForestRelativePath; to: ForestRelativePath; identity: FilesystemEntryIdentity; revision?: DirectoryFingerprint };
 
 function validateFolder(path: unknown) {
   const folder = parseForestRelativePath(path);
@@ -109,7 +101,7 @@ export function childFolderMoves(value: unknown, from: ForestRelativePath, to: F
     const destination = validateFolder(item?.to);
     if (!equalPath(folderOf(source), folderOf(from)) || !equalPath(folderOf(destination), folderOf(to)) || equalPath(source, destination))
       throw new Error("Invalid pending child folder move");
-    const identity = item.identity === undefined ? undefined : parseFilesystemEntryIdentity(item.identity);
+    const identity = parseFilesystemEntryIdentity(item.identity);
     const revision = item.revision === undefined ? undefined : parseDirectoryFingerprint(item.revision);
     return { from: source, to: destination, identity, revision };
   });
@@ -120,7 +112,7 @@ export class ChildNotes {
   constructor(private files: ForestFiles, private storage: Pick<ForestRecords, "manifest" | "saveManifest">,
     private markdownAnchors: Pick<MarkdownAnchors, "publish" | "plan" | "refreshTags">, private readonly pendingMove: PendingMove) {}
 
-  private async assignedFolder(forest: ForestManifestV1, note: NoteRecordV1) {
+  private async assignedFolder(forest: ForestManifest, note: NoteDraft) {
     const { anchor } = note;
     const parent = noteParent(note);
     let parentPath: string | undefined;
@@ -166,7 +158,7 @@ export class ChildNotes {
     throw new Error("The child note folder is occupied");
   }
 
-  private async publish(plan: PublishPlan): Promise<PublicationResult> {
+  private async publish(plan: PublishPlan) {
     const current = await readChildNoteMetadata(this.files, plan.note.id);
     const parent = noteParent(plan.note);
     const recordedRecovery = plan.recoveryId && recoveryPath(plan, plan.recoveryId);
@@ -177,7 +169,6 @@ export class ChildNotes {
         current.parent.kind !== parent.kind || current.parent.id !== parent.id))) {
       throw new Error("The note identity is already assigned");
     }
-    if (plan.expectedBodyDigest && !current) throw new Error("The note was removed");
     const forest = await this.storage.manifest();
     const entry = forest.resources.find(item => item.resourceId === plan.note.id);
     if ((entry && (!current || entry.kind !== "markdown" || !matchesPath(entry.relativePath) || entry.deleted)) ||
@@ -195,29 +186,27 @@ export class ChildNotes {
     const bytes = Buffer.from(plan.note.body, "utf8");
     if (plan.markdown && !await this.markdownAnchors.publish(forest, plan.markdown)) {
       await this.retire(plan);
-      return { status: "selection-unavailable" };
+      return false;
     }
-    if (plan.childFolder) await this.files.directory(plan.childFolder);
+    await this.files.directory(plan.childFolder);
     const conflict = !!recordedRecovery || !await this.placeBody(plan, bytes);
     const draftPath = conflict ? await this.preserveDraft(plan, bytes, forest) : undefined;
     const recovery = draftPath && { externalPath: plan.path, draftPath };
-    const recoveredUpdate = !!recovery && plan.expectedBodyDigest !== undefined;
-    const path = draftPath && !recoveredUpdate ? draftPath : plan.path;
+    const path = draftPath ?? plan.path;
     if (path !== plan.path && plan.markdown?.anchor.linkId) {
       await this.markdownAnchors.refreshTags(forest, plan.markdown.anchor.source.resourceId,
         new Map([[plan.markdown.anchor.linkId, path]]));
     }
-    const external = recoveredUpdate ? await this.regularBody(plan.path) : undefined;
     const resource: ResourceRecord = {
       kind: "markdown", resourceId: plan.note.id, relativePath: path,
-      revision: recoveredUpdate ? (external ? document(external, "markdown").revision : current!.revision) : revision(plan.note.body),
-      parent, anchor: plan.note.anchor, title: recoveredUpdate ? current!.title : plan.note.title || undefined,
+      revision: revision(plan.note.body),
+      parent, anchor: plan.note.anchor, title: plan.note.title || undefined,
     };
     const record = { ...(current && JSON.parse(current.data.toString("utf8"))), ...resource, version: 1, note: true,
       ...(recovery && { recovery }) };
     if (current) await writeChanged(this.files, noteMetadataPath(plan.note.id), json(record));
     else await this.files.write(noteMetadataPath(plan.note.id), json(record), { createOnly: true });
-    if (plan.parentPath && plan.childFolder) {
+    if (plan.parentPath) {
       const data = await optionalRead(this.files, plan.parentPath);
       if (data) {
         const parentRecord = JSON.parse(data.toString("utf8"));
@@ -228,43 +217,18 @@ export class ChildNotes {
     else forest.resources.push(resource);
     await this.storage.saveManifest(forest);
     await this.retire(plan);
-    return recovery ? { status: "conflict", recovery } : { status: "saved" };
-  }
-
-  private async regularBody(path: ForestRelativePath) {
-    const entry = await this.files.statEntryIfPresent(path);
-    if (entry?.isFile() && entry.nlink === 1n) return optionalRead(this.files, path);
+    return true;
   }
 
   private async placeBody(plan: PublishPlan, bytes: Buffer) {
     const entry = await this.files.statEntryIfPresent(plan.path);
-    if (entry && (!entry.isFile() || (plan.identity ? filesystemEntryIdentity(entry) !== plan.identity : entry.nlink !== 1n))) return false;
-    if (plan.identity) {
-      const rawRevision = parseDocumentRevision("sha256:" + digest(bytes));
-      if (!await this.files.publishStagedFile(stagedBody(plan.note.id), plan.path, rawRevision, plan.identity)) return false;
-      return !!(await optionalRead(this.files, plan.path))?.equals(bytes);
-    }
-    const previous = await optionalRead(this.files, plan.path);
-    if (previous?.equals(bytes)) return true;
-    if (plan.expectedBodyDigest !== undefined) {
-      if (!previous || digest(previous) !== plan.expectedBodyDigest ||
-          document(previous, "markdown").encoding || !await this.files.documentMode(plan.path)) return false;
-      try {
-        await this.files.write(plan.path, bytes, { replaceDocument: true, beforeCommit: async () => {
-          const body = await this.regularBody(plan.path);
-          if (!body || digest(body) !== plan.expectedBodyDigest) throw new BranchBodyChanged();
-        } });
-      } catch (error) { if (error instanceof BranchBodyChanged) return false; throw error; }
-      return true;
-    }
-    // Journals from before staged publication can identify a completed write only by its bytes.
-    if (previous) return false;
-    try { await this.files.write(plan.path, bytes, { createOnly: true }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
-    return true;
+    if (entry && (!entry.isFile() || filesystemEntryIdentity(entry) !== plan.identity)) return false;
+    const rawRevision = parseDocumentRevision("sha256:" + digest(bytes));
+    if (!await this.files.publishStagedFile(stagedBody(plan.note.id), plan.path, rawRevision, plan.identity)) return false;
+    return !!(await optionalRead(this.files, plan.path))?.equals(bytes);
   }
 
-  private async preserveDraft(plan: PublishPlan, bytes: Buffer, forest: ForestManifestV1) {
+  private async preserveDraft(plan: PublishPlan, bytes: Buffer, forest: ForestManifest) {
     for (;;) {
       if (!plan.recoveryId) {
         plan.recoveryId = parseUuid(randomUUID());
@@ -285,11 +249,9 @@ export class ChildNotes {
   }
 
   private async retire(plan: PublishPlan) {
-    if (plan.identity) {
-      const stage = stagedBody(plan.note.id);
-      const entry = await this.files.statIfPresent(stage);
-      if (entry && filesystemEntryIdentity(entry) === plan.identity) await this.files.remove(stage, plan.identity);
-    }
+    const stage = stagedBody(plan.note.id);
+    const entry = await this.files.statIfPresent(stage);
+    if (entry && filesystemEntryIdentity(entry) === plan.identity) await this.files.remove(stage, plan.identity);
     await this.files.remove(pendingPath);
   }
 
@@ -299,9 +261,8 @@ export class ChildNotes {
     if (value?.version !== 1) throw new Error("Invalid pending child note");
     const note = records.note(value.note);
     const path = parseForestRelativePath(value.path);
-    const childFolder = value.expectedBodyDigest === undefined ? validateFolder(value.childFolder) : undefined;
-    if ((childFolder && !equalPath(folderOf(path), childFolder)) || !/\.(md|markdown)$/i.test(path) ||
-        (value.expectedBodyDigest !== undefined && !/^[a-f\d]{64}$/.test(value.expectedBodyDigest))) {
+    const childFolder = validateFolder(value.childFolder);
+    if (!equalPath(folderOf(path), childFolder) || !/\.(md|markdown)$/i.test(path)) {
       throw new Error("Invalid pending note path");
     }
     const parent = noteParent(note);
@@ -313,18 +274,13 @@ export class ChildNotes {
         markdown.destination !== noteMetadataPath(note.id) || typeof markdown.text !== "string")) {
       throw new Error("Invalid pending Markdown Anchor transaction");
     }
-    const identity = value.identity === undefined ? undefined : parseFilesystemEntryIdentity(value.identity);
-    if (identity && value.expectedBodyDigest !== undefined) throw new Error("Invalid staged Branch update");
+    const identity = parseFilesystemEntryIdentity(value.identity);
     const recoveryId = value.recoveryId === undefined ? undefined : parseUuid(value.recoveryId);
-    await this.publish({ version: 1, note, path, childFolder, parentPath: value.parentPath, expectedBodyDigest: value.expectedBodyDigest,
+    await this.publish({ version: 1, note, path, childFolder, parentPath: value.parentPath,
       markdown, capture: value.capture, identity, recoveryId });
   }
 
-  create(note: NoteRecordV1, capture?: Uint8Array) {
-    return this.createDocument(note, "new", capture);
-  }
-
-  private async createDocument(note: NoteRecordV1, origin: "new" | "legacy", capture?: Uint8Array) {
+  async create(note: NoteDraft, capture?: Uint8Array) {
     if (!note.body.trim() && !note.title?.trim()) throw new Error("Enter a note body");
     const forest = await this.storage.manifest();
     if (noteParent(note).id === note.id || forest.resources.some(item => item.resourceId === note.id) ||
@@ -338,55 +294,36 @@ export class ChildNotes {
       const path = inside(folder.path, name + suffix + ".md");
       this.pendingMove.assertAvailable(path);
       if (await occupied(this.files, path) || forest.resources.some(item => !item.deleted && equalPath(item.relativePath, path))) continue;
-      const markdown = origin === "new" && note.anchor?.kind === "markdown-text"
+      const markdown = note.anchor?.kind === "markdown-text"
         ? await this.markdownAnchors.plan(note.anchor, noteMetadataPath(note.id), path) : undefined;
       if (markdown) note = { ...note, anchor: markdown.anchor };
-      const plan: PublishPlan = { version: 1, note, path, childFolder: folder.path, parentPath: folder.parentPath, markdown, capture: capture && Buffer.from(capture).toString("base64") };
       const stage = stagedBody(note.id);
       await this.files.write(stage, note.body);
-      plan.identity = filesystemEntryIdentity(await this.files.stat(stage));
+      const plan: PublishPlan = { version: 1, note, path, childFolder: folder.path, parentPath: folder.parentPath, markdown,
+        capture: capture && Buffer.from(capture).toString("base64"), identity: filesystemEntryIdentity(await this.files.stat(stage)) };
       try { await stageJournal(this.files, pendingPath, plan); }
       catch (error) { await this.files.remove(stage, plan.identity); throw error; }
-      const result = await this.publish(plan);
-      if (result.status === "selection-unavailable") throw new MarkdownCursorUnavailable("The Markdown document changed. Place the cursor again.");
+      if (!await this.publish(plan)) throw new MarkdownCursorUnavailable("The Markdown document changed. Place the cursor again.");
       return;
     }
     throw new Error("The note filename is occupied");
   }
 
-  async update(id: string, title: string, body: string) {
-    const metadata = await readChildNoteMetadata(this.files, id);
-    if (!metadata || metadata.deleted) throw new Error("Unknown or deleted note");
-    this.pendingMove.assertAvailable(metadata.path);
-    const previous = await this.files.read(metadata.path);
-    await assertEditableMarkdown(this.files, metadata.path, previous);
-    const note = records.note({ version: 1, id, anchor: metadata.anchor, parent: metadata.parent, title: title.trim() || undefined,
-      body: markdownReplacement(previous, body) });
-    const plan: PublishPlan = { version: 1, note, path: metadata.path, expectedBodyDigest: digest(previous) };
-    await stageJournal(this.files, pendingPath, plan);
-    const result = await this.publish(plan);
-    if (result.status === "conflict") throw new Error(`The Markdown Document changed. Your edit was saved in ${result.recovery.draftPath}.`);
-    return this.read(id);
-  }
-
   async read(id: string): Promise<NoteRecordV1> {
     const metadata = await readChildNoteMetadata(this.files, id);
-    if (metadata) return this.readPublished(id, metadata);
-    const legacy = records.note(JSON.parse((await this.files.read(notePath(id))).toString("utf8")));
-    if (legacy.id !== id) throw new Error("Note metadata ID differs from its filename");
-    return legacy;
+    if (!metadata) throw Object.assign(new Error("Unknown note"), { code: "ENOENT" });
+    return this.readPublished(id, metadata);
   }
 
   private async readPublished(id: string, metadata: NonNullable<Awaited<ReturnType<typeof readChildNoteMetadata>>>) {
     if (metadata.deleted) throw Object.assign(new Error("Unknown or deleted note"), { code: "ENOENT" });
     this.pendingMove.assertAvailable(metadata.path);
     const body = (await this.files.read(metadata.path)).toString("utf8");
-    const relationship = metadata.anchor ? { anchor: metadata.anchor } : { parent: metadata.parent };
-    return records.note({ version: 1, id, ...relationship, relativePath: metadata.path, body,
-      ...(metadata.title ? { title: metadata.title } : {}) });
+    return { version: 1 as const, id: parseUuid(id), parent: metadata.parent, anchor: metadata.anchor,
+      relativePath: metadata.path, body, ...(metadata.title ? { title: metadata.title } : {}) };
   }
 
-  async list(forest: ForestManifestV1, warnings: string[]) {
+  async list(forest: ForestManifest, warnings: string[]) {
     const notes: NoteRecordV1[] = [];
     for (const file of forest.resources) {
       if (file.kind !== "markdown" || file.deleted) continue;
@@ -399,44 +336,10 @@ export class ChildNotes {
         if (metadata.recovery) warnings.push(`Conflicting Markdown changes were preserved in ${metadata.recovery.externalPath} and ${metadata.recovery.draftPath}.`);
       } catch { warnings.push(`Unable to read ${file.relativePath}`); }
     }
-    for (const file of await this.files.entries(legacyNotesDirectory)) {
-      if (!file.name.endsWith(".json")) continue;
-      try {
-        const id = parseUuid(file.name.slice(0, -5));
-        if (!forest.resources.some(resource => resource.resourceId === id)) notes.push(await this.read(id));
-      } catch { warnings.push(`Unable to read ${legacyNotesDirectory}/${file.name}`); }
-    }
     return notes;
   }
 
-  async migrate() {
-    for (const file of (await this.files.entries(legacyNotesDirectory)).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (!file.name.endsWith(".json")) continue;
-      let note;
-      let source;
-      try {
-        const id = parseUuid(file.name.slice(0, -5));
-        source = notePath(id);
-        note = records.note(JSON.parse((await this.files.read(source)).toString("utf8")));
-        if (note.id !== id || !note.body.trim()) continue;
-      } catch { continue; }
-      const migrated = await readChildNoteMetadata(this.files, note.id);
-      if (!migrated) {
-        // Preserve existing tag identities and historical excerpts verbatim.
-        // A migration must never insert a guessed tag into the Parent document.
-        await this.createDocument(note, "legacy");
-      }
-      await this.files.directory(backupDirectory);
-      const backup = `${backupDirectory}/${note.id}.json`;
-      const original = await this.files.read(source);
-      const saved = await optionalRead(this.files, backup);
-      if (saved && !saved.equals(original)) throw new Error("Legacy note backup is occupied");
-      if (!saved) await this.files.write(backup, original, { createOnly: true });
-      await this.files.remove(source);
-    }
-  }
-
-  private async fileParents(forest: ForestManifestV1, includeManaged = false) {
+  private async fileParents(forest: ForestManifest, includeManaged = false) {
     const parents = forest.resources.filter(resource => !resource.deleted).map(resource => ({
       id: resource.resourceId,
       path: resource.relativePath,
@@ -454,7 +357,7 @@ export class ChildNotes {
     return parents;
   }
 
-  async planFolderMoves(forest: ForestManifestV1, from: ForestRelativePath, to: ForestRelativePath, kind: "file" | "folder") {
+  async planFolderMoves(forest: ForestManifest, from: ForestRelativePath, to: ForestRelativePath, kind: "file" | "folder") {
     const moves: ChildFolderMove[] = [];
     if (kind === "folder" || equalPath(folderOf(from), folderOf(to))) return moves;
     for (const parent of await this.fileParents(forest)) {
@@ -488,7 +391,7 @@ export class ChildNotes {
     return moves.reduce((name, move) => movedPath(name, move.from, move.to), path);
   }
 
-  async refreshAfterMove(forest: ForestManifestV1, redirectParents: Set<string>, relocate: (path: ForestRelativePath) => ForestRelativePath,
+  async refreshAfterMove(forest: ForestManifest, redirectParents: Set<string>, relocate: (path: ForestRelativePath) => ForestRelativePath,
     resolve: Parameters<typeof refreshAnchorPath>[1], lostFolders: readonly ForestRelativePath[] = []) {
     const resources = new Map(forest.resources.map(resource => [resource.resourceId, resource]));
     const links = new Map<string, Map<string, string>>();

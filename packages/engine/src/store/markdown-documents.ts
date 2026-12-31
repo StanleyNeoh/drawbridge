@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ImageOcrOutput } from "../research/tools/ocr-to-markdown";
 import {
   parseDocumentRevision, parseForestNodeRef, parseForestRelativePath, parseResourceRef, parseUuid, referenceAt,
-  type ChatAttemptV1, type ChatMessage, type ConversationMarkdownEdit, type DocumentRevision, type ForestManifestV1,
+  type ChatAttemptV1, type ChatMessage, type ConversationMarkdownEdit, type DocumentRevision, type ForestManifest,
   type ResourceRecord, type ResourceRef, type UUID,
 } from "../shared/forest-contracts";
 import { parseImageSource } from "../shared/image-records";
@@ -27,7 +27,7 @@ export type MarkdownOutput = {
   conversationTitle?: string;
   extraction?: { path: ResourceRef["relativePath"]; source: ExtractionSource; edit: ConversationMarkdownEdit };
 };
-type PreparedMarkdown = { version: 1; file: ResourceRecord; content: string; identity?: FilesystemEntryIdentity };
+type PreparedMarkdown = { version: 1; file: ResourceRecord; content: string; identity: FilesystemEntryIdentity };
 type ExtractionSource = ResourceRef & { revision: DocumentRevision };
 type StandaloneMarkdown = PreparedMarkdown & { source?: ExtractionSource };
 type MarkdownPublication = PreparedMarkdown & { chatId: UUID; attemptId: UUID; answer: ChatMessage;
@@ -55,7 +55,7 @@ export class MarkdownDocuments {
     if (stored === undefined) return;
     if (!stored?.file) throw new Error("Invalid pending Markdown file");
     const revision = parseDocumentRevision(stored.file.revision);
-    const identity = stored.identity === undefined ? undefined : parseFilesystemEntryIdentity(stored.identity);
+    const identity = parseFilesystemEntryIdentity(stored.identity);
     return { ...stored, file: { ...stored.file, revision }, identity };
   }
 
@@ -170,7 +170,7 @@ export class MarkdownDocuments {
     return file;
   }
 
-  private async verifyExtraction(forest: ForestManifestV1, input: ExtractionSource, signal?: AbortSignal) {
+  private async verifyExtraction(forest: ForestManifest, input: ExtractionSource, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const source = parseResourceRef(input);
     this.pendingMove.assertAvailable(source.relativePath);
@@ -183,7 +183,7 @@ export class MarkdownDocuments {
     signal?.throwIfAborted();
   }
 
-  private newMarkdown(forest: ForestManifestV1, path: string, text: string): ResourceRecord {
+  private newMarkdown(forest: ForestManifest, path: string, text: string): ResourceRecord {
     const relativePath = parseForestRelativePath(path);
     if (!/\.(md|markdown)$/i.test(path) || typeof text !== "string") throw new Error("Expected a Markdown filename and text");
     this.pendingMove.assertAvailable(relativePath);
@@ -228,7 +228,7 @@ export class MarkdownDocuments {
     await this.commitAttempt(plan, true, true);
   }
 
-  private async availableMarkdownPath(forest: ForestManifestV1, title: string) {
+  private async availableMarkdownPath(forest: ForestManifest, title: string) {
     const name = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim()
       .replace(/\.(md|markdown)$/i, "").slice(0, 100).replace(/[. ]+$/, "");
     let stem = name || "Untitled";
@@ -287,7 +287,7 @@ export class MarkdownDocuments {
       title: plan.output.title });
     await this.storage.saveManifest(forest);
     await this.storage.saveChat(chat);
-    if (refreshSummaries) await this.index.updated(forest, chat);
+    if (refreshSummaries) await this.index.updated(chat);
     await this.files.remove(markdownFileJournal);
   }
 
@@ -299,7 +299,7 @@ export class MarkdownDocuments {
     return reference;
   }
 
-  private publishedRecord(forest: ForestManifestV1, reference: ResourceRef) {
+  private publishedRecord(forest: ForestManifest, reference: ResourceRef) {
     const existing = forest.resources.find(file => file.resourceId === reference.resourceId);
     if (existing && (existing.relativePath !== reference.relativePath || existing.kind !== reference.kind)) {
       throw new Error("The pending Markdown file location changed");
@@ -307,7 +307,7 @@ export class MarkdownDocuments {
     return existing;
   }
 
-  private async stageFile<T extends PreparedMarkdown>(journal: string, plan: T) {
+  private async stageFile<T extends Omit<PreparedMarkdown, "identity">>(journal: string, plan: T) {
     const name = stagedPath(plan.file.resourceId);
     await this.files.write(name, plan.content);
     const identity = filesystemEntryIdentity(await this.files.stat(name));
@@ -321,17 +321,8 @@ export class MarkdownDocuments {
   }
 
   private async placeFile(plan: PreparedMarkdown, beforeCommit?: () => Promise<void>): Promise<Placement> {
-    const { file: { relativePath, resourceId, revision }, identity } = plan;
+    const { file: { relativePath, resourceId }, identity } = plan;
     const bytes = Buffer.from(plan.content);
-    if (identity === undefined) {
-      // Older Attempt journals identify their publication by the saved bytes.
-      try { return (await this.files.read(relativePath)).equals(bytes) ? { revision } : {}; }
-      catch (error) { if (!missing(error)) throw error; }
-      try { await this.files.write(relativePath, bytes, { createOnly: true }); }
-      catch (error) { if (!await this.files.exists(relativePath)) return { error }; throw error; }
-      return { revision };
-    }
-
     const stage = stagedPath(resourceId);
     const rawRevision = parseDocumentRevision("sha256:" + createHash("sha256").update(bytes).digest("hex"));
     try {
@@ -348,12 +339,10 @@ export class MarkdownDocuments {
     return { revision: document(current, "markdown").revision };
   }
 
-  private async abandonFile(journal: string, plan: PreparedMarkdown, forest: ForestManifestV1, existing?: ResourceRecord) {
+  private async abandonFile(journal: string, plan: PreparedMarkdown, forest: ForestManifest, existing?: ResourceRecord) {
     const stage = stagedPath(plan.file.resourceId);
-    if (plan.identity !== undefined) {
-      const entry = await this.files.statIfPresent(stage);
-      if (entry && filesystemEntryIdentity(entry) === plan.identity) await this.files.remove(stage, plan.identity);
-    }
+    const entry = await this.files.statIfPresent(stage);
+    if (entry && filesystemEntryIdentity(entry) === plan.identity) await this.files.remove(stage, plan.identity);
     if (existing && !existing.deleted) {
       existing.deleted = true;
       await this.storage.saveManifest(forest);

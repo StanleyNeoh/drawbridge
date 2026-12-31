@@ -1,5 +1,6 @@
+import locations from "../../configs/workspace-locations.json" with { type: "json" };
 import { expect, test } from "bun:test";
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -19,33 +20,35 @@ const { createForestSession } = require("../../src/host/services/forest-session.
 
 type ExampleSnapshot = Awaited<ReturnType<ForestStore["explorerSnapshot"]>> & { directory: string; sessionId: string };
 
-async function setupExample({ packaged = false, bundled = false } = {}) {
+async function setupExample({ bundled = false } = {}) {
   const profile = await realpath(await mkdtemp(join(tmpdir(), "drawbridge-example-")));
-  const appRoot = bundled ? resolve(import.meta.dir, "../..") : join(profile, "app");
-  const seed = join(appRoot, packaged ? "examples" : "data/samples/forests", "reading-research");
+  const appRoot = join(profile, "app");
+  if (bundled) for (const { source, destination } of Object.values(locations.examples)) {
+    await cp(resolve(import.meta.dir, "../..", source), join(appRoot, destination), { recursive: true });
+  }
+  const seed = join(appRoot, locations.examples["reading-research"].destination);
   const target = join(profile, "examples", "reading-research");
-  const legacy = join(profile, "Example forest");
   const sessions: ReturnType<typeof createForestSession>[] = [];
   const createSession = () => {
     const session = createForestSession({ profile, ForestStore, ConversationJobs, ForestDiscovery, WebResearchJobs, WebResearchRecords,
-      model: { provider: new MockModel(0), webResearch: () => ({}) }, history: { recover: async () => {} }, onSwitch() {} });
+      model: { provider: new MockModel(0), webResearch: () => ({}) }, history: { binaryCapture: () => false }, onSwitch() {} });
     sessions.push(session);
     return session;
   };
   const session = createSession();
-  const handlers = new Map<string, (sample?: "reading-research") => Promise<ExampleSnapshot>>();
+  const handlers = new Map<string, (sample: keyof typeof locations.examples) => Promise<ExampleSnapshot>>();
   registerForestSessionHandlers({ handle: (name: string, fn: () => Promise<ExampleSnapshot>) => handlers.set(name, fn),
-    bound: () => {}, session, profile, packaged, appRoot });
-  const openEcology = handlers.get("example")!;
-  return { seed, target, legacy, session, createSession, openEcology, open: () => openEcology("reading-research"), async cleanup() {
+    bound: () => {}, session, profile, appRoot });
+  const open = handlers.get("example")!;
+  return { seed, target, session, createSession, openEcology: () => open("forest-ecology"), open: () => open("reading-research"), async cleanup() {
     await Promise.all(sessions.map(session => session.shutdown()));
     await rm(profile, { recursive: true, force: true });
   } };
 }
 
-test.each(["target", "legacy"] as const)("Open example leaves a locked Forest at the %s location untouched", async location => {
+test("Open example leaves a locked Forest untouched", async () => {
   const example = await setupExample();
-  const folder = example[location];
+  const folder = example.target;
   try {
     await mkdir(example.seed, { recursive: true });
     await writeFile(join(example.seed, "guide.md"), "starting guide");
@@ -144,35 +147,13 @@ test("Opening the tour example respects the lock and never overlays existing res
 });
 
 test("Open example uses the packaged seeds in a packaged app", async () => {
-  const example = await setupExample({ packaged: true });
+  const example = await setupExample();
   try {
     await mkdir(example.seed, { recursive: true });
     await writeFile(join(example.seed, "guide.md"), "packaged guide");
     const result = await example.open();
     expect(result.directory).toBe(example.target);
     expect(await readFile(join(example.target, "guide.md"), "utf8")).toBe("packaged guide");
-  } finally {
-    await example.cleanup();
-  }
-});
-
-test("Open example uses the older Forest in place until the current location exists", async () => {
-  const example = await setupExample();
-  try {
-    await mkdir(example.seed, { recursive: true });
-    await writeFile(join(example.seed, "guide.md"), "starting guide");
-    await mkdir(example.legacy);
-    await writeFile(join(example.legacy, "guide.md"), "older edits");
-
-    expect((await example.open()).directory).toBe(example.legacy);
-    expect(await readFile(join(example.legacy, "guide.md"), "utf8")).toBe("older edits");
-    await expect(access(example.target)).rejects.toHaveProperty("code", "ENOENT");
-
-    await mkdir(example.target, { recursive: true });
-    await writeFile(join(example.target, "guide.md"), "current edits");
-    expect((await example.open()).directory).toBe(example.target);
-    expect(await readFile(join(example.target, "guide.md"), "utf8")).toBe("current edits");
-    expect(await readFile(join(example.legacy, "guide.md"), "utf8")).toBe("older edits");
   } finally {
     await example.cleanup();
   }

@@ -1,9 +1,9 @@
-import { parseDocumentRevision, parseForestNodeRef, parseResourceRef, parseUuid, type ForestManifestV1, type ResourceRecord } from "../shared/forest-contracts";
+import { requireSupportedManifest } from "../shared/forest-format";
+import { parseDocumentRevision, parseForestNodeRef, parseResourceRef, parseUuid, type ForestManifest, type ResourceRecord } from "../shared/forest-contracts";
 import { backupPathFor, ForestFiles, missing } from "./files";
 import { json, readJson } from "./forest-writes";
 import { anchor, checkPdfSourceContext, manifest } from "./records";
 
-export const storageVersion = 2;
 export const resourceKinds = ["pdf", "markdown"] as const;
 export const resourceDirectory = (kind: ResourceRecord["kind"]) => `.meta/${kind}`;
 export const resourceMetadataPath = (kind: ResourceRecord["kind"], id: string) => `${resourceDirectory(kind)}/${parseUuid(id)}.json`;
@@ -45,7 +45,7 @@ export async function readResourceMetadata(files: ForestFiles, kind: ResourceRec
 }
 
 function resourceEntry(entry: unknown) {
-  if (!entry || typeof entry !== "object" || !("kind" in entry) || !("resourceId" in entry)
+  if (!entry || typeof entry !== "object" || Object.keys(entry).length !== 2 || !("kind" in entry) || !("resourceId" in entry)
     || (entry.kind !== "pdf" && entry.kind !== "markdown")) throw new Error("Invalid forest resource reference");
   return { kind: entry.kind, resourceId: parseUuid(entry.resourceId) } as const;
 }
@@ -53,8 +53,7 @@ function resourceEntry(entry: unknown) {
 // An edit changes a single authoritative record. Validate membership in the index
 // without resolving every unrelated record or rewriting the unchanged index.
 export async function indexedResource(files: ForestFiles, value: unknown, id: ResourceRecord["resourceId"]) {
-  if (!value || typeof value !== "object" || !("version" in value) || value.version !== storageVersion)
-    return manifest(value).record.resources.find(file => file.resourceId === id);
+  requireSupportedManifest(value);
   if (!("resources" in value) || !Array.isArray(value.resources)) throw new Error("Invalid forest resource index");
   const matches = value.resources.map(resourceEntry).filter(file => file.resourceId === id);
   if (matches.length > 1) throw new Error("Duplicate Forest Node ID");
@@ -73,7 +72,7 @@ async function loadRecord(files: ForestFiles, { kind, resourceId: id }: ReturnTy
     if (bytes) {
       try { record = JSON.parse(bytes.toString("utf8")); }
       catch (error) { if (!recover) throw error; }
-      if (record && typeof record.version === "number" && record.version > 1)
+      if (record && typeof record === "object" && "version" in record && record.version !== 1)
         throw new Error("Unsupported Forest Node version. Use its matching application version.");
     }
     let resource;
@@ -108,9 +107,7 @@ export async function writeChanged(files: ForestFiles, path: string, data: strin
 }
 
 export async function readStorageManifest(files: ForestFiles, value: unknown, recover?: (warning: string) => void) {
-  if (!value || typeof value !== "object" || !("version" in value) || value.version !== storageVersion) {
-    return { ...manifest(value), needsStorageUpgrade: true };
-  }
+  requireSupportedManifest(value);
   if (!("resources" in value) || !Array.isArray(value.resources)) throw new Error("Invalid forest resource index");
   const entries = value.resources.map(resourceEntry);
   const resources: ResourceRecord[] = [];
@@ -121,7 +118,7 @@ export async function readStorageManifest(files: ForestFiles, value: unknown, re
       resources.push(result.value);
     }
   }
-  return { ...manifest({ ...value, version: 1, resources }), needsStorageUpgrade: false };
+  return manifest({ ...value, resources });
 }
 
 export async function writeResourceMetadata(files: ForestFiles, resource: ResourceRecord, detachManagedMarkdown = false) {
@@ -142,12 +139,12 @@ export async function writeResourceMetadata(files: ForestFiles, resource: Resour
   await writeChanged(files, backupPath(resource.kind, resource.resourceId), data);
 }
 
-export async function writeStorageManifest(files: ForestFiles, forest: ForestManifestV1) {
+export async function writeStorageManifest(files: ForestFiles, forest: ForestManifest) {
   await Promise.all(resourceKinds.map(kind => files.directory(resourceDirectory(kind))));
   for (let first = 0; first < forest.resources.length; first += 8) {
     const writes = await Promise.allSettled(forest.resources.slice(first, first + 8).map(resource => writeResourceMetadata(files, resource)));
     for (const write of writes) if (write.status === "rejected") throw write.reason;
   }
   const resources = forest.resources.map(({ resourceId, kind }) => ({ resourceId, kind }));
-  return json({ ...forest, version: storageVersion, resources });
+  return json({ ...forest, resources });
 }

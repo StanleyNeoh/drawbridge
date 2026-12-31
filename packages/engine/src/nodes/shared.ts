@@ -7,12 +7,12 @@ import type { ToolName } from "../shared/tool-contracts";
 
 export { conversationContextLabels, isConversationContextMode } from "./conversation/definition";
 
-export type { ConversationContextMode, ConversationSourceContext, EffectiveSourceContext, NodeKind, NodeSourceContext, PdfAnchorContext, PdfPageRange,
+export type { ConversationContextMode, ConversationSourceContext, EffectiveSourceContext, NodeKind, NodeSourceContext, PdfAnchorContext,
   ToolPreferences } from "./types";
 
 export const nodeDefinitions = { chat: conversation, markdown, pdf, image } satisfies Record<NodeKind, NodeDefinition>;
 
-// Existing forests have no preferences. Each supported tool is available by default.
+// Supported tools are enabled unless disabled for this Node kind.
 export function enabledTools(kind: NodeKind, preferences?: ToolPreferences) {
   return nodeDefinitions[kind].tools.filter(name => preferences?.[kind]?.[name] !== false);
 }
@@ -30,8 +30,7 @@ export function validateToolPreferences(value: unknown): asserts value is ToolPr
   for (const [kind, tools] of Object.entries(value)) {
     if (!isNodeKind(kind) || !tools || typeof tools !== "object" || Array.isArray(tools)) throw new Error("Invalid tool preferences");
     for (const [name, enabled] of Object.entries(tools)) {
-      const legacyExpansion = kind !== "image" && name === "expand_source_context";
-      if ((!legacyExpansion && !supportsTool(kind, name)) || typeof enabled !== "boolean") throw new Error("Invalid tool preference");
+      if (!supportsTool(kind, name) || typeof enabled !== "boolean") throw new Error("Invalid tool preference");
     }
   }
 }

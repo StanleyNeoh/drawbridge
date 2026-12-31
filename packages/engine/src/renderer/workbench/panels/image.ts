@@ -14,16 +14,12 @@ export function createForestImagePanel(initial: ImageRecord, host: Pick<ForestWo
   let file = initial;
   const lifetime = new AbortController();
   async function captureImage(region: ImageRegion, capture: Blob, revision: ImageRegionAnchorV1["revision"]) {
-    if (!host.saveRegion) throw new Error("Image storage is unavailable.");
     const anchor = createImageRegionAnchor(file, region, revision);
     await host.saveRegion(anchor.screenshotId, new Uint8Array(await capture.arrayBuffer()), anchor);
     return anchor;
   }
 
-  const view = createImagePanel(initial, () => {
-    if (!host.readImage) return Promise.reject(new Error("Image storage is unavailable."));
-    return host.readImage(id);
-  }, {
+  const view = createImagePanel(initial, () => host.readImage(id), {
     signal: lifetime.signal,
     ask: () => actions.ask(id),
     canUseParentAnchor: () => actions.canUseParentAnchor(id),

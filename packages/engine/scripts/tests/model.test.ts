@@ -262,8 +262,8 @@ test("traffic bounds all captured bodies without truncating consumed responses",
   expect((await history.read(stalled.id))?.response?.partial).toBe(true);
 });
 
-test("traffic upgrades split histories from the latest record even if its summary is missing or stale", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-traffic-upgrade-"));
+test("traffic ignores split histories without altering them", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drawbridge-traffic-format-"));
   const directory = path.join(dir, "provider-traffic");
   try {
     mkdirSync(directory);
@@ -273,12 +273,9 @@ test("traffic upgrades split histories from the latest record even if its summar
         hasResponse: true, status: "completed", response: { headers: {}, body: { kind: "text", text: "payload" } } }));
     }
     writeFileSync(path.join(directory, "one.summary.json"), JSON.stringify({ id: "one", startedAt: 2, status: "running", hasResponse: false }));
-    const expected = ["one", "two"].map(id => ({ id, status: "completed", hasResponse: true }));
-    expect(await history.list()).toMatchObject(expected);
-    expect(readdirSync(directory).sort()).toEqual(["one.call.json", "two.call.json"]);
-    const restarted = new ModelCallHistory(undefined, dir);
-    expect(await restarted.list()).toMatchObject(expected);
-    expect(await restarted.read("one")).toMatchObject({ response: { body: { kind: "text", text: "payload" } } });
+    expect(await history.list()).toEqual([]);
+    expect(await history.read("one")).toBeUndefined();
+    expect(readdirSync(directory).sort()).toEqual(["one.record.json", "one.summary.json", "two.record.json"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -400,6 +397,7 @@ test("live transport restricts destinations, separates credentials, and validate
     await settings.configure("deepseek-flash", "synthetic-test-key");
     expect(readFileSync(path.join(dir, "provider.json"), "utf8")).not.toContain("synthetic-test-key");
     const request: ChatProviderRequest = { messages: [{ role: "user", text: "What shape?" }],
+      research: { kind: "pdf", source: { kind: "pdf", mode: "all-pages" }, tools: ["request_anchor_context", "create_markdown_file"] },
       evidence: [{ kind: "text", id: "public-1", text: "A circular disk." }] };
     const signal = new AbortController().signal;
     const snapshots: ChatRequestSnapshot[] = [];
@@ -407,7 +405,7 @@ test("live transport restricts destinations, separates credentials, and validate
     const reply = await settings.provider.answer(request, signal, inspect);
     expect(wireBody.response_format).toEqual({ type: "json_object" });
     expect(wireBody.messages).toMatchObject([
-      { role: "system", content: expect.stringContaining('"expand_source_context"') },
+      { role: "system", content: expect.stringContaining('"request_anchor_context"') },
       { role: "user" },
       { role: "user" },
     ]);
@@ -428,7 +426,7 @@ test("live transport restricts destinations, separates credentials, and validate
       JSON.stringify({ ...output, toolCalls: [{ name: "open_file" }] }),
       JSON.stringify({ answerMarkdown: "", localCitations: [], toolCalls: [{ name: "search_forest", query: "rainfall" }] }),
       JSON.stringify({ ...output, localCitations: [{ answerQuote: "round", evidence: [{ sourceId: "public-1", quote: "" }] }] }),
-      JSON.stringify({ ...output, toolCalls: [{ name: "expand_source_context", sourceId: "public-1", range: { unit: "line", from: 1, to: 2 } }] }),
+      JSON.stringify({ ...output, toolCalls: [{ name: "request_anchor_context", range: { from: 1, to: 2 } }] }),
     ]) {
       writingReply = bad;
       expect(await settings.provider.answer(request, signal)).toEqual(failure);
@@ -438,7 +436,7 @@ test("live transport restricts destinations, separates credentials, and validate
     expect(await settings.provider.answer(request, signal)).toEqual(failure);
     finish = "stop";
     const expansion = { answerMarkdown: "", localCitations: [], toolCalls: [
-      { name: "expand_source_context", sourceId: "public-1", range: { unit: "line", from: 1, to: 2 } },
+      { name: "request_anchor_context", range: { from: 1, to: 2 } },
     ] };
     writingReply = JSON.stringify(expansion);
     expect(await settings.provider.answer(request, signal)).toMatchObject({ status: "completed", answer: { research: expansion } });
@@ -571,7 +569,7 @@ test("both configured models use their supported hosted web endpoint and native 
   const annotation = { type: "url_citation", url: article, start_index: 2, end_index: 6 };
   const metadata = { localCitations: [{ answerQuote: "Test", evidence: [{ sourceId: "source-1", quote: "source text" }] }], toolCalls: [] };
   const firstRequest: Omit<ResearchResponse, "answerMarkdown"> = {
-    localCitations: [], toolCalls: [{ name: "expand_source_context", sourceId: "source-1", range: { unit: "line", from: 5, to: 7 } }],
+    localCitations: [], toolCalls: [{ name: "request_anchor_context", range: { from: 5, to: 7 } }],
   };
   const block = (payload: unknown) => "\n<drawbridge>\n" + JSON.stringify(payload) + "\n</drawbridge>";
   const expansion = block(firstRequest).trimStart();
@@ -621,6 +619,7 @@ test("both configured models use their supported hosted web endpoint and native 
     for (const model of ["deepseek-flash", "deepseek-v4-pro"]) {
       await settings.configure(model, "test");
       const request: ChatProviderRequest = { messages: [{ role: "user", text: "Find an article." }],
+        research: { kind: "pdf", source: { kind: "pdf", mode: "all-pages" }, tools: ["request_anchor_context", "create_markdown_file"] },
         evidence: [{ id: "source-1", kind: "text", text: "source text" }] };
       const signal = new AbortController().signal;
       const snapshots: ChatRequestSnapshot[] = [];

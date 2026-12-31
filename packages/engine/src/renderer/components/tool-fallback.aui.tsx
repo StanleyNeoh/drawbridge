@@ -32,7 +32,7 @@ import {
   type ToolCallMessagePartStatus,
   type ToolCallMessagePartComponent,
 } from "@assistant-ui/react";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 import {
   CollapsibleRoot as Collapsible,
   CollapsibleContent,

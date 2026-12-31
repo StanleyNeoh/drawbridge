@@ -30,7 +30,6 @@ export function registerForestNodeHandlers({ bound }: Pick<ForestOperations, "bo
   });
   bound("create-markdown-branch", (current, draft) => current.store.createMarkdownBranch(draft));
   bound("update-chat", (current, ...args) => current.store.updateChatDetails(...args));
-  bound("update-note", (current, ...args) => current.store.updateNote(...args));
   bound("plan-deletion", (current, anchor) => current.store.planDeletion(anchor));
   bound("confirm-deletion", (current, ...args) => current.store.confirmDeletion(...args));
 }

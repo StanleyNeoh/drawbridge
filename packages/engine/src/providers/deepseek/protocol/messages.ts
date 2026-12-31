@@ -4,7 +4,7 @@ import { type ChatProviderAnswer, type ChatProviderRequest, type ProviderReply }
 import { jsonDiagnosticFragments, jsonFragments, jsonStringContentOffset, type JsonObjectFragment } from "../../../shared/text-fragments";
 import { parseResearchResponse, researchFollowUp, researchInstructions, researchTools } from "../../../research/prompts/research-reply";
 import { exchangeChat, latestReminder, type ChatTransport } from "./chat-exchange";
-import { serverEvents } from "./sse";
+import { serverEvents } from "../../chat/sse";
 import { flashSearchTools, messagesResearchAnswer } from "./web";
 import { contextImageLabel } from "./image-context";
 

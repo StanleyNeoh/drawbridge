@@ -5,7 +5,6 @@ export type NodeKind = "chat" | "markdown" | "pdf" | "image";
 
 export type ToolPreferences = Partial<Record<NodeKind, Partial<Record<ToolName, boolean>>>>;
 
-export type PdfPageRange = { kind: "pdf"; from: number; to: number };
 export type PdfAnchorContext =
   | { kind: "pdf"; mode: "all-pages" }
   | { kind: "pdf"; mode: "page-window"; before: number; after: number };

@@ -141,8 +141,8 @@ export async function readUserImage(files: ForestFiles, id: string, pendingMove:
   return { record, bytes: new Uint8Array(bytes), mediaType };
 }
 
-export async function imageResources(files: ForestFiles, { availableOnly = false } = {}) {
-  return (await userRecords(files, [])).filter(record => !record.deleted && (!availableOnly || record.available !== false))
+export async function imageResources(files: ForestFiles) {
+  return (await userRecords(files, [])).filter(record => !record.deleted)
     .map(({ id, relativePath, revision }) => ({ kind: "image" as const, resourceId: id, relativePath, revision }));
 }
 
@@ -175,18 +175,18 @@ export async function captureMoveImages(files: ForestFiles, from: ForestRelative
 }
 
 export async function relocateUserImages(files: ForestFiles, from: ForestRelativePath, to: ForestRelativePath,
-  staged?: MoveImageEvidence[]) {
+  staged: MoveImageEvidence[] | "restore-selection") {
   const images = (await userRecords(files)).filter(record => !record.deleted);
   const byPath = imagesByPath(images);
-  // A partly published legacy move can leave two available records at the same path.
-  if (staged === undefined && [...byPath.values()].some(records => {
+  // Restoring a staged deletion has no move plan. Ambiguous placements must remain untouched.
+  if (staged === "restore-selection" && [...byPath.values()].some(records => {
     const { relativePath } = records[0];
     return (atOrBelow(relativePath, from) || atOrBelow(relativePath, to)) &&
       records.filter(record => record.available !== false).length > 1;
   })) return false;
   const byId = new Map(images.map(record => [record.id, record]));
-  // A legacy journal cannot identify a withdrawn record as belonging to the moved source.
-  const sources = staged ?? images.filter(record => record.available !== false && atOrBelow(record.relativePath, from));
+  const sources = staged === "restore-selection"
+    ? images.filter(record => record.available !== false && atOrBelow(record.relativePath, from)) : staged;
   const verified: UserImage[] = [];
   const withdrawn: UserImage[] = [];
   for (const { id, relativePath, revision } of sources) {
@@ -203,7 +203,7 @@ export async function relocateUserImages(files: ForestFiles, from: ForestRelativ
     let image;
     try { image = await observeUserImage(files, destination); }
     catch (error) {
-      if (staged === undefined && missing(error)) continue;
+      if (staged === "restore-selection" && missing(error)) continue;
       return false;
     }
     if (image.revision !== revision) return false;

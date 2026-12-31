@@ -5,7 +5,7 @@ import { parseForestRelativePath, parseUuid, referenceAt, type DeletionTarget, t
 import { ForestRelationships, forestNodeKey as nodeKey } from "../shared/forest-relationships";
 import { filesystemEntryIdentity, ForestFiles, missing, parseFilesystemEntryIdentity } from "./files";
 import { chatDirectory } from "./layout";
-import { noteMetadataPath, noteParent, readChildNoteMetadata } from "./child-markdown-documents";
+import { readChildNoteMetadata } from "./child-markdown-documents";
 import { readJournal, stageJournal } from "./forest-writes";
 import type { ChatIndex } from "./chat-index";
 import type { ForestRecords } from "./forest-records";
@@ -46,7 +46,7 @@ export class ResearchDeletion {
     if (!entries.length) throw new Error("This saved item has already been removed");
     await stageJournal(this.files, removalJournal, { version: 1, entries });
     await this.recover();
-    if (preview.chats.length) await this.index.list(await this.storage.manifest());
+    if (preview.chats.length) await this.index.list();
   }
 
   remove(entries: unknown, stagedPaths: string[] = []) {
@@ -75,11 +75,7 @@ export class ResearchDeletion {
           if (!missing(error)) throw error;
         });
         if (image?.deleted) return true;
-      } else if (entry?.kind === "notes" && entry.noteFile) {
-        const note = await readChildNoteMetadata(this.files, parseUuid(entry.id)).catch(error => {
-          if (!missing(error)) throw error;
-        });
-        if (note?.deleted) return true;
+
       }
     }
     return false;
@@ -119,23 +115,18 @@ export class ResearchDeletion {
         !images.some(image => entryPaths.some(path => atOrBelow(image.relativePath, path)))) {
       return { preview: { chats: [], notes: [], files: [], anchors: [], revision: digest(JSON.stringify([])) }, entries: [] };
     }
-    const chats = await this.storage.listChats(forest, warnings);
-    const notes = await this.storage.listLegacyNotes(warnings);
+    const chats = await this.storage.listChats(warnings);
     const anchors = await this.storage.listAnchors(warnings);
     if (warnings.length) throw new Error("Resolve unreadable research records before deleting linked research.");
 
     const target = entryPaths ? undefined
       : value && "id" in value ? { kind: value.kind, id: parseUuid(value.id) } : parseAnchor(value);
     const location = target && !("id" in target) ? locationKey(target) : undefined;
-    const resourceIds = new Set<string>(forest.resources.map(resource => resource.resourceId));
     const imagePathKey = (image: ImageRecord) => JSON.stringify([process.platform === "win32" ? image.relativePath.toLowerCase()
       : image.relativePath, image.revision]);
     const activeImagePaths = new Set(images.filter(image => image.storage === "user" && image.available !== false).map(imagePathKey));
     const nodes: Node[] = [
       ...chats.map(chat => ({ node: { kind: "chat" as const, id: chat.id }, entry: "chats" as const, ...chat.reference })),
-      ...notes.flatMap(note => resourceIds.has(note.id) ? [] : [{
-        node: { kind: "markdown" as const, id: note.id }, entry: "notes" as const, parent: noteParent(note), anchor: note.anchor,
-      }]),
       ...forest.resources.flatMap(file => file.deleted || file.kind === "image" ? [] : [{
         node: { kind: file.kind, id: file.resourceId }, entry: file.kind, parent: file.parent, anchor: file.anchor,
         path: file.relativePath, expectedDigest: file.kind === "pdf" ? file.revision.slice(7) : undefined,
@@ -160,8 +151,8 @@ export class ResearchDeletion {
       }
       if (target && "id" in target && target.id === node.node.id &&
           (target.kind === "conversation" && node.entry === "chats" ||
-           target.kind === "note" && (node.entry === "notes" || node.entry === "markdown" &&
-             await readChildNoteMetadata(this.files, node.node.id)) ||
+           target.kind === "note" && node.entry === "markdown" &&
+             await readChildNoteMetadata(this.files, node.node.id) ||
            target.kind === "image" && node.entry === "images")) selected.add(node);
       if (location && node.anchor && locationKey(node.anchor) === location) selected.add(node);
     }
@@ -180,7 +171,7 @@ export class ResearchDeletion {
     }
     const preview = {
       chats: removedChats.map(chat => chat.id).sort(),
-      notes: visible.filter(node => node.note || node.entry === "notes").map(node => node.node.id).sort(),
+      notes: visible.filter(node => node.note).map(node => node.node.id).sort(),
       files: visible.flatMap(({ node, path, note }) => path && !note && node.kind !== "chat" ? [{ kind: node.kind, id: node.id, path }] : [])
         .sort((left, right) => left.id.localeCompare(right.id)),
       anchors: anchors.filter(mark => target?.kind === "highlight" && mark.id === target.id ||
@@ -267,9 +258,9 @@ export function locationKey(anchor: PassageAnchorV1) {
   return JSON.stringify([anchor.kind, source, anchor.revision, page, range, box, anchor.kind === "pdf-text" ? anchor.extractionVersion : undefined]);
 }
 
-const directories = { chats: chatDirectory, notes: ".meta/notes", anchors: ".meta/anchors",
+const directories = { chats: chatDirectory, anchors: ".meta/anchors",
   markdown: resourceDirectory("markdown"), pdf: resourceDirectory("pdf"), images: imageMetadataDirectory };
-type Removal = { kind: keyof typeof directories; id: string; digest: string; noteFile?: { path: string; digest: string };
+type Removal = { kind: keyof typeof directories; id: string; digest: string;
   content?: { path: string; digest: string; identity: string }; covered?: boolean;
   redirect?: { path: string; sourceId: string; destination: string } };
 const fileOf = (entry: Removal) => `${directories[entry.kind]}/${parseUuid(entry.id)}.json`;
@@ -282,7 +273,7 @@ async function removeRecords(files: ForestFiles, entries: unknown, finish: Finis
     if (!entry || !Object.hasOwn(directories, entry.kind) || !/^[a-f0-9]{64}$/.test(entry.digest)) throw new Error("Invalid pending record removal");
     parseUuid(entry.id);
   }
-  const deletedMarkdown = new Set(entries.filter(entry => entry.kind === "markdown" || entry.noteFile).map(entry => entry.id));
+  const deletedMarkdown = new Set(entries.filter(entry => entry.kind === "markdown").map(entry => entry.id));
   const deletedChats = new Set<string>();
   const deletedResources = new Set<string>();
   let imagesChanged = false;
@@ -295,26 +286,14 @@ async function removeRecords(files: ForestFiles, entries: unknown, finish: Finis
       continue;
     }
     if (entry.redirect) {
-      const expected = entry.kind === "notes" && entry.noteFile ? noteMetadataPath(entry.id) : fileOf(entry);
+      const expected = name;
       if (entry.redirect.destination !== expected) throw new Error("Invalid pending redirect removal");
       try {
         const bytes = await files.read(expected);
-        const tombstone = entry.kind === "notes" && entry.noteFile && JSON.parse(bytes.toString("utf8")).deleted === true;
-        if (!tombstone && digest(bytes) !== entry.digest) throw new Error("A record changed during removal");
+        if (digest(bytes) !== entry.digest) throw new Error("A record changed during removal");
       } catch (error) { if (!missing(error)) throw error; }
-      if (entry.noteFile) {
-        try {
-          if (digest(await files.read(parseForestRelativePath(entry.noteFile.path))) !== entry.noteFile.digest) {
-            throw new Error("A note file changed during removal");
-          }
-        } catch (error) { if (!missing(error)) throw error; }
-      }
       await markdown.removeDestination(entry.redirect.path, expected, parseUuid(entry.redirect.sourceId),
         !deletedMarkdown.has(entry.redirect.sourceId));
-    }
-    if (entry.kind === "notes" && entry.noteFile !== undefined) {
-      await removeChildNote(files, entry);
-      continue;
     }
     if (entry.kind === "chats") deletedChats.add(entry.id);
     try {
@@ -371,32 +350,7 @@ async function removeFileNode(files: ForestFiles, entry: Removal, markdown: Mark
       }
     }
   }
-  if (managed) {
-    // Older Forests may still hold the original screenshot used by migration.
-    const legacy = `.meta/screenshots/${id}.png`;
-    const bytes = await files.read(legacy).catch(error => { if (!missing(error)) throw error; });
-    if (bytes && digest(bytes) === image.revision.slice(7)) await files.remove(legacy);
-  } else if (image?.storage === "user") {
+  if (image?.storage === "user") {
     await writeImageRecord(files, { ...image, deleted: true, available: false });
   }
-}
-
-async function removeChildNote(files: ForestFiles, entry: Removal) {
-  const file = entry.noteFile!;
-  const path = parseForestRelativePath(file.path);
-  if (!/^[a-f0-9]{64}$/.test(file.digest)) throw new Error("Invalid pending note removal");
-  const metadata = await readChildNoteMetadata(files, entry.id);
-  if (metadata?.deleted) return;
-  if (!metadata || metadata.path !== path || digest(metadata.data) !== entry.digest) {
-    throw new Error("A note record changed during removal");
-  }
-  try {
-    if (digest(await files.read(path)) !== file.digest) throw new Error("A note file changed during removal");
-    await files.remove(path);
-  } catch (error) { if (!missing(error)) throw error; }
-  // The forest manifest still references this resource ID. Retain its tombstone
-  // so recovery can distinguish a completed removal from a missing record.
-  await files.write(noteMetadataPath(entry.id), JSON.stringify({
-    ...JSON.parse(metadata.data.toString("utf8")), deleted: true,
-  }, null, 2) + "\n");
 }

@@ -1,8 +1,8 @@
 import { basename } from "node:path";
 import type { Connection, Library, Profile, Project } from "../../../cloud/src/index";
 import { defaultSettings } from "../store/records";
-import { storageVersion } from "../store/resource-metadata";
-import { canWrite, storageLabel } from "../shared/workspace-location";
+import { backupPath, manifestJournal, manifestPath as manifest, requireSupportedManifest, storageVersion } from "../shared/forest-format";
+import { storageLabel } from "../shared/workspace-location";
 import { unpackLibrary, type Tree } from "./archives";
 import { checked, cloudJSON, cloudRequest } from "./cloud";
 import { messageBox } from "./dialogs";
@@ -10,20 +10,25 @@ import { activeRoot, cloneName, createLocalClone, forestFiles, forestName, openL
 import { located, match, remoteForest, RemoteForest, workspaceLocation, writeRemote } from "./remote-forest";
 
 export async function cloudLibrary(profile: Profile) {
-  const { projects, connections } = await cloudJSON<Library>("library?destinations=all");
+  const { projects, connections } = await cloudJSON<Library>("library");
+  for (const connection of connections) {
+    if (typeof connection.writable !== "boolean" || (connection.kind === "hosted" &&
+      (!Number.isSafeInteger(connection.usedBytes) || (connection.limitBytes !== null && !Number.isSafeInteger(connection.limitBytes))))) {
+      throw new Error("Cloud returned an incomplete storage connection. Use a matching Workbench and Cloud release.");
+    }
+  }
   const root = activeRoot();
   const remote = remoteForest(root);
   if (remote && remote.profile.account.id !== profile.account.id) {
     throw new Error("This Forest belongs to another account. Close it before changing accounts.");
   }
   return {
-    profile, connections, projects: projects.map(project => located(project, connections.find(c => c.id === project.connection))),
+    profile, connections, projects: projects.map(project => located(project, connections.find(c => c.id === project.location?.connectionId))),
     current: root ? { root, title: basename(root), location: workspaceLocation(root) } : undefined,
   };
 }
 export type CloudLibrary = Awaited<ReturnType<typeof cloudLibrary>>;
 
-const manifest = ".meta/forest.json";
 const json = (value: unknown) => new Blob([JSON.stringify(value, null, 2)]);
 
 // A Forest ID identifies a workspace. Node IDs and relative paths identify
@@ -32,12 +37,13 @@ export async function cloneFiles(source: Tree): Promise<Tree> {
   const files = new Map(source);
   const original = files.get(manifest);
   if (!original) throw new Error("This Forest is missing its manifest.");
-  if (files.has(".meta/write-forest.pending.json")) throw new Error("Finish saving this Forest before cloning it.");
+  if (files.has(manifestJournal)) throw new Error("Finish saving this Forest before cloning it.");
   const data = JSON.parse(await original.text());
-  if (typeof data?.id !== "string") throw new Error("This Forest has an invalid manifest.");
+  requireSupportedManifest(data);
+  if (typeof data.id !== "string") throw new Error("This Forest has an invalid manifest.");
   const copy = json({ ...data, id: crypto.randomUUID() });
   files.set(manifest, copy);
-  files.set(".meta/forest.bak", copy);
+  files.set(backupPath, copy);
   return files;
 }
 
@@ -56,7 +62,7 @@ export async function cloneToRemote(library: CloudLibrary, target: Connection) {
     throw new Error("Open a local Forest to clone it to remote storage.");
   }
   const { root, title } = current;
-  const name = cloneName(title, library.projects.filter(p => p.connection === target.id).map(p => p.title));
+  const name = cloneName(title, library.projects.filter(p => p.location.connectionId === target.id).map(p => p.title));
   const { response } = await messageBox({
     title: "Clone to remote", message: "Clone “" + title + "” to " + storageLabel(target) + "?",
     detail: "The new Forest “" + name + "” will be independent. Changes to either Forest stay separate. Drawbridge sends the entire folder, including hidden files and research records, through its server. Provider traffic stays on this device.",
@@ -89,9 +95,9 @@ async function edit(profile: Profile, target: Connection, project: Project, file
 }
 
 export async function openRemote(library: CloudLibrary, project: Project) {
-  const target = library.connections.find(c => c.id === project.connection);
+  const target = library.connections.find(c => c.id === project.location.connectionId);
   if (!target) throw new Error("Refresh Drawbridge Cloud to find this storage connection.");
-  if (!canWrite(target, library.profile.hosted.entitled)) throw new Error("This Forest is read-only. Clone it to this device to edit it.");
+  if (!target.writable) throw new Error("This Forest is read-only. Clone it to this device to edit it.");
   return edit(library.profile, target, project, await download(library.profile, project));
 }
 

@@ -79,7 +79,7 @@ const researchSettings = z.union([
   z.tuple([z.null(), forestSettingsPatch, bool.optional()]),
   z.tuple([id, conversationSettingsPatch, bool.optional()]),
 ]);
-const selection = z.union([str, z.strictObject({ from: natural, to: natural, quote: str })]);
+const selection = z.strictObject({ from: natural, to: natural, quote: str });
 const media = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ocr"), screenshotId: id.optional() }),
   z.strictObject({ kind: z.literal("transcribe") }),
@@ -121,7 +121,6 @@ const scoped = {
   "create-markdown-branch": operation("createMarkdownBranch", z.tuple([z.strictObject({ parent: node, anchor: passage.optional(),
     capture: imageBytes.optional(), title: str, body: str })])),
   "update-chat": operation("updateChat", z.tuple([id, str.optional(), bool.optional()])),
-  "update-note": operation("updateNote", z.tuple([id, str, str])),
   "plan-deletion": operation("planDeletion", z.tuple([deletionTarget])),
   "confirm-deletion": operation("confirmDeletion", z.tuple([deletionTarget, deletionPlan])),
   search: operation("search", z.tuple([str, str, str, bool, natural.optional()])),
@@ -173,7 +172,7 @@ const app = {
   choose: operation("chooseForest", z.tuple([])),
   recent: operation("recentForest", z.tuple([])),
   restore: operation("restoreForest", z.tuple([])),
-  example: operation("openExample", z.union([z.tuple([]), z.tuple([z.literal("reading-research")])])),
+  example: operation("openExample", z.tuple([z.enum(["forest-ecology", "reading-research"])])),
   "get-model": operation("getModel", z.tuple([])),
   "set-model": operation("setModel", z.tuple([str, str.optional()])),
   "clear-model-key": operation("clearModelKey", z.tuple([modelProvider])),

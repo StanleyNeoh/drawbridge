@@ -21,7 +21,6 @@ import { passageActions, passageKeyboard, type PassageQuestion } from "../workbe
 import type { AnchorJumpOptions } from "../workbench/anchor-navigation";
 import { contextMenu, contextPoint } from "../workbench/context-menu";
 import { element } from "../workbench/elements";
-import { hasLegacyReply } from "../../shared/model-calls";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 import { AnswerEvidence, ResearchActivity, type ResearchControls } from "./evidence";
 import type { InlineCitations } from "./inline-citations";
@@ -221,7 +220,7 @@ function ConversationAnswer({ text }: TextMessagePartProps) {
 function ConversationResponseActions() {
   const { view, turn } = useConversationTurn();
   const attempt = turn?.attempt;
-  const canInspect = attempt && (hasLegacyReply(attempt) || attempt.requests?.some(request => request.response !== undefined));
+  const canInspect = attempt?.requests?.some(request => request.response !== undefined);
   const copied = useAuiState(state => state.message.isCopied);
   return <ActionBarPrimitive.Root className="aui-assistant-action-bar-root wb-response-actions" hideWhenRunning autohide="not-last">
     <ActionBarPrimitive.Copy asChild>
@@ -232,7 +231,7 @@ function ConversationResponseActions() {
         <Button size="small" appearance="subtle" icon={<MoreHorizontalRegular />} aria-label="More" data-icon-tooltip="More" />
       </MenuTrigger>
       <MenuPopover className="wb-conversation-menu"><MenuList>
-        {canInspect ? <MenuItem onClick={() => setTimeout(() => view.inspect(attempt, "Response"), 0)}>View raw response</MenuItem> : null}
+        {attempt && canInspect ? <MenuItem onClick={() => setTimeout(() => view.inspect(attempt, "Response"), 0)}>View raw response</MenuItem> : null}
         <ActionBarPrimitive.ExportMarkdown asChild><MenuItem>Export as Markdown</MenuItem></ActionBarPrimitive.ExportMarkdown>
       </MenuList></MenuPopover>
     </Menu>

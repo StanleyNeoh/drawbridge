@@ -24,10 +24,7 @@ function matches(text: string, range: TextRange, before: string) {
 }
 
 export function markdownSelection(text: string, selection: unknown): MarkdownTaskSelection {
-  if (typeof selection === "string" && selection) {
-    const range = markdownTarget(text, selection);
-    if (range) return { ...range, quote: selection };
-  } else if (selection && typeof selection === "object") {
+  if (selection && typeof selection === "object") {
     const { from, to, quote } = selection as Partial<MarkdownTaskSelection>;
     if (typeof from === "number" && typeof to === "number" && typeof quote === "string" && matches(text, { from, to }, quote)) {
       return { from, to, quote };
@@ -38,7 +35,7 @@ export function markdownSelection(text: string, selection: unknown): MarkdownTas
 
 export function markdownTarget(text: string, before: string, range?: TextRange, selection?: MarkdownProviderRequest["selection"]): TextRange | undefined {
   if (range) return matches(text, range, before) ? range : undefined;
-  if (selection && "from" in selection && matches(text, selection, selection.quote)) {
+  if (selection && matches(text, selection, selection.quote)) {
     const first = selection.quote.indexOf(before);
     if (first >= 0 && selection.quote.indexOf(before, first + 1) < 0) {
       const from = selection.from + first;
@@ -96,10 +93,8 @@ export async function proposeEdits(request: MarkdownProviderRequest,
   const { document, selection } = request;
   const { text, target, visibleOffset } = editableMarkdown(document);
   if (text === document.text) return propose(request);
-  const visible = "from" in selection
-    ? { from: visibleOffset(selection.from), to: visibleOffset(selection.to),
-      quote: text.slice(visibleOffset(selection.from), visibleOffset(selection.to)) }
-    : { quote: markdownWithoutTags(selection.quote).text };
+  const from = visibleOffset(selection.from), to = visibleOffset(selection.to);
+  const visible = { from, to, quote: text.slice(from, to) };
   const reply = await propose({ ...request, document: { ...document, text }, selection: visible });
   if (reply.status !== "completed") return reply;
   const edits = reply.answer.edits.map(edit => {
@@ -108,8 +103,8 @@ export async function proposeEdits(request: MarkdownProviderRequest,
   });
   const extraction = reply.answer.extraction;
   if (!extraction) return { ...reply, answer: { ...reply.answer, edits } };
-  const { from, to, before } = target(extraction);
-  return { ...reply, answer: { ...reply.answer, edits, extraction: { ...extraction, from, to, before } } };
+  const extracted = target(extraction);
+  return { ...reply, answer: { ...reply.answer, edits, extraction: { ...extraction, from: extracted.from, to: extracted.to, before: extracted.before } } };
 }
 
 export function prepareConversationMarkdownEdit(

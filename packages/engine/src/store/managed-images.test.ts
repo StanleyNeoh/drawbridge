@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseImageRecord } from "../shared/image-records";
@@ -56,27 +56,18 @@ test("stores immutable managed bytes separately from their metadata and rebuilds
   }
 });
 
-test("migrates legacy screenshots with the same IDs and resumes writes interrupted before metadata", async () => {
-  const root = await mkdtemp(join(tmpdir(), "drawbridge-legacy-image-"));
+test("recovers a managed image interrupted before metadata publication", async () => {
+  const root = await mkdtemp(join(tmpdir(), "drawbridge-image-replay-"));
   try {
     await ForestStore.open(root);
-    const legacyId = randomUUID();
-    const interruptedId = randomUUID();
-    await mkdir(join(root, ".meta/screenshots"));
-    const legacyPath = join(root, ".meta/screenshots", legacyId + ".png");
-    await writeFile(legacyPath, png);
-    await writeFile(join(root, ".meta/image-store", interruptedId + ".png"), png);
+    const id = randomUUID();
+    const path = join(root, ".meta/image-store", id + ".png");
+    await writeFile(path, png);
     for (let attempt = 0; attempt < 2; attempt++) {
       const store = await ForestStore.open(root);
-      expect(await store.readScreenshot(legacyId)).toEqual(png);
-      expect(await store.readScreenshot(interruptedId)).toEqual(png);
-      expect(await readFile(legacyPath)).toEqual(png);
+      expect(await store.readScreenshot(id)).toEqual(png);
+      expect(await readFile(path)).toEqual(png);
     }
-    const changed = Buffer.concat([png, Buffer.of(1)]);
-    await writeFile(legacyPath, changed);
-    await expect(ForestStore.open(root)).rejects.toThrow("different image content");
-    expect(await readFile(legacyPath)).toEqual(changed);
-    expect(await readFile(join(root, ".meta/image-store", legacyId + ".png"))).toEqual(png);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

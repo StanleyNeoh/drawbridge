@@ -233,7 +233,8 @@ test("editor extraction requires file approval and leaves the source link for se
   try {
     const { sessionId, forest } = await host.invoke("choose") as ForestSession;
     const { resourceId, revision } = forest.resources[0];
-    const extract = (requestId = crypto.randomUUID()) => host.invoke("propose", sessionId, resourceId, revision, passage,
+    const extract = (requestId = crypto.randomUUID()) => host.invoke("propose", sessionId, resourceId, revision,
+      { from: 2, to: 2 + passage.length, quote: passage },
       'Extract into "Shape.md"', requestId);
     expect(await extract()).toMatchObject({ edits: [] });
     expect(prompts[0].detail).toContain("Shape.md");
@@ -267,7 +268,7 @@ test("Markdown traffic attributes suggestions and edit proposals to the document
     const session = await host.invoke("choose") as ForestSession;
     const { resourceId, revision } = session.forest.resources[0];
     await host.invoke("complete", session.sessionId, "A ", " disk.", resourceId);
-    await host.invoke("propose", session.sessionId, resourceId, revision, "round", 'Replace "round" with "circular"', crypto.randomUUID());
+    await host.invoke("propose", session.sessionId, resourceId, revision, { from: 2, to: 7, quote: "round" }, 'Replace "round" with "circular"', crypto.randomUUID());
     await host.work.cancelAll();
     host = await open();
     const restored = await host.invoke("restore") as ForestSession;
@@ -278,7 +279,7 @@ test("Markdown traffic attributes suggestions and edit proposals to the document
       const record = await host.invoke("model-call", restored.sessionId, call.id, "forest");
       expect(record).toMatchObject({ markdownId: resourceId, hasResponse: true });
       const body = call.feature === "Writing suggestion" ? { prefix: "A ", suffix: " disk." }
-        : { document: { text: "A round disk." }, selection: { quote: "round" } };
+        : { document: { text: "A round disk." }, selection: { from: 2, to: 7, quote: "round" } };
       expect(record).toMatchObject({ snapshot: { body } });
     }
   } finally {

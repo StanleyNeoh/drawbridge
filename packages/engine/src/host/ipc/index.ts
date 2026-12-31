@@ -18,7 +18,7 @@ export function registerForestHandlers(profile: string, ports: WorkspacePorts) {
     initializeForest: ports.initializeForest, workspaceLocation: ports.workspaceLocation,
     onSwitch: active => { media.cancelSession(active); uploads.releaseSession(active); } });
   const { handle, bound, attributed, verify } = services.registerForestOperations({ ipcMain: registry, trusted, session, inputs: operationInputs });
-  registerForestSessionHandlers({ handle, bound, session, dialog, getWindow, profile, packaged: true, beforeSwitch, appRoot: "/samples" });
+  registerForestSessionHandlers({ handle, bound, session, dialog, getWindow, profile, beforeSwitch, appRoot: "/samples" });
   services.registerProviderTrafficHandlers({ attributed, history });
   uploads = registerProviderHandlers({ handle, bound, attributed, model, getWindow, getPickerWindow: getWindow, dialog, session, cancelWork: async () => {
     media.cancelAll();

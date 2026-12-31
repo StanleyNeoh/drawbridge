@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { summarizeChat, type ChatSummary } from "../shared/chat-summary";
-import { parseUuid, type ChatRecordV1, type ForestManifestV1 } from "../shared/forest-contracts";
+import { parseUuid, type ChatRecordV1 } from "../shared/forest-contracts";
 import { ForestFiles, missing } from "./files";
 import { chatDirectory, chatIndexFilename } from "./layout";
 import type { ForestRecords } from "./forest-records";
@@ -8,15 +8,12 @@ import type { ForestRecords } from "./forest-records";
 const indexPath = `${chatDirectory}/${chatIndexFilename}`;
 const recordPath = (id: string) => `${chatDirectory}/${id}.json`;
 type Entry = { stamp: string; summary: ChatSummary };
-type Index = { version: 1; roots: string; entries: Record<string, Entry> };
+type Index = { version: 2; entries: Record<string, Entry> };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const rootsOf = (forest: ForestManifestV1) => hash(["reference-only", forest.trees.map(({ id, root }) =>
-  [id, root.kind, root.kind === "chat" ? root.chatId : root.resourceId])]);
-
 export class ChatIndex {
   private cache?: Index;
 
-  constructor(private files: ForestFiles, private records: Pick<ForestRecords, "migrateChat">) {}
+  constructor(private files: ForestFiles, private records: Pick<ForestRecords, "chat">) {}
 
   private async stamp(id: string) {
     try {
@@ -32,7 +29,7 @@ export class ChatIndex {
     try {
       const file = await this.files.read(indexPath);
       const { checksum, ...index } = JSON.parse(file.toString("utf8")) as Index & { checksum: string };
-      if (index.version === 1 && typeof index.roots === "string" && index.entries && checksum === hash(index)) return index;
+      if (index.version === 2 && index.entries && checksum === hash(index)) return index;
     } catch { /* The records can rebuild the index. */ }
   }
 
@@ -42,33 +39,29 @@ export class ChatIndex {
     catch { /* The authoritative records already succeeded. Recover from them on reopen. */ }
   }
 
-  async list(forest: ForestManifestV1, warnings: string[] = []) {
+  async list(warnings: string[] = []) {
     const entries = await this.files.entries(chatDirectory);
     const ids = entries.flatMap(entry => {
       if (!entry.name.endsWith(".json") || entry.name === chatIndexFilename) return [];
       try { return [parseUuid(entry.name.slice(0, -5))]; }
       catch { warnings.push(`Unable to read ${chatDirectory}/${entry.name}`); return []; }
     }).sort();
-    const roots = rootsOf(forest);
     const saved = this.cache ?? await this.load();
-    const previous = saved?.roots === roots ? saved.entries : {};
-    const treeRoots = new Map(forest.trees.map(tree => [tree.id, tree.root]));
-    const index: Index = { version: 1, roots, entries: {} };
-    let changed = saved?.roots !== roots;
+    const previous = saved?.entries ?? {};
+    const index: Index = { version: 2, entries: {} };
+    let changed = false;
     const summaries: ChatSummary[] = [];
     for (const id of ids) {
-      let stamp = await this.stamp(id);
+      const stamp = await this.stamp(id);
       if (stamp === undefined) continue;
       let entry = previous[id];
-      // Older indexes may contain a null summary. Only verified records may be reused.
       if (!entry?.summary || entry.stamp !== stamp) {
-        const result = await this.records.migrateChat(id, treeRoots);
+        const result = await this.records.chat(id).catch(() => undefined);
         if (!result) {
           warnings.push(`Unable to read ${recordPath(id)}`);
           continue;
         }
-        if (result.migrated) stamp = (await this.stamp(id)) ?? stamp;
-        entry = { stamp, summary: summarizeChat(result.chat) };
+        entry = { stamp, summary: summarizeChat(result) };
         changed = true;
       }
       index.entries[id] = entry;
@@ -79,10 +72,9 @@ export class ChatIndex {
     return summaries;
   }
 
-  async updated(forest: ForestManifestV1, chat: ChatRecordV1) {
-    const roots = rootsOf(forest);
+  async updated(chat: ChatRecordV1) {
     const index = this.cache ?? await this.load();
-    if (!index || index.roots !== roots) { await this.list(forest); return; }
+    if (!index) { await this.list(); return; }
     const stamp = await this.stamp(chat.id);
     if (!stamp) return;
     await this.save({ ...index, entries: { ...index.entries, [chat.id]: { stamp, summary: summarizeChat(chat) } } });

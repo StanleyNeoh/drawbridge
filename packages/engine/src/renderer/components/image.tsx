@@ -24,7 +24,7 @@ import type {
   ImageMessagePart,
   ImageMessagePartComponent,
 } from "@assistant-ui/react";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 import { hostOf, safeHref } from "./href";
 
 const extensionForMimeType = (mimeType?: string): string => {

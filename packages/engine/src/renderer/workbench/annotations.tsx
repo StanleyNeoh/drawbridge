@@ -71,10 +71,10 @@ export function renameConversation(root: HTMLElement, chat: ChatRecordV1 | ChatS
 }
 
 export function anchoredFileEntries(session: ForestSession) {
-  const notes = new Set(session.notes?.map(note => note.id));
+  const notes = new Set(session.notes.map(note => note.id));
   const files = session.forest.resources.filter(file => file.anchor && !notes.has(file.resourceId)).map(file =>
     ({ id: file.resourceId, kind: file.kind, label: file.title || file.relativePath, anchor: file.anchor! }));
-  return files.concat((session.images ?? []).filter(image => image.anchor).map(image =>
+  return files.concat((session.images).filter(image => image.anchor).map(image =>
     ({ id: image.id, kind: "image" as const, label: image.title || image.relativePath, anchor: image.anchor! })));
 }
 
@@ -88,10 +88,10 @@ export function showAnnotations(root:HTMLElement, session:ForestSession,
     const value = groups.get(key) ?? {anchor,notes:[],chats:[],files:[],highlights:0};
     groups.set(key,value); return value;
   }
-  for (const note of session.notes ?? []) if (note.anchor) group(note.anchor).notes.push(note);
+  for (const note of session.notes) if (note.anchor) group(note.anchor).notes.push(note);
   for (const chat of session.chats) if (chat.reference?.anchor) group(chat.reference.anchor).chats.push(chat);
   for (const file of anchoredFileEntries(session)) group(file.anchor).files.push(file);
-  for (const entry of session.anchors ?? []) group(entry.anchor).highlights++;
+  for (const entry of session.anchors) group(entry.anchor).highlights++;
   const list = element("div","wb-annotations");
   for (const {anchor,notes,chats,files,highlights} of groups.values()) {
     if (anchorKey(anchor) !== anchorKey(selection)) continue;
@@ -115,12 +115,12 @@ export function removalList(session: ForestSession, plan: DeletionPlan) {
   const list = element("ul");
   for (const file of plan.files) {
     const label = file.kind === "markdown" ? "Markdown document" : file.kind === "pdf" ? "PDF document" : "Image";
-    const image = file.kind === "image" && session.images?.find(image => image.id === file.id);
+    const image = file.kind === "image" && session.images.find(image => image.id === file.id);
     const name = image && image.storage === "managed" ? image.title || "Image capture " + image.id.slice(0, 8) : file.path;
     list.append(element("li", undefined, label + " · " + name));
   }
   for (const id of plan.notes) {
-    const record = session.notes?.find(note => note.id === id);
+    const record = session.notes.find(note => note.id === id);
     list.append(element("li", undefined, "Markdown document · " + (record?.title || record?.body || "Untitled")));
   }
   for (const id of plan.chats) {
@@ -128,7 +128,7 @@ export function removalList(session: ForestSession, plan: DeletionPlan) {
     list.append(element("li", undefined, "Conversation · " + (record ? chatTitle(record) : "Untitled")));
   }
   for (const id of plan.anchors) {
-    const anchor = session.anchors?.find(a => a.id === id)?.anchor;
+    const anchor = session.anchors.find(a => a.id === id)?.anchor;
     list.append(element("li", undefined, "Highlight · " + (anchor && "text" in anchor ? visiblePassageText(anchor.text) : "Saved region")));
   }
   return list;

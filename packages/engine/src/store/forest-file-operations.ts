@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { extname, posix } from "node:path";
-import { refreshAnchorPath, parseUuid, type ForestManifestV1, type ForestRelativePath, type ResourceRecord,
+import { refreshAnchorPath, parseUuid, type ForestManifest, type ForestRelativePath, type ResourceRecord,
   type UUID } from "../shared/forest-contracts";
 import type { ChatIndex } from "./chat-index";
 import { childFolderMoves, type ChildNotes } from "./child-markdown-documents";
@@ -65,8 +65,6 @@ export class ForestFileOperations {
     const detachedRevision = detach && await this.files.contentRevision(from);
     const entry = await this.files.stat(from);
     const entryIdentity = filesystemEntryIdentity(entry);
-    const plan = movePlan({ from, to, kind, detach, detachedRevision, detachedIdentity: detach && entryIdentity, entryIdentity,
-      detachedRedirect: detachment?.previousRedirect });
     if (!matchingKind(entry, kind)) throw new Error("The selected item changed");
     const caseChange = to.toLowerCase() === from.toLowerCase();
     const destination = await this.files.statIfPresent(to);
@@ -75,34 +73,35 @@ export class ForestFileOperations {
     if (forest.resources.some(file => !file.deleted && atOrBelow(file.relativePath, to) && !atOrBelow(file.relativePath, from))) {
       throw new Error("The destination is reserved for an existing forest node");
     }
-    await this.moveRecords(forest);
+    await this.moveRecords();
     const folders = await this.childNotes.planFolderMoves(forest, from, to, kind);
     const childFolders = detach ? folders : await Promise.all(folders.map(async folder => ({
       ...folder, revision: await this.directoryFingerprint(folder.from).catch(() => undefined),
     })));
-    const forestIdentity = detach ? undefined : filesystemEntryIdentity(await this.files.stat(""));
+    const forestIdentity = filesystemEntryIdentity(await this.files.stat(""));
     const entryRevision = detach ? undefined : await this.placementFingerprint(from, kind).catch(() => undefined);
     const unverifiedFolders = childFolders.filter(folder => folder.revision === undefined).map(folder => folder.from);
     if (kind === "folder" && entryRevision === undefined) unverifiedFolders.push(from);
     // Keep the original paths even if recovery already published the moved records.
-    const sourceNodes = !detach && unverifiedFolders.length ? await this.captureSourceNodes(forest, unverifiedFolders) : undefined;
-    const sourceImages = detach ? undefined : await captureMoveImages(this.files, from);
-    await stageJournal(this.files, moveJournal, { ...plan, forestIdentity, entryRevision,
-      sourceNodes, sourceImages, childFolders: childFolders.length ? childFolders : undefined });
+    const sourceNodes = !detach && unverifiedFolders.length ? await this.captureSourceNodes(forest, unverifiedFolders) : [];
+    const sourceImages = detach ? [] : await captureMoveImages(this.files, from);
+    const plan = movePlan({ from, to, kind, detach, detachedRevision, detachedRedirect: detachment?.previousRedirect,
+      entryIdentity, forestIdentity, entryRevision, sourceNodes, sourceImages });
+    await stageJournal(this.files, moveJournal, { ...plan, childFolders: childFolders.length ? childFolders : undefined });
     if (await this.recoverMove() === false) {
       throw new Error(detach ? "The detachment source or destination changed." : "The move source or destination changed.");
     }
   }
 
   async relocateRecoveredRecords(from: ForestRelativePath, to: ForestRelativePath, kind: EntryKind) {
-    if (!await relocateUserImages(this.files, from, to)) throw new Error("The recovered Image changed");
+    if (!await relocateUserImages(this.files, from, to, "restore-selection")) throw new Error("The recovered Image changed");
     const forest = await this.storage.manifest();
     const relocate = (path: ForestRelativePath) => movedPath(path, from, to);
     await this.updateRelocatedRecords(forest, kind, relocate, []);
     await this.storage.saveManifest(forest);
   }
 
-  private async updateRelocatedRecords(forest: ForestManifestV1, kind: EntryKind,
+  private async updateRelocatedRecords(forest: ForestManifest, kind: EntryKind,
     relocate: (path: ForestRelativePath) => ForestRelativePath, lostFolders: ForestRelativePath[]) {
     const deleted = new Set(forest.resources.filter(file => file.deleted).map(file => file.resourceId));
     const resolve = (source: Pick<ResourceRecord, "relativePath" | "resourceId">) =>
@@ -113,7 +112,7 @@ export class ForestFileOperations {
       if (tree.overrides.exclusions) tree.overrides.exclusions.directories = tree.overrides.exclusions.directories.map(relocate);
     }
     forest.settings.exclusions.directories = forest.settings.exclusions.directories.map(relocate);
-    const { chats, notes, anchors } = await this.moveRecords(forest);
+    const { chats, anchors } = await this.moveRecords();
     const redirectParents = new Set<string>();
     for (const chat of chats) {
       const anchor = chat.reference?.anchor;
@@ -121,11 +120,6 @@ export class ForestFileOperations {
       const updated = refreshChatPaths(chat, resolve);
       if (kind === "folder" && updated.folder) updated.folder = relocate(updated.folder);
       if (json(updated) !== json(chat)) await this.storage.saveChat(updated);
-    }
-    for (const note of notes) {
-      if (!note.anchor) continue;
-      const anchor = refreshAnchorPath(note.anchor, resolve);
-      if (anchor !== note.anchor) await this.storage.saveLegacyNote({ ...note, anchor });
     }
     for (const record of anchors) {
       const anchor = refreshAnchorPath(record.anchor, resolve);
@@ -137,13 +131,12 @@ export class ForestFileOperations {
   async moveChat(id: string, destination: unknown) {
     const folder = destination === "" ? undefined : explorerPath(destination);
     if (folder && !(await this.files.stat(folder)).isDirectory()) throw new Error("Choose a destination folder");
-    const forest = await this.storage.manifest();
     const chat = await this.storage.chat(id);
     if (chat.reference) throw new Error("Only standalone chats can be moved between folders");
     if (chat.folder !== folder) {
       const next = { ...chat, folder };
       await this.storage.saveChat(next);
-      await this.chatIndex.updated(forest, next);
+      await this.chatIndex.updated(next);
     }
   }
 
@@ -184,8 +177,8 @@ export class ForestFileOperations {
     const plan = movePlan(raw);
     const childFolders = childFolderMoves(raw && typeof raw === "object" && "childFolders" in raw ? raw.childFolders : undefined,
       plan.from, plan.to, plan.kind);
-    const { from, to, kind, detach, detachedRevision, detachedIdentity, detachedRedirect } = plan;
-    const copied = plan.forestIdentity !== undefined && filesystemEntryIdentity(await this.files.stat("")) !== plan.forestIdentity;
+    const { from, to, kind, detach, detachedRevision, entryIdentity, detachedRedirect } = plan;
+    const copied = !detach && filesystemEntryIdentity(await this.files.stat("")) !== plan.forestIdentity;
     const placements = [{ from, to }, ...childFolders];
     const pending = () => {
       this.pendingMove.hold(placements);
@@ -197,7 +190,7 @@ export class ForestFileOperations {
       if (current?.kind !== "markdown" || (current.relativePath !== from && current.relativePath !== to)) {
         throw new Error("The pending detached Markdown Document changed");
       }
-      if (current.deleted || !detachedRevision || !await this.files.relocateDetachedFile(from, to, detachedRevision, detachedIdentity)) {
+      if (current.deleted || !detachedRevision || !await this.files.relocateDetachedFile(from, to, detachedRevision, entryIdentity)) {
         if (current.relativePath === to) {
           // The placement was already saved, but the destination no longer
           // holds that file. Keep its record from claiming the replacement.
@@ -246,21 +239,13 @@ export class ForestFileOperations {
     }
     await this.storage.saveManifest(forest);
     if (detach && detachedRedirect) await this.markdownAnchors.removeDestination(detachedRedirect, resourceMetadataPath("markdown", detach));
-    if (refreshSummaries) await this.chatIndex.list(forest);
+    if (refreshSummaries) await this.chatIndex.list();
     await this.files.remove(moveJournal);
     this.pendingMove.clear();
   }
 
-  private async recoverPlacement(placement: MovePlacement, copied: boolean, sourceNodes?: MoveNodeEvidence[]) {
+  private async recoverPlacement(placement: MovePlacement, copied: boolean, sourceNodes: MoveNodeEvidence[]) {
     const { from, to, kind, entryIdentity: identity, entryRevision: fingerprint } = placement;
-    if (identity === undefined) {
-      // A legacy journal has only the original path and destination.
-      const source = await this.files.statIfPresent(from);
-      const entry = source ?? await this.files.stat(to);
-      if (!matchingKind(entry, kind)) throw new Error("The pending move entry changed");
-      if (source) await this.files.move(from, to);
-      return "moved";
-    }
     const stat = (path: ForestRelativePath) => {
       const entry = this.files.statIfPresent(path);
       return copied ? entry.catch(() => null) : entry;
@@ -272,7 +257,7 @@ export class ForestFileOperations {
       if (!copied) return filesystemEntryIdentity(entry) === identity;
       if (fingerprint !== undefined) return this.placementFingerprint(path, kind).then(current => current === fingerprint, () => undefined);
       if (kind !== "folder") return false;
-      return sourceNodes === undefined ? this.matchesLegacyFolder(from, to, path) : this.matchesSourceNodes(from, path, sourceNodes);
+      return this.matchesSourceNodes(from, path, sourceNodes);
     };
     const destinationMatches = await matches(to, destination);
     const caseOnlyName = to.toLowerCase() === from.toLowerCase();
@@ -300,7 +285,7 @@ export class ForestFileOperations {
     return this.files.read(path).then(bytes => document(bytes, kind).revision);
   }
 
-  private async captureSourceNodes(forest: ForestManifestV1, folders: ForestRelativePath[]) {
+  private async captureSourceNodes(forest: ForestManifest, folders: ForestRelativePath[]) {
     const records = [...forest.resources.filter(record => !record.deleted), ...await imageResources(this.files)];
     const sourceNodes: MoveNodeEvidence[] = [];
     for (const { kind, revision: saved, relativePath } of records) {
@@ -332,36 +317,6 @@ export class ForestFileOperations {
           verified = true;
         }
       } catch { return false; }
-    }
-    return verified;
-  }
-
-  private async matchesLegacyFolder(from: ForestRelativePath, to: ForestRelativePath, path: ForestRelativePath) {
-    const forest = await this.storage.manifest();
-    // A saved Document reserves the destination during staging. Image history
-    // can predate the move, so destination Image records cannot prove a move.
-    const records = forest.resources.filter(record => !record.deleted &&
-      (atOrBelow(record.relativePath, from) || atOrBelow(record.relativePath, to)));
-    const images = (await imageResources(this.files, { availableOnly: true })).filter(record => atOrBelow(record.relativePath, from));
-    const sources = [...records, ...images];
-    const evidence = new Map<ForestRelativePath, typeof sources>();
-    for (const record of sources) {
-      const previous = atOrBelow(record.relativePath, from) ? from : to;
-      const candidate = movedPath(record.relativePath, previous, path);
-      const group = evidence.get(candidate);
-      if (group) group.push(record);
-      else evidence.set(candidate, [record]);
-    }
-    let verified = false;
-    for (const [candidate, recordsAtPath] of evidence) {
-      const kind = recordsAtPath[0].kind;
-      try {
-        const revision = await this.nodeRevision(kind, candidate);
-        if (!recordsAtPath.some(record => revision === record.revision)) return false;
-        verified = true;
-      } catch (error) {
-        if (!missing(error)) return false;
-      }
     }
     return verified;
   }
@@ -411,14 +366,13 @@ export class ForestFileOperations {
     await deleteUserImagesAt(this.files, to);
   }
 
-  private async moveRecords(forest: ForestManifestV1) {
+  private async moveRecords() {
     const warnings: string[] = [];
-    const [chats, notes, anchors] = await Promise.all([
-      this.storage.listChats(forest, warnings),
-      this.storage.listLegacyNotes(warnings),
+    const [chats, anchors] = await Promise.all([
+      this.storage.listChats(warnings),
       this.storage.listAnchors(warnings),
     ]);
     if (warnings.length) throw new Error("Resolve unreadable research records before moving forest items");
-    return { chats, notes, anchors };
+    return { chats, anchors };
   }
 }

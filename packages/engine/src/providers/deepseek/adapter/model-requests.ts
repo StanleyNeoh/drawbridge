@@ -10,11 +10,10 @@ import { completeDeepSeek } from "../protocol/writing";
 import type { ChatProviderRequest, ConversationSelection, MarkdownProviderRequest, ModelProvider } from "../../../shared/provider-contracts";
 import type { TrafficContext } from "../../../shared/model-calls";
 import type { createProviderFiles } from "./files";
-import type { DeepSeekTransport } from "../protocol/requests";
-import type { ProviderTrafficRecorder } from "../../traffic";
+import type { ProviderTransport, ProviderTrafficRecorder } from "../../traffic";
 import type { ProviderCredentials } from "../../credentials";
 
-export function createModelRequests(settings: ProviderCredentials, transport: DeepSeekTransport,
+export function createModelRequests(settings: ProviderCredentials, transport: ProviderTransport,
   history: ProviderTrafficRecorder, resolve: ReturnType<typeof createProviderFiles>["resolve"]) {
   const { credential } = settings;
   async function answer(request: ChatProviderRequest, signal: AbortSignal, mode: "structured" | "plain" | "hosted" | "clarification" | "suggestion",
@@ -32,7 +31,7 @@ export function createModelRequests(settings: ProviderCredentials, transport: De
         if (!count) return message;
         const modelFiles = files.slice(offset, offset + count);
         offset += count;
-        return { ...message, modelFile: undefined, modelFiles };
+        return { ...message, modelFiles };
       }) };
     }
     const model = selection?.model ?? settings.status().model;

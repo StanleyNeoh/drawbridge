@@ -6,21 +6,20 @@ import { cp, link, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath,
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDocumentRevision, parseForestRelativePath, parseUuid, referenceAt, type ChatParentV1, type ChatRecordV1 } from "../shared/forest-contracts";
+import { parseDocumentRevision, parseForestRelativePath, parseUuid, referenceAt, type ChatRecordV1 } from "../shared/forest-contracts";
 import { managedImagePath, parseImageSource } from "../shared/image-records";
 import { summarizeChat } from "../shared/chat-summary";
 import { projectForestDiscovery } from "../research/discovery/projection";
 import { ForestStore } from "./forest-store";
-import { ForestFiles } from "./files";
+import { filesystemEntryIdentity, ForestFiles } from "./files";
 
 const fixture = fileURLToPath(new URL("../../" + workspaceLocations.fixtures.portable + "/", import.meta.url));
-const legacyFixture = fileURLToPath(new URL("../../" + workspaceLocations.fixtures.legacyPortable + "/", import.meta.url));
 const parents: string[] = [];
-async function temporary(copy: boolean | "legacy" = true) {
+async function temporary(copy = true) {
   const parent = await mkdtemp(join(await realpath(tmpdir()), "drawbridge-store-"));
   parents.push(parent);
   const root = join(parent, "Forest Δ");
-  if (copy) await cp(copy === "legacy" ? legacyFixture : fixture, root, { recursive: true });
+  if (copy) await cp(fixture, root, { recursive: true });
   else await mkdir(root);
   return { root, parent };
 }
@@ -433,14 +432,9 @@ test("detaching an anchored Markdown Document replays placement and redirect cle
   } finally { ForestFiles.prototype.relocateDetachedFile = relocate; }
 
   const moveJournalPath = join(root, ".meta", "move-entry.pending.json");
-  const { detachedRedirect, entryIdentity, ...legacyMove } = JSON.parse(await readFile(moveJournalPath, "utf8"));
+  const { detachedRedirect, entryIdentity } = JSON.parse(await readFile(moveJournalPath, "utf8"));
   assert.equal(detachedRedirect, redirect);
-  assert.equal(entryIdentity, legacyMove.detachedIdentity);
-  await writeFile(moveJournalPath, JSON.stringify(legacyMove));
-  await writeFile(join(root, ".meta", "change-region-parent.pending.json"), JSON.stringify({
-    kind: "markdown", node: change.node, previousRedirect: redirect,
-    relocation: "archive/Observation.md", originalPath: original.relativePath,
-  }));
+  assert.ok(entryIdentity);
   await writeFile(destination, "Edited research");
 
   store = await ForestStore.open(root);
@@ -518,6 +512,16 @@ test.each([[false], [true]])("a replacement retains a separate identity after in
   assert.equal(await readFile(join(root, "recovered research.md"), "utf8"), "Saved research");
 });
 
+async function interruptedFolderMove(store: ForestStore, root: string, from: string, folder: string) {
+  const move = ForestFiles.prototype.move;
+  ForestFiles.prototype.move = async function (path, ...args) {
+    await move.call(this, path, ...args);
+    if (this.root === root && path === from) throw new Error("Interrupted move");
+  };
+  try { await assert.rejects(store.moveEntry(from, folder, "folder"), /Interrupted move/); }
+  finally { ForestFiles.prototype.move = move; }
+}
+
 test("folder relocation replays after a rename and preserves path boundaries and stable IDs", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);
@@ -537,8 +541,7 @@ test("folder relocation replays after a rename and preserves path boundaries and
   await assert.rejects(store.moveEntry("readings", "archive", "folder"), /occupied/);
   await rmdir(join(root, "archive", "readings"));
 
-  await writeFile(join(root, ".meta", "move-entry.pending.json"), JSON.stringify({ from: "readings", to: "archive/readings", kind: "folder" }));
-  await rename(join(root, "readings"), join(root, "archive", "readings"));
+  await interruptedFolderMove(store, root, "readings", "archive");
   const reopened = await ForestStore.open(root);
   const after = await reopened.snapshot();
   assert.equal((await reopened.readResource(file.resourceId)).resource.relativePath, target);
@@ -547,8 +550,8 @@ test("folder relocation replays after a rename and preserves path boundaries and
   assert.equal((await reopened.readTree(tree.id)).id, tree.id);
   const chat = await reopened.readChat(saved.id);
   const savedNote = await reopened.readNote(note.id);
-  const savedMark = JSON.parse(await readFile(join(root, ".meta", "anchors-v1-backup", highlight.id + ".json"), "utf8"));
-  assert.deepEqual(after.anchors, []);
+  const savedMark = await reopened.readAnchor(highlight.id);
+  assert.deepEqual(after.anchors, [savedMark]);
   for (const anchor of [chat.reference?.anchor, savedNote.anchor, savedMark.anchor]) {
     assert.ok(anchor && "source" in anchor);
     assert.equal(anchor.source.relativePath, target);
@@ -623,8 +626,8 @@ test.each([[false], [true]])("a copied Forest replays a pending file move with s
   await assert.rejects(readFile(join(copy, ".meta", "move-entry.pending.json")), { code: "ENOENT" });
 });
 
-test.each([[false, false], [true, false], [false, true], [true, true]])(
-  "a copied Forest replays a folder move with a hard-linked bystander (already moved: %s, legacy journal: %s)", async (alreadyMoved, legacy) => {
+test.each([false, true])(
+  "a copied Forest replays a folder move with a hard-linked bystander (already moved: %s)", async alreadyMoved => {
   const { root, parent } = await temporary();
   await mkdir(join(root, "archive"));
   await writeFile(join(parent, "bystander.txt"), "Unrelated to the Forest Nodes.");
@@ -646,13 +649,6 @@ test.each([[false, false], [true, false], [false, true], [true, true]])(
   try {
     await assert.rejects(store.moveEntry("readings", "archive", "folder"), /Interrupted folder move/);
   } finally { ForestFiles.prototype.move = move; }
-  if (legacy) {
-    const journal = join(root, ".meta", "move-entry.pending.json");
-    const saved = JSON.parse(await readFile(journal, "utf8"));
-    delete saved.sourceNodes;
-    delete saved.sourceImages;
-    await writeFile(journal, JSON.stringify(saved));
-  }
 
   const copy = join(parent, "Portable copy");
   await cp(root, copy, { recursive: true });
@@ -858,7 +854,7 @@ test("a withdrawn destination Image cannot verify a different Image's move in a 
   assert.equal(recovered.images.find(image => image.relativePath === destinationPath)?.id, source.id);
 });
 
-test.each([["stale available destination"], ["withdrawn destination"], ["restored source"], ["legacy journal"]])(
+test.each([["stale available destination"], ["withdrawn destination"], ["restored source"]])(
   "a copied folder move preserves the source Image ID when destination history has identical bytes (%s)", async state => {
   const { root, parent } = await temporary(false);
   const bytes = Buffer.from("89504e470d0a1a0a01", "hex");
@@ -891,12 +887,6 @@ test.each([["stale available destination"], ["withdrawn destination"], ["restore
   try {
     await assert.rejects(store.moveEntry(sourceFolder, dirname(destinationFolder), "folder"), /Interrupted folder move/);
   } finally { ForestFiles.prototype.move = move; }
-  if (state === "legacy journal") {
-    const journal = join(root, ".meta", "move-entry.pending.json");
-    const saved = JSON.parse(await readFile(journal, "utf8"));
-    delete saved.sourceImages;
-    await writeFile(journal, JSON.stringify(saved));
-  }
 
   const copy = join(parent, "Portable copy");
   await cp(root, copy, { recursive: true });
@@ -912,65 +902,20 @@ test.each([["stale available destination"], ["withdrawn destination"], ["restore
   assert.equal(images.find(image => image.relativePath === previous.relativePath)?.id, source.id);
 });
 
-test("a copied Forest leaves ambiguous legacy Image ownership pending while unrelated work continues", async () => {
-  const { root, parent } = await temporary(false);
-  await mkdir(join(root, "readings"));
-  await mkdir(join(root, "archive", "readings"), { recursive: true });
-  const sourcePath = "readings/Figure.png";
-  const destinationPath = "archive/readings/Figure.png";
-  const bytes = Buffer.from("89504e470d0a1a0a01", "hex");
-  await writeFile(join(root, sourcePath), bytes);
-  await writeFile(join(root, destinationPath), bytes);
-  await writeFile(join(parent, "bystander.txt"), "Unrelated file.");
-  await link(join(parent, "bystander.txt"), join(root, "readings", "bystander.txt"));
-  const store = await ForestStore.open(root);
-  const { images } = await store.explorerSnapshot();
-  const source = images.find(image => image.relativePath === sourcePath)!;
-  const history = images.find(image => image.relativePath === destinationPath)!;
-  await rename(join(root, "archive", "readings"), join(parent, "Withdrawn destination"));
-
-  const move = ForestFiles.prototype.move;
-  ForestFiles.prototype.move = async function (from, ...args) {
-    await move.call(this, from, ...args);
-    if (this.root === root && from === "readings") throw new Error("Interrupted folder move");
-  };
-  try {
-    await assert.rejects(store.moveEntry("readings", "archive", "folder"), /Interrupted folder move/);
-  } finally { ForestFiles.prototype.move = move; }
-
-  const copy = join(parent, "Portable copy");
-  await cp(root, copy, { recursive: true });
-  const journal = join(copy, ".meta", "move-entry.pending.json");
-  const saved = JSON.parse(await readFile(journal, "utf8"));
-  assert.equal(saved.entryRevision, undefined);
-  assert.deepEqual(saved.sourceNodes, [{ kind: "image", relativePath: sourcePath, revision: source.revision }]);
-  delete saved.sourceImages;
-  await writeFile(journal, JSON.stringify(saved));
-  const metadataPaths = [source, history].map(image => `.meta/images/${image.id}.json`);
-  await writeFile(join(copy, metadataPaths[0]), JSON.stringify({ ...source, relativePath: destinationPath }));
-  const originalRecords = await Promise.all(metadataPaths.map(path => readFile(join(copy, path), "utf8")));
-
-  const reopened = await ForestStore.open(copy);
-  assert.equal(await reopened.resolveNodePath(destinationPath), undefined);
-  for (const [index, image] of [source, history].entries()) {
-    assert.equal(await reopened.resolveNodePath(metadataPaths[index]), undefined);
-    await assert.rejects(reopened.readImage(image.id), /move is still pending/);
-    await assert.rejects(reopened.readResource(image.id), /move is still pending/);
-  }
-  const markdown = await reopened.createMarkdown("Unrelated.md", "Independent work.");
-  assert.equal((await reopened.readResource(markdown.resourceId)).content, "Independent work.");
-  assert.ok(!(await reopened.explorerSnapshot()).images.some(image => image.relativePath === destinationPath));
-  const capture = randomUUID();
-  await reopened.saveScreenshot(capture, bytes);
-  assert.deepEqual(await reopened.readScreenshot(capture), bytes);
-  const imageIndex = JSON.parse(await readFile(join(copy, ".meta", "images", "index.json"), "utf8"));
-  assert.equal(imageIndex[destinationPath], undefined);
-  assert.equal(imageIndex[`.meta/image-store/${capture}.png`]?.id, capture);
-  assert.deepEqual(await Promise.all(metadataPaths.map(path => readFile(join(copy, path), "utf8"))), originalRecords);
-  assert.deepEqual(JSON.parse(await readFile(journal, "utf8")), saved);
+test("a path-only move journal cannot move a replacement on reopen", async () => {
+  const { root } = await temporary();
+  const source = join(root, "Source.md");
+  await writeFile(source, "replacement");
+  const journal = join(root, ".meta", "move-entry.pending.json");
+  const saved = JSON.stringify({ from: "Source.md", to: "Other.md", kind: "file" });
+  await writeFile(journal, saved);
+  await assert.rejects(ForestStore.open(root), /Incomplete pending forest move/);
+  assert.equal(await readFile(source, "utf8"), "replacement");
+  assert.equal(await readFile(journal, "utf8"), saved);
+  await assert.rejects(readFile(join(root, "Other.md")), { code: "ENOENT" });
 });
 
-test.each([[false], [true]])("a withdrawn Markdown Document leaves intact siblings recoverable in a copied Forest (legacy journal: %s)", async legacy => {
+test("a withdrawn Markdown Document leaves intact siblings recoverable in a copied Forest", async () => {
   const { root, parent } = await temporary();
   await mkdir(join(root, "archive"));
   await writeFile(join(parent, "bystander.txt"), "Unrelated file.");
@@ -993,13 +938,6 @@ test.each([[false], [true]])("a withdrawn Markdown Document leaves intact siblin
   try {
     await assert.rejects(store.moveEntry("readings", "archive", "folder"), /Interrupted folder move/);
   } finally { ForestFiles.prototype.move = move; }
-  if (legacy) {
-    const journal = join(root, ".meta", "move-entry.pending.json");
-    const saved = JSON.parse(await readFile(journal, "utf8"));
-    delete saved.sourceNodes;
-    delete saved.sourceImages;
-    await writeFile(journal, JSON.stringify(saved));
-  }
 
   const copy = join(parent, "Portable copy");
   await cp(root, copy, { recursive: true });
@@ -1165,7 +1103,7 @@ test("a copied Forest leaves an uncertain folder move pending until its placemen
   assert.deepEqual(pending.notes, []);
   assert.deepEqual(pending.images, []);
   await assert.rejects(reopened.readNote(noteId), /move is still pending/);
-  await assert.rejects(reopened.updateNote(noteId, "Observation", "Wrong copy."), /move is still pending/);
+  await assert.rejects(reopened.writeMarkdown(noteId, pending.forest.resources.find(file => file.resourceId === noteId)!.revision, "Wrong copy."), /move is still pending/);
   await assert.rejects(reopened.readImage(image.id), /move is still pending/);
   await assert.rejects(reopened.readResource(image.id), /move is still pending/);
   await assert.rejects(reopened.planEntryDeletion(source.relativePath, "file"), /move is still pending/);
@@ -2193,14 +2131,13 @@ test("folder deletion cascades from its files, preserves standalone Conversation
   assert.ok(!(await readdir(join(root, ".meta"))).some(name => name.startsWith("delete-")));
 });
 
-test("the current portable fixture opens with the same Nodes, References and Turns as its legacy counterpart", async () => {
-  const current = await temporary();
-  const legacy = await temporary("legacy");
-  assert.equal(JSON.parse(await readFile(join(current.root, ".meta/forest.json"), "utf8")).version, 2);
-  const opened = await ForestStore.open(current.root);
-  const migrated = await ForestStore.open(legacy.root);
-  assert.deepEqual(await opened.snapshot(), await migrated.snapshot());
-  await assert.rejects(readFile(join(current.root, ".meta/forest.v1.bak")), { code: "ENOENT" });
+test("opening a current portable Forest retains its identity across repeated opens", async () => {
+  const { root } = await temporary();
+  const first = await (await ForestStore.open(root)).snapshot();
+  assert.equal(first.forest.version, 2);
+  assert.equal(first.chats.length, 5);
+  assert.equal(first.notes.length, 2);
+  assert.deepEqual(await (await ForestStore.open(root)).snapshot(), first);
 });
 
 test("restoring damaged PDF and Markdown file records retains every Reference in a portable Forest", async () => {
@@ -2259,59 +2196,19 @@ test("mixed Forest References agree across Explorer, the map, reparenting, and a
   await assert.rejects(store.previewParentChange(change), /Parents is unavailable/);
 });
 
-test("opening a legacy forest moves conversations and adds references without changing their content", async () => {
-  const { root, parent } = await temporary("legacy");
-  const legacy = join(root, ".chats");
-  const files = await readdir(legacy);
-  const records = await Promise.all(files.map(async file => {
-    const { parent, ...original } = JSON.parse(await readFile(join(legacy, file), "utf8")) as ChatRecordV1 & { parent: ChatParentV1 | null };
-    return { file, parent, original };
-  }));
-  const anchored = records.find(record => record.parent?.kind === "source");
-  assert.ok(anchored?.parent, "Expected a legacy Conversation anchored to a source");
-  await writeFile(join(legacy, anchored.file), JSON.stringify({
-    ...anchored.original, parent: null, reference: referenceAt(anchored.parent.anchor),
-  }));
-  const first = await ForestStore.open(root);
-  assert.equal((await first.snapshot()).chats.length, records.length);
-  await assert.rejects(readdir(legacy), { code: "ENOENT" });
-  for (const { file, parent, original } of records) {
-    const { reference, ...migrated } = JSON.parse(await readFile(join(root, ".meta", "conversation", file), "utf8")) as ChatRecordV1;
-    assert.deepEqual(migrated, original);
-    if (parent?.kind === "source") {
-      const { anchor } = parent;
-      assert.deepEqual(reference, { parent: { kind: anchor.source.kind, id: anchor.source.resourceId }, anchor });
-    } else if (parent?.kind === "branch") {
-      const { anchor } = parent;
-      assert.deepEqual(reference, { parent: { kind: "chat", id: anchor.chatId }, anchor });
-    } else {
-      assert.equal(reference, undefined);
-    }
-  }
-  const copied = join(parent, "Migrated forest copy");
-  await cp(root, copied, { recursive: true });
-  const reopened = await ForestStore.open(copied);
-  assert.deepEqual(await reopened.chatSummaries(), await first.chatSummaries());
-});
-
-test("opening a Forest with older Conversation records preserves branches and Turns in canonical records", async () => {
+test("a Conversation with an obsolete Parent field is left intact and reported", async () => {
   const { root } = await temporary();
-  const original = await ForestStore.open(root);
-  const before = await original.snapshot();
-  assert.ok(before.chats.some(chat => chat.reference?.anchor?.kind === "markdown-text"));
-  assert.ok(before.chats.some(chat => chat.reference?.parent.kind === "chat"));
-  const older = join(root, ".meta", "chat");
-  const canonical = join(root, ".meta", "conversation");
-  await rename(canonical, older);
-
-  const migrated = await ForestStore.open(root);
-  assert.deepEqual((await migrated.snapshot()).chats, before.chats);
-  await assert.rejects(readdir(older), { code: "ENOENT" });
+  const store = await ForestStore.open(root);
+  const chat = (await store.snapshot()).chats[0];
+  const path = join(root, ".meta", "conversation", chat.id + ".json");
+  const bytes = JSON.stringify({ ...chat, reference: undefined, parent: null });
+  await writeFile(path, bytes);
   const reopened = await ForestStore.open(root);
-  for (const chat of before.chats) {
-    assert.equal(JSON.parse(await readFile(join(canonical, `${chat.id}.json`), "utf8")).id, chat.id);
-    assert.deepEqual(await reopened.readChat(chat.id), chat);
-  }
+  await assert.rejects(reopened.readChat(chat.id), /Invalid portable forest record/);
+  const after = await reopened.snapshot();
+  assert.equal(after.chats.length, 4);
+  assert.ok(after.warnings.some(message => message.includes(chat.id)));
+  assert.equal(await readFile(path, "utf8"), bytes);
 });
 
 test("Forest Node metadata paths resolve to their nodes after reopening", async () => {
@@ -2431,28 +2328,19 @@ test("links rebuild PDF and image children and their anchors from authoritative 
   assert.deepEqual(await readFile(join(root, pdfPath)), primaryRecord);
 });
 
-test("legacy storage does not commit its version before rebuilding the relationship index", async () => {
-  const { root } = await temporary("legacy");
-  const path = join(root, ".meta/forest.json");
-  const original = await readFile(path, "utf8");
-  const notes = (await readdir(join(root, ".meta/notes"))).map(name => name.replace(/\.json$/, "")).sort();
-  assert.equal(JSON.parse(original).version, 1);
+test("the relationship index can be rebuilt after an interrupted write", async () => {
+  const { root } = await temporary();
+  const store = await ForestStore.open(root);
   const write = ForestFiles.prototype.write;
   ForestFiles.prototype.write = function (name, ...args) {
     if (this.root === root && name === ".meta/links.json") return Promise.reject(new Error("Interrupted link index write"));
     return write.call(this, name, ...args);
   };
-  try {
-    await assert.rejects(ForestStore.open(root), /Interrupted link index write/);
-  } finally { ForestFiles.prototype.write = write; }
-  assert.equal(JSON.parse(await readFile(path, "utf8")).version, 1);
-  assert.equal(await readFile(join(root, ".meta/forest.v1.bak"), "utf8"), original);
-
-  const recovered = await ForestStore.open(root);
-  const snapshot = await recovered.explorerSnapshot();
-  assert.equal(JSON.parse(await readFile(path, "utf8")).version, 2);
-  assert.equal(await readFile(join(root, ".meta/forest.v1.bak"), "utf8"), original);
-  assert.deepEqual(snapshot.notes.map(note => note.id).sort(), notes);
+  try { await assert.rejects(store.explorerSnapshot(), /Interrupted link index write/); }
+  finally { ForestFiles.prototype.write = write; }
+  const snapshot = await (await ForestStore.open(root)).explorerSnapshot();
+  const notes = snapshot.notes.map(note => note.id).sort();
+  assert.equal(notes.length, 2);
   assert.deepEqual(Object.values(snapshot.links).flat().map(child => child.id).filter(id => notes.includes(id)).sort(), notes);
   assert.deepEqual(JSON.parse(await readFile(join(root, ".meta/links.json"), "utf8")), JSON.parse(JSON.stringify(snapshot.links)));
 });
@@ -2504,7 +2392,9 @@ test("the chat index uses summaries on reopen and rebuilds after authoritative c
   const first = await store.explorerSnapshot();
   const entry = first.chats[0];
   const indexPath = join(root, ".meta", "conversation", "index.json");
-  assert.equal(JSON.parse(await readFile(indexPath, "utf8")).version, 1);
+  const cached = JSON.parse(await readFile(indexPath, "utf8"));
+  assert.equal(cached.version, 2);
+  assert.equal(Object.hasOwn(cached, "roots"), false);
   let reads = 0;
   const read = ForestFiles.prototype.read;
   ForestFiles.prototype.read = function (name) {
@@ -2572,10 +2462,11 @@ test("a published Markdown Document and its Conversation result recover together
     title: "Recovered sheet", parent: { kind: "chat", id: chat.id },
     revision: parseDocumentRevision("sha256:" + createHash("sha256").update(content).digest("hex")) };
   const journal = join(root, ".meta", "create-markdown-file.pending.json");
-  await writeFile(journal, JSON.stringify({ version: 1, chatId: chat.id, attemptId: attempt.id, file, content,
+  await writeFile(join(root, relativePath), content);
+  const identity = filesystemEntryIdentity(await new ForestFiles(root).stat(relativePath));
+  await writeFile(journal, JSON.stringify({ version: 1, identity, chatId: chat.id, attemptId: attempt.id, file, content,
     answer: attempt.answer, finishedAt: attempt.finishedAt,
     output: { title: file.title, evidence: { sources: [], skipped: [], searches: [], citations: [] } } }));
-  await writeFile(join(root, relativePath), content);
   const reopened = await ForestStore.open(root);
   assert.equal((await reopened.readResource(file.resourceId)).content, content);
   const completed = (await reopened.readChat(chat.id)).turns.at(-1)!.attempt;
@@ -2684,8 +2575,7 @@ test("standalone chat locations agree with the index after direct moves and inte
       { kind: "standalone", folder });
   };
   await position(store, "archive/nested");
-  await writeFile(join(root, ".meta", "move-entry.pending.json"), JSON.stringify({ from: "archive", to: "moved/archive", kind: "folder" }));
-  await rename(join(root, "archive"), join(root, "moved", "archive"));
+  await interruptedFolderMove(store, root, "archive", "moved");
   const reopened = await ForestStore.open(root);
   await position(reopened, "moved/archive/nested");
   const index = join(root, ".meta", "conversation", "index.json");
@@ -2734,7 +2624,7 @@ test("fixture round trip, source changes and deletions preserve portable notes a
   await rename(join(root, source.relativePath), join(parent, "removed.md"));
   const note = { ...first.notes[0], body: "Remember this passage." };
   const anchorId = randomUUID();
-  await store.updateNote(note.id, note.title ?? "", note.body);
+  await store.writeMarkdown(note.id, (await store.readResource(note.id)).resource.revision, note.body);
   await store.saveAnchor(anchorId, note.anchor!);
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XOWQAAAAASUVORK5CYII=", "base64");
   await store.saveScreenshot(anchorId, png);
@@ -2745,53 +2635,31 @@ test("fixture round trip, source changes and deletions preserve portable notes a
   assert.equal(reopened.forest.id, first.forest.id);
   assert.deepEqual(reopened.chats, first.chats);
   assert.deepEqual(await copy.readNote(note.id), note);
-  const archived = JSON.parse(await readFile(join(relocated, ".meta", "anchors-v1-backup", anchorId + ".json"), "utf8"));
-  assert.deepEqual(archived.anchor, note.anchor);
+  assert.deepEqual((await copy.readAnchor(anchorId)).anchor, note.anchor);
   assert.deepEqual(await copy.readScreenshot(anchorId), png);
   assert.equal(reopened.availableResourceIds.includes(source.resourceId), false);
   assert.deepEqual(reopened.notes[1], first.notes[1]);
 });
 
-test("partial chat or note preserves healthy siblings and invalid bytes", async () => {
+test("partial chat preserves healthy siblings and invalid bytes", async () => {
   const { root } = await temporary();
   const store = await ForestStore.open(root);
   const first = await store.snapshot();
   const chat = first.chats[0];
   const path = join(root, ".meta", "conversation", chat.id + ".json");
   await writeFile(path, "{");
-  await writeFile(join(root, ".meta/notes", randomUUID() + ".json"), JSON.stringify({}));
   const after = await store.snapshot();
   assert.equal(after.chats.length, 4);
   assert.equal(after.notes.length, 2);
-  assert.equal(after.warnings.length, 2);
+  assert.equal(after.warnings.length, 1);
   await assert.rejects(store.saveChat(chat));
   assert.equal(await readFile(path, "utf8"), "{");
 });
 
-test("opening migrates v0 once with a byte-exact backup and refuses unknown versions", async () => {
-  const { root } = await temporary("legacy");
-  const file = join(root, ".meta/forest.json");
-  const original = JSON.parse(await readFile(file, "utf8"));
-  const legacy = { ...original, version: 0 };
-  delete legacy.settings;
-  const bytes = JSON.stringify(legacy);
-  await writeFile(file, bytes);
-  const store = await ForestStore.open(root);
-  const migrated = await store.snapshot();
-  assert.equal(migrated.forest.id, original.id);
-  assert.deepEqual(migrated.forest.trees, original.trees);
-  assert.equal(migrated.forest.settings.webSearch, "ask");
-  assert.equal(await readFile(join(root, ".meta/forest.v0.bak"), "utf8"), bytes);
-  const future = JSON.stringify({ ...original, version: 8 });
-  await writeFile(file, future);
-  await assert.rejects(ForestStore.open(root));
-  assert.equal(await readFile(file, "utf8"), future);
-});
-
-test("opening an unsupported format leaves its directories and pending records untouched", async () => {
-  const { root } = await temporary("legacy");
+test.each([0, 1, 99])("opening unsupported version %d leaves directories and pending records untouched", async version => {
+  const { root } = await temporary();
   const path = join(root, ".meta/forest.json");
-  const future = JSON.stringify({ version: 99 });
+  const future = JSON.stringify({ version });
   await writeFile(path, future);
   await writeFile(join(root, ".meta/write-forest.pending.json"), "Future journal");
   const before = (await readdir(root, { recursive: true })).sort();
@@ -2825,17 +2693,16 @@ test("new folders, deduplicated tree creation, serialized updates and pending tr
   ]);
   assert.equal(latest.label, "xx");
   const third = thread();
-  const transaction = { tree: one.tree, chat: { ...third.chat, treeId: first.treeId, reference: undefined, parent: null } };
+  const transaction = { tree: one.tree, chat: { ...third.chat, treeId: first.treeId } };
   await writeFile(join(root, ".meta/create-chat.pending.json"), JSON.stringify(transaction));
-  const legacyPath = join(root, ".meta", "conversation", `${second.id}.json`);
-  await writeFile(legacyPath, JSON.stringify({ ...second, reference: undefined, parent: null }));
+  const savedPath = join(root, ".meta", "conversation", `${second.id}.json`);
   const recovered = await ForestStore.open(root);
   const after = await recovered.snapshot();
   assert.equal(after.forest.trees.length, 1);
   assert.equal(after.chats.length, 3);
   const reference = { parent: { kind: resource.kind, id: resource.resourceId } };
   assert.deepEqual(await recovered.readChat(transaction.chat.id), { ...third.chat, treeId: first.treeId, reference });
-  assert.deepEqual(JSON.parse(await readFile(legacyPath, "utf8")), second);
+  assert.deepEqual(JSON.parse(await readFile(savedPath, "utf8")), second);
   const explorer = await recovered.explorerSnapshot();
   assert.ok(explorer.links[resource.resourceId].some(child => child.id === second.id && child.anchor === undefined));
 
@@ -2863,7 +2730,7 @@ test("forest reads and writes reject linked metadata, hard-linked resources and 
   const localNotes = join(root, ".meta/markdown");
   await rename(localNotes, externalNotes);
   await symlink(externalNotes, localNotes, process.platform === "win32" ? "junction" : "dir");
-  await assert.rejects(store.updateNote(first.notes[0].id, "overwrite", "overwrite"));
+  await assert.rejects(store.writeMarkdown(first.notes[0].id, first.forest.resources.find(file => file.resourceId === first.notes[0].id)!.revision, "overwrite"));
   assert.equal(await readFile(join(root, first.notes[0].relativePath!), "utf8"), first.notes[0].body);
 });
 
@@ -2871,14 +2738,14 @@ test("a truncated manifest is restored with its unreadable bytes preserved", asy
   const { root } = await temporary();
   const original = await (await ForestStore.open(root)).snapshot();
   const manifest = join(root, ".meta/forest.json");
-  await writeFile(manifest, '{"version":1,');
+  await writeFile(manifest, '{"version":2,');
   const restored = await (await ForestStore.open(root)).snapshot();
   assert.deepEqual(restored.forest, original.forest);
   assert.deepEqual(restored.chats, original.chats);
   assert.match(restored.warnings[0], /Restored/);
   const damaged = (await readdir(join(root, ".meta"))).find(name => name.startsWith("forest.damaged-"));
   assert.ok(damaged);
-  assert.equal(await readFile(join(root, ".meta", damaged), "utf8"), '{"version":1,');
+  assert.equal(await readFile(join(root, ".meta", damaged), "utf8"), '{"version":2,');
 });
 
 const windowsFixtures = fileURLToPath(new URL("../../" + workspaceLocations.fixtures.windows + "/", import.meta.url));
@@ -2938,7 +2805,7 @@ test("linked deletion previews distinct descendants, rejects stale confirmation 
   const note = { version: 1 as const, id: parseUuid(randomUUID()), parent: { kind: "chat" as const, id: chats[0].id }, body: "Attached" };
   await store.saveNote(note);
   await assert.rejects(store.confirmDeletion(anchor, plan), /changed/);
-  await store.updateNote(note.id, "Edited", "Changed");
+  await store.writeMarkdown(note.id, (await store.readResource(note.id)).resource.revision, "Changed");
   const next = await store.planDeletion(anchor);
   assert.ok(next.notes.includes(note.id));
   await store.confirmDeletion(anchor, next);
@@ -2969,8 +2836,7 @@ test("deleting individual explorer items preserves adjacent records and removes 
   const after = await (await ForestStore.open(root)).snapshot();
   assert.ok(after.forest.trees.every(entry => entry.id !== tree.id));
   assert.equal(after.chats.length, before.chats.length - 1);
-  assert.equal(after.anchors.length, 0);
-  assert.ok(await readFile(join(root, ".meta", "anchors-v1-backup", mark.id + ".json")));
+  assert.deepEqual(after.anchors, [mark]);
 });
 
 test("PDF links survive a unique move, replacement, return of the original, and copying the forest", async () => {
@@ -3005,7 +2871,7 @@ test("PDF links survive a unique move, replacement, return of the original, and 
   const reopened = await ForestStore.open(copy);
   assert.deepEqual(new Set((await reopened.snapshot()).availableResourceIds), new Set([source.resourceId, note.id]));
   const { relativePath: _relativePath, ...saved } = await reopened.readNote(note.id);
-  assert.deepEqual(saved, note);
+  assert.deepEqual(saved, { ...note, parent: referenceAt(note.anchor).parent });
 });
 
 test("ambiguous duplicate PDFs keep old source links unavailable after reopen", async () => {
@@ -3337,7 +3203,7 @@ test("selection rollback preserves the full folder name when its path is reused"
   assert.equal(await readFile(join(root, restored, "Original.txt"), "utf8"), "Original contents.");
 });
 
-test.each(["markdown", "pdf"] as const)("legacy manifest recovery recognizes a %s metadata tombstone", async kind => {
+test.each(["markdown", "pdf"] as const)("selection recovery recognizes a %s metadata tombstone", async kind => {
   const { root } = await temporary(false);
   const path = kind === "markdown" ? "Parent.md" : "Parent.pdf";
   await writeFile(join(root, path), kind === "markdown" ? "Parent." : "%PDF-1.7\n");
@@ -3346,7 +3212,6 @@ test.each(["markdown", "pdf"] as const)("legacy manifest recovery recognizes a %
   const child = await store.createMarkdown("Child.md", "Child.");
   const change = { node: { kind: "markdown", id: child.resourceId }, parent: { kind, id: parent.resourceId } } as const;
   await store.confirmParentChange(change, (await store.previewParentChange(change)).version);
-  const forest = (await store.explorerSnapshot()).forest;
   const plan = await store.planEntryDeletion(path, "file");
   const move = ForestFiles.prototype.move;
   let staged = "";
@@ -3362,7 +3227,6 @@ test.each(["markdown", "pdf"] as const)("legacy manifest recovery recognizes a %
   await writeFile(journalPath, JSON.stringify(journal));
   await rm(join(root, staged));
   await writeFile(join(root, path), "Replacement.");
-  await writeFile(join(root, ".meta", "forest.json"), JSON.stringify(forest));
   const metadataPath = join(root, ".meta", kind, parent.resourceId + ".json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
   await writeFile(metadataPath, JSON.stringify({ ...metadata, deleted: true }));
@@ -3422,4 +3286,42 @@ test.each([false, true])("recovery preserves staged symlink replacements (starte
   }
   await ForestStore.open(root);
   assert.equal(await readlink(join(root, recovered)), external);
+});
+
+test.each([".chats/entry.json", ".meta/chat/entry.json", ".meta/notes/entry.json", ".meta/images/entry.json"])(
+  "unmarked metadata at %s is never converted into a new Forest", async name => {
+    const { root } = await temporary(false);
+    const path = join(root, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "preserved");
+    const before = (await readdir(root, { recursive: true })).sort();
+    await assert.rejects(ForestStore.open(root), /Forest manifest is missing/);
+    assert.deepEqual((await readdir(root, { recursive: true })).sort(), before);
+    assert.equal(await readFile(path, "utf8"), "preserved");
+  },
+);
+
+test("an unsupported manifest journal is refused before preparing directories", async () => {
+  const { root } = await temporary(false);
+  await mkdir(join(root, ".meta"));
+  const journal = join(root, ".meta/write-forest.pending.json");
+  const data = JSON.stringify({ version: 1, forest: {} });
+  await writeFile(journal, data);
+  await assert.rejects(ForestStore.open(root), /Invalid pending Forest manifest/);
+  assert.deepEqual(await readdir(join(root, ".meta")), ["write-forest.pending.json"]);
+  assert.equal(await readFile(journal, "utf8"), data);
+});
+
+test("only a current backup can restore a missing manifest", async () => {
+  const { root } = await temporary(false);
+  await mkdir(join(root, ".meta"));
+  const backup = join(root, ".meta/forest.bak");
+  await writeFile(backup, JSON.stringify({ version: 1 }));
+  await assert.rejects(ForestStore.open(root), /Unsupported forest manifest version/);
+  assert.deepEqual(await readdir(join(root, ".meta")), ["forest.bak"]);
+  const current = await readFile(join(fixture, ".meta/forest.json"), "utf8");
+  const data = JSON.stringify({ ...JSON.parse(current), resources: [], trees: [], children: [] });
+  await writeFile(backup, data);
+  await ForestStore.open(root);
+  assert.equal(await readFile(join(root, ".meta/forest.json"), "utf8"), data);
 });

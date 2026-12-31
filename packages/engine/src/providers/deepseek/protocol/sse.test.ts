@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { answerDeepSeek, type DeepSeekTransport } from "./requests";
+import { answerDeepSeek } from "./requests";
+import type { ProviderTransport } from "../../traffic";
 import { answerDeepSeekMessages } from "./messages";
 import { latestReminder } from "./chat-exchange";
-import { openAIStream } from "./openai-stream";
+import { openAIStream } from "../../chat/openai-stream";
 import type { ChatProviderRequest } from "../../../shared/provider-contracts";
 
 function fragmented(data: string) {
@@ -125,11 +126,11 @@ test("reads CR and mixed line endings but requires a complete terminal SSE event
 const question: ChatProviderRequest = { messages: [{ role: "user", text: "Explain this result." }], evidence: [] };
 const codecOptions = { model: "deepseek-flash", structured: false };
 const codecs = [
-  { name: "Chat Completions", run: (signal: AbortSignal, transport: DeepSeekTransport) =>
+  { name: "Chat Completions", run: (signal: AbortSignal, transport: ProviderTransport) =>
     answerDeepSeek(question, signal, { ...codecOptions, transport, readKey: () => "fixture" }) },
-  { name: "Responses", run: (signal: AbortSignal, transport: DeepSeekTransport) =>
+  { name: "Responses", run: (signal: AbortSignal, transport: ProviderTransport) =>
     answerDeepSeek(question, signal, { ...codecOptions, transport, responses: true, readKey: () => "fixture" }) },
-  { name: "Messages", run: (signal: AbortSignal, transport: DeepSeekTransport) =>
+  { name: "Messages", run: (signal: AbortSignal, transport: ProviderTransport) =>
     answerDeepSeekMessages(question, signal, { ...codecOptions, transport, key: "fixture" }) },
 ];
 
@@ -185,7 +186,7 @@ test("sends a metadata reminder only when opted in and using Chat Completions", 
   const request = { messages: [{ role: "user" as const, text: "Earlier context" }, { role: "user" as const, text: "Latest question" }],
     evidence: [] };
   const requests: Record<string, unknown>[] = [];
-  const transport: DeepSeekTransport = async (url, options) => {
+  const transport: ProviderTransport = async (url, options) => {
     requests.push(JSON.parse(String(options.body)));
     if (url.endsWith("/responses")) {
       return frames([{ type: "response.completed", response: { status: "completed", output: [{ type: "message",

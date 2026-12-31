@@ -60,7 +60,7 @@ export function createConversationPanel(id: string, host: ConversationHost,
     const reference = options.summary(id)?.reference;
     const parent = options.sourceId();
     const file = session.forest.resources.find(entry => entry.resourceId === parent);
-    const source = file ?? session.images?.find(entry => entry.id === parent);
+    const source = file ?? session.images.find(entry => entry.id === parent);
     const ancestors: ChatSummary[] = [];
     const parentChatId = draft?.kind === "unanchored-branch" ? draft.chatId
       : draft?.kind === "branch" ? draft.anchor.chatId
@@ -109,16 +109,16 @@ export function createConversationPanel(id: string, host: ConversationHost,
       const session = options.session();
       return [
         ...session.chats.map(chat => chat.reference?.anchor),
-        ...(session.notes ?? []).map(note => note.anchor),
+        ...session.notes.map(note => note.anchor),
         ...anchoredFileEntries(session).map(file => file.anchor),
-        ...(session.anchors ?? []).map(mark => mark.anchor),
+        ...session.anchors.map(mark => mark.anchor),
       ].filter((anchor): anchor is ChatTextAnchorV1 | WholeAnswerAnchorV1 =>
         (anchor?.kind === "chat-text" || anchor?.kind === "whole-answer") && anchor.chatId === id);
     },
-    updateDetails: host.updateChat ? async (label, bookmarked) => {
-      await host.updateChat!(id, label, bookmarked);
+    async updateDetails(label, bookmarked) {
+      await host.updateChat(id, label, bookmarked);
       await refresh.refresh();
-    } : undefined,
+    },
     async updateSourceContext(mode) {
       await host.setConversationSourceContext(id, mode);
       await refresh.refresh();
@@ -130,8 +130,8 @@ export function createConversationPanel(id: string, host: ConversationHost,
       await refresh.refresh();
       if (!signal.aborted) await refresh.readTranscript(id, true);
     },
-    retry: conversation && host.retry ? async (questionId, attemptId) => {
-      const result = await host.retry!(id, questionId, attemptId);
+    retry: conversation ? async (questionId, attemptId) => {
+      const result = await host.retry(id, questionId, attemptId);
       if (result.kind === "started") await refresh.refresh();
       return result;
     } : undefined,

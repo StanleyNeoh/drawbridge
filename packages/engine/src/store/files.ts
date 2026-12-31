@@ -115,7 +115,7 @@ export class ForestFiles {
     await rename(source, destination);
   }
 
-  relocateDetachedFile(from: string, to: string, revision: DocumentRevision, identity?: FilesystemEntryIdentity) {
+  relocateDetachedFile(from: string, to: string, revision: DocumentRevision, identity: FilesystemEntryIdentity) {
     return this.relocateLinkedFile(from, to, revision, identity);
   }
 
@@ -123,7 +123,7 @@ export class ForestFiles {
     return this.relocateLinkedFile(from, to, revision, identity, { beforeCommit });
   }
 
-  private async relocateLinkedFile(from: string, to: string, revision: DocumentRevision, identity?: FilesystemEntryIdentity,
+  private async relocateLinkedFile(from: string, to: string, revision: DocumentRevision, identity: FilesystemEntryIdentity,
     publication?: { beforeCommit?: () => Promise<void> }) {
     // A journaled hard link claims the destination atomically. If interrupted before
     // unlinking, replay recognizes the exact same entry rather than claiming an occupied name.
@@ -141,7 +141,7 @@ export class ForestFiles {
     }
     const existing = await stat(destination);
     async function matches(path: string, expected: NonNullable<typeof original>) {
-      if (!expected.isFile() || identity !== undefined && filesystemEntryIdentity(expected) !== identity) return false;
+      if (!expected.isFile() || filesystemEntryIdentity(expected) !== identity) return false;
       const file = await open(path, "r");
       try {
         const actual = await file.stat({ bigint: true });
@@ -152,12 +152,12 @@ export class ForestFiles {
     }
     if (!original) {
       return !!existing && existing.isFile() && existing.nlink === 1n &&
-        (identity === undefined ? await matches(destination, existing) : filesystemEntryIdentity(existing) === identity);
+        filesystemEntryIdentity(existing) === identity;
     }
     if (existing) {
       if (original.dev !== existing.dev || original.ino !== existing.ino) return false;
       if (original.nlink !== 2n || existing.nlink !== 2n) throw new Error("The pending move source changed");
-      if (identity !== undefined && filesystemEntryIdentity(original) !== identity) throw new Error("The pending move source changed");
+      if (filesystemEntryIdentity(original) !== identity) throw new Error("The pending move source changed");
       if (!publication && !await matches(source, original)) {
         // An in-place edit reached both names. Roll back the published name
         // while the original still holds the edited bytes.

@@ -256,8 +256,7 @@ export function createMarkdownDocumentPanel(file: ResourceRecord, host: Markdown
     const unsubscribe = writes.subscribe(refreshSave);
     lifetime.signal.addEventListener("abort", unsubscribe, { once: true });
     refreshSave();
-    const parentOfDocument = () => options.session().notes?.find(note => note.id === id && note.relativePath)
-      ?? options.session().forest.resources.find(entry => entry.resourceId === id);
+    const parentOfDocument = () => options.session().forest.resources.find(entry => entry.resourceId === id);
     const parentButton = button("", () => {
       const latest = parentOfDocument();
       if (latest) options.openParent(panel, id, latest);

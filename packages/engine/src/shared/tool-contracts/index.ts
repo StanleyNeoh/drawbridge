@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { NodeKind, ToolPreferences } from "../../nodes/types";
-import { expandSourceContext } from "./expand-source-context";
 import { createMarkdownFile } from "./create-markdown-file";
 import { requestAnchorContext } from "./request-anchor-context";
 import { editInline } from "./edit-inline";
@@ -8,7 +7,6 @@ import { proposeMarkdownEdits } from "./propose-markdown-edits";
 import { ocrToMarkdown } from "./ocr-to-markdown";
 
 export const toolDefinitions = {
-  [expandSourceContext.name]: expandSourceContext,
   [requestAnchorContext.name]: requestAnchorContext,
   [createMarkdownFile.name]: createMarkdownFile,
   [editInline.name]: editInline,
@@ -48,7 +46,7 @@ export interface ConversationToolDefinition<Schema extends z.ZodType<ResearchToo
   readonly instructions: string;
   readonly kinds: readonly NodeKind[];
   readonly schema: Schema;
-  readonly reply?: "anchor-context" | "legacy-expansion";
+  readonly reply?: "anchor-context";
   readonly example?: ResearchToolCall;
 }
 

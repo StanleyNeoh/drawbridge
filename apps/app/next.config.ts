@@ -5,7 +5,7 @@ const config: NextConfig = {
   output: "export",
   devIndicators: false,
   turbopack: { root: resolve(import.meta.dirname, "../..") },
-  transpilePackages: ["@drawbridge/workbench", "@drawbridge/core"],
+  transpilePackages: ["@drawbridge/workbench"],
 };
 
 export default config;

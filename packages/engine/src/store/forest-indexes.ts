@@ -1,5 +1,5 @@
 import type { ChatSummary } from "../shared/chat-summary";
-import type { ForestChildSummary, ForestLinks, ForestRootEntry, NoteRecordV1, ResourceRecord } from "../shared/forest-contracts";
+import type { ForestChildSummary, ForestLinks, ForestRootEntry, ResourceRecord } from "../shared/forest-contracts";
 import type { ImageRecord } from "../shared/image-records";
 import { ForestFiles } from "./files";
 import { chatDirectory } from "./layout";
@@ -43,16 +43,16 @@ export function rootEntries(folders: string[], otherFiles: string[], resources: 
   return children;
 }
 
-export async function rebuildLinks(files: ForestFiles, chats: ChatSummary[], notes: NoteRecordV1[],
+export async function rebuildLinks(files: ForestFiles, chats: ChatSummary[],
   resources: ResourceRecord[], images: ImageRecord[]): Promise<ForestLinks> {
   const relationships = new ForestRelationships(forestRelationshipNodes({
-    chats, notes, images, resources: resources.filter(file => !file.deleted),
+    chats, images, resources: resources.filter(file => !file.deleted),
   }));
   const links: Record<string, ForestChildSummary[]> = {};
   for (const { parent, children } of relationships.parentsWithChildren()) {
     links[parent.id] = children.map(({ node: { id, kind }, title, path, anchor }) => {
       const filename = path?.split("/").at(-1);
-      const directory = kind === "chat" ? chatDirectory : kind === "image" ? ".meta/images" : !path ? ".meta/notes" : resourceDirectory(kind);
+      const directory = kind === "chat" ? chatDirectory : kind === "image" ? ".meta/images" : resourceDirectory(kind);
       return { id, kind, title: title || filename || "Note", ...(filename && { filename }), anchor, metaPath: `${directory}/${id}.json` };
     });
   }

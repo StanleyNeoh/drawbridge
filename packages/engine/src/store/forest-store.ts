@@ -6,7 +6,7 @@ import { realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { refreshAnchorPath,
   parseForestNodeRef, parseForestRelativePath, parseUuid, referenceAt,
-  type ChatMessage, type ChatRecordV1, type ForestManifestV1, type NoteRecordV1, type PassageAnchorV1, type QuestionReceipt, type ResourceRecord, type UUID,
+  type ChatMessage, type ChatRecordV1, type ForestManifest, type NoteDraft, type PassageAnchorV1, type QuestionReceipt, type ResourceRecord, type UUID,
   type TreeRecordV1, type DeletionTarget, type ForestNodeRef, type ParentChange, type ParentChangePreview,
 } from "../shared/forest-contracts";
 import type { MarkdownBranchDraft, MarkdownBranchResult } from "../shared/host-contracts";
@@ -18,7 +18,7 @@ import * as records from "./records";
 import { locationKey, ResearchDeletion, type DeletionPlan, type EntryDeletionPreview } from "./deletion";
 import { PendingMove, refreshChatPaths } from "./relocation";
 import { ChatIndex } from "./chat-index";
-import { archiveStandaloneAnchors, chatDirectory } from "./layout";
+import { chatDirectory } from "./layout";
 import { readResourceMetadata, writeResourceMetadata } from "./resource-metadata";
 import { imageResources, readUserImage } from "./user-images";
 import { prepareManagedImages, readImageRecord, readManagedScreenshot,
@@ -86,17 +86,8 @@ export class ForestStore {
     const store = new ForestStore(files);
     await store.writes.open(() => store.storage.prepare(), async () => {
       await store.storage.checkpoints.recover();
-      await archiveStandaloneAnchors(files);
       await prepareManagedImages(files);
-      await store.childNotes.migrate();
-      const forest = await store.storage.manifest();
-      await store.storage.migrateSourceContexts(forest);
-      if (store.storage.needsUpgrade) {
-        const workspace = await store.workspace.explorerSnapshot();
-        await store.storage.finishUpgrade(workspace.forest);
-      } else {
-        await store.chatIndex.list(forest);
-      }
+      await store.chatIndex.list();
       store.readyForRecovery = true;
     });
     return store;
@@ -106,7 +97,7 @@ export class ForestStore {
     return this.storage.settings();
   }
 
-  async readManifest(): Promise<ForestManifestV1> {
+  async readManifest(): Promise<ForestManifest> {
     const forest = await this.storage.manifest();
     return { ...forest, resources: [...forest.resources, ...await imageResources(this.files)] };
   }
@@ -136,7 +127,7 @@ export class ForestStore {
         }
         if (revoke) delete tree.carriedApproval;
       }
-      await this.storage.saveManifest(records.manifest(forest).record);
+      await this.storage.saveManifest(records.manifest(forest));
     });
   }
 
@@ -219,7 +210,7 @@ export class ForestStore {
   }
 
   chatSummaries() {
-    return this.writes.withCurrentRevision(async () => this.chatIndex.list(await this.storage.manifest()));
+    return this.writes.withCurrentRevision(() => this.chatIndex.list());
   }
 
   async readImage(id: string) {
@@ -244,7 +235,7 @@ export class ForestStore {
         const id = parseUuid(metadata[2]);
         switch (metadata[1]) {
           case "conversation":
-            await this.storage.storedChat(id);
+            await this.storage.chat(id);
             return { kind: "chat", id };
           case "images":
             await this.readImage(id);
@@ -317,6 +308,15 @@ export class ForestStore {
     return this.writes.run(() => this.markdownDocuments.reviewEdit(chatId, attemptId, decision));
   }
 
+  recoverMarkdown(id: string, text: string) {
+    return this.writes.run(async () => {
+      const file = await this.storage.resource(id);
+      if (file?.kind !== "markdown") throw new Error("Unknown Markdown source");
+      const stem = file.relativePath.replace(/\.(?:md|markdown)$/i, "");
+      return this.markdownDocuments.create(stem + ".recovered-" + randomUUID() + ".md", text);
+    });
+  }
+
   createMarkdown(path: string, text: string, extraction?: { source: ResourceRecord; signal: AbortSignal }) {
     return this.writes.run(() => this.markdownDocuments.create(path, text, extraction));
   }
@@ -360,13 +360,6 @@ export class ForestStore {
     });
   }
 
-  updateNote(id: string, title: string, body: string) {
-    return this.writes.run(async () => {
-      if (typeof title !== "string" || typeof body !== "string" || !body.trim()) throw new Error("Enter a note body");
-      return this.childNotes.update(id, title, body);
-    });
-  }
-
   addHighlight(value: PassageAnchorV1) {
     return this.writes.run(async () => {
       const anchor = await this.canonicalAnchor(records.anchor(value));
@@ -400,8 +393,7 @@ export class ForestStore {
       const savedReference = structuredClone(current?.reference);
       if (savedReference?.anchor) savedReference.anchor = refreshAnchorPath(savedReference.anchor, resolve);
       const updated = records.chat(update(current));
-      const root = forest.trees.find(tree => tree.id === updated.treeId)?.root;
-      const result = refreshChatPaths(records.normalizeChat(updated, root), resolve);
+      const result = refreshChatPaths(updated, resolve);
       if (result.id !== id) throw new Error("Cannot change chat identity");
       if (current && (!isDeepStrictEqual(result.reference?.parent, savedReference?.parent) ||
           !isDeepStrictEqual(result.reference?.anchor, savedReference?.anchor))) {
@@ -420,13 +412,13 @@ export class ForestStore {
         result.parentHistoryThrough = boundary;
       }
       await this.storage.saveChat(result);
-      await this.chatIndex.updated(forest, result);
+      await this.chatIndex.updated(result);
       return result;
     });
   }
 
   saveChat(record: ChatRecordV1) { return this.updateChat(record.id, () => record); }
-  saveNote(record: NoteRecordV1) {
+  saveNote(record: NoteDraft) {
     return this.writes.run(async () => {
       const note = records.note(record);
       if (!note.body.trim()) throw new Error("Enter a note body");
@@ -541,7 +533,7 @@ export class ForestStore {
       const root = newTree.root;
       const tree = forest.trees.find(item => item.id === newTree.id || (root.kind !== "chat"
         && item.root.kind !== "chat" && item.root.resourceId === root.resourceId)) ?? newTree;
-      let chat = records.normalizeChat(records.chat({ ...record, treeId: tree.id }), tree.root);
+      let chat = records.chat({ ...record, treeId: tree.id });
       try {
         await this.storage.chat(chat.id);
         throw new Error("Chat already exists");
@@ -569,7 +561,7 @@ export class ForestStore {
     if (data === undefined) return;
     const transaction = data as { chat: unknown; tree: unknown; markdown?: MarkdownAnchorPublication };
     const tree = records.tree(transaction.tree);
-    const chat = records.normalizeChat(records.chat(transaction.chat), tree.root);
+    const chat = records.chat(transaction.chat);
     if (chat.treeId !== tree.id) throw new Error("Invalid pending chat transaction");
     const forest = await this.storage.manifest();
     if (transaction.markdown) {
@@ -587,17 +579,15 @@ export class ForestStore {
     if (newTree) forest.trees.push(tree);
     if (newTree || transaction.markdown) await this.storage.saveManifest(forest);
     try {
-      const existing = await this.storage.storedChat(chat.id);
-      const migrated = records.normalizeChat(existing, tree.root);
-      if (!isDeepStrictEqual(migrated, chat)) {
+      const existing = await this.storage.chat(chat.id);
+      if (!isDeepStrictEqual(existing, chat)) {
         throw new Error("Pending chat conflicts with its saved record");
       }
-      if (migrated !== existing) await this.storage.saveChat(migrated);
     } catch (error) {
       if (!missing(error)) throw error;
       await this.storage.saveChat(chat);
     }
-    if (this.readyForRecovery) await this.chatIndex.updated(forest, chat);
+    if (this.readyForRecovery) await this.chatIndex.updated(chat);
     await this.files.remove(transactionPath);
   }
 }

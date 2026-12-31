@@ -131,8 +131,7 @@ export class ExplorerDeletion {
       return journal.entries.filter(entry => keys.has(cascadeIdentity(entry)));
     })();
     await this.researchDeletion.remove(removalEntries, targets.filter(target => target.active).map(({ path }) => path));
-    const forest = await this.storage.manifest();
-    for (const chat of await this.chatIndex.list(forest)) {
+    for (const chat of await this.chatIndex.list()) {
       const location = chat.location;
       if (location.kind === "standalone" && targets.some(({ kind, path, active }) => active && kind === "folder" && atOrBelow(location.folder, path))) {
         const record = await this.storage.chat(chat.id);

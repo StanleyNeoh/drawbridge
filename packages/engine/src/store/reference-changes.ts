@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { researchNodes } from "../nodes/research";
 import {
-  parseForestNodeRef, parseForestRelativePath, referenceAt, type ForestManifestV1, type ForestNodeRef, type ForestReference,
+  parseForestNodeRef, referenceAt, type ForestManifest, type ForestNodeRef, type ForestReference,
   type ForestRelativePath, type ParentChange, type ParentChangePreview, type PassageAnchorV1, type ResourceRecord,
 } from "../shared/forest-contracts";
 import { imageMetadataDirectory, type ImageRecord } from "../shared/image-records";
@@ -20,7 +20,6 @@ import * as records from "./records";
 import { atOrBelow, explorerPath } from "./relocation";
 import { writeResourceMetadata } from "./resource-metadata";
 
-// Preserve the journal path used by earlier region Anchor changes.
 const parentChangeJournal = ".meta/change-region-parent.pending.json";
 type MarkdownParentPublication = {
   kind: "markdown";
@@ -28,9 +27,6 @@ type MarkdownParentPublication = {
   reference?: ForestReference;
   markdown?: MarkdownAnchorPublication;
   previousRedirect?: string;
-  // Older detachment journals staged the move as a separate transaction.
-  relocation?: ForestRelativePath;
-  originalPath?: ForestRelativePath;
 };
 type ReferenceWrite = { image?: ImageRecord; resource?: ResourceRecord; reference?: ForestReference };
 type RegionCapture = { anchor: RegionAnchor; bytes: Buffer };
@@ -91,6 +87,7 @@ export class ReferenceChanges {
     const pending = await readJournal(this.files, parentChangeJournal);
     if (pending === undefined) return;
     if (!pending || typeof pending !== "object") throw new Error("Invalid pending Reference change");
+    if ("relocation" in pending || "originalPath" in pending) throw new Error("Invalid pending Reference change");
     if ("kind" in pending && pending.kind === "markdown") {
       await this.publishMarkdownParentChange(pending as MarkdownParentPublication);
       return;
@@ -104,17 +101,7 @@ export class ReferenceChanges {
         !isDeepStrictEqual(parent, referenceAt(anchor).parent) || !validRegionPng(bytes)) {
       throw new Error("Invalid pending region Anchor capture");
     }
-    if (node.kind === "chat") {
-      // Older versions could journal Conversation edits. Keep an already saved
-      // Anchor and its capture, and discard a change that never reached the record.
-      const chat = await this.storage.chat(node.id).catch(error => { if (!missing(error)) throw error; });
-      const savedAnchor = chat?.reference?.anchor;
-      if (!savedAnchor || !("screenshotId" in savedAnchor) || savedAnchor.screenshotId !== anchor.screenshotId) {
-        await discardInterruptedScreenshot(this.files, anchor.screenshotId, bytes);
-      }
-      await this.files.remove(parentChangeJournal);
-      return;
-    }
+    if (node.kind === "chat") throw new Error("Invalid pending file-backed Anchor change");
     if (previousRedirect !== undefined) parseMarkdownAnchorKey(previousRedirect);
     // Confirmation already validated the Reference, even if its destination is now unavailable.
     const forest = await this.storage.manifest();
@@ -154,21 +141,6 @@ export class ReferenceChanges {
       await this.files.remove(parentChangeJournal);
       return false;
     }
-    if (pending.relocation !== undefined) {
-      const target = parseForestRelativePath(pending.relocation);
-      const original = parseForestRelativePath(pending.originalPath);
-      const { resource } = record;
-      if (reference || markdown || resource?.kind !== "markdown" ||
-          resource.relativePath !== original && resource.relativePath !== target) {
-        throw new Error("Invalid pending detached Markdown Document location");
-      }
-      // The move journal has already replayed. An original location means the
-      // old two-journal transaction never started its move or rolled it back.
-      if (resource.relativePath === original) {
-        await this.files.remove(parentChangeJournal);
-        return false;
-      }
-    }
     if (markdown) {
       if (!await this.markdown.publish(forest, markdown)) {
         await this.files.remove(parentChangeJournal);
@@ -184,7 +156,7 @@ export class ReferenceChanges {
     return true;
   }
 
-  private async readTarget(forest: ForestManifestV1, node: ForestNodeRef): Promise<ReferenceWrite | undefined> {
+  private async readTarget(forest: ForestManifest, node: ForestNodeRef): Promise<ReferenceWrite | undefined> {
     if (node.kind === "image") {
       const image = await readImageRecord(this.files, node.id).catch(error => { if (!missing(error)) throw error; });
       if (image && !(image.storage === "user" && image.deleted)) return { image };
@@ -215,7 +187,7 @@ export class ReferenceChanges {
       } catch (error) { if (!missing(error)) throw error; }
     }
     const resource = forest.resources.find(item => item.resourceId === node.id && item.kind === node.kind && available.has(node.id));
-    const relationships = new ForestRelationships(forestRelationshipNodes({ chats, images, notes: workspace.notes,
+    const relationships = new ForestRelationships(forestRelationshipNodes({ chats, images,
       resources: forest.resources.filter(file => available.has(file.resourceId)) }));
     const source = relationships.get(node);
     if ((!resource && !image) || !source) throw new Error("The selected Forest Node is unavailable.");

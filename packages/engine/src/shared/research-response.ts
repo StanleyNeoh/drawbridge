@@ -10,8 +10,7 @@ const localCitationSchema = z.strictObject({ answerQuote: nonempty, evidence: z.
 
 function toolCallSchema(tools: readonly ConversationToolDefinition[]) {
   const schemas = tools.map(tool => tool.schema);
-  const calls = z.array(schemas.length ? z.union(schemas) : z.never());
-  return tools.some(tool => tool.reply === "legacy-expansion") ? calls : calls.max(1);
+  return z.array(schemas.length ? z.union(schemas) : z.never()).max(1);
 }
 
 export function structuredSchema(tools: readonly ConversationToolDefinition[]) {
@@ -22,11 +21,8 @@ export function structuredSchema(tools: readonly ConversationToolDefinition[]) {
   }).superRefine((reply, context) => {
     for (const tool of tools) {
       if (!tool.reply || !reply.toolCalls.some(call => call.name === tool.name)) continue;
-      const anchorRequest = tool.reply === "anchor-context";
-      const otherCalls = anchorRequest ? reply.toolCalls.length !== 1 : reply.toolCalls.some(call => call.name !== tool.name);
-      if (reply.answerMarkdown !== "" || reply.localCitations.length || otherCalls) {
-        context.addIssue({ code: "custom", message: anchorRequest
-          ? "An Anchor Context request must be the only tool call in its reply" : "Context expansion must be a separate reply" });
+      if (reply.answerMarkdown !== "" || reply.localCitations.length || reply.toolCalls.length !== 1) {
+        context.addIssue({ code: "custom", message: "An Anchor Context request must be the only tool call in its reply" });
       }
     }
     if (!reply.answerMarkdown.trim() && (!reply.toolCalls.length || reply.localCitations.length)) {

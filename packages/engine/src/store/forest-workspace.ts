@@ -28,7 +28,7 @@ export class ForestWorkspace {
 
   async snapshot() {
     const workspace = await this.collect();
-    const chats = await this.records.listChats(workspace.forest, workspace.warnings);
+    const chats = await this.records.listChats(workspace.warnings);
     await this.refreshIndexes(workspace, chats.map(summarizeChat));
     return { ...workspace, chats };
   }
@@ -41,7 +41,7 @@ export class ForestWorkspace {
 
   async collectWithSummaries() {
     const workspace = await this.collect();
-    return { ...workspace, chats: await this.chatIndex.list(workspace.forest, workspace.warnings) };
+    return { ...workspace, chats: await this.chatIndex.list(workspace.warnings) };
   }
 
   async discoveryDocuments() {
@@ -58,7 +58,7 @@ export class ForestWorkspace {
     const availableResourceIds = forest.resources.filter(file => !file.deleted && !this.pendingMove.includes(file.relativePath)
       && !this.unavailableDocuments!.has(file.resourceId)).map(file => file.resourceId);
     const warnings: string[] = [];
-    const chats = await this.records.listChats(forest, warnings);
+    const chats = await this.records.listChats(warnings);
     const images = new Map(this.visibleImages);
     for (const tree of forest.trees) {
       if (tree.root.kind !== "image" || images.has(tree.root.resourceId)) continue;
@@ -100,7 +100,7 @@ export class ForestWorkspace {
       await this.records.saveChildren(children);
       workspace.forest.children = children;
     }
-    return rebuildLinks(this.files, chats, workspace.notes, resources, workspace.images);
+    return rebuildLinks(this.files, chats, resources, workspace.images);
   }
 
   private async collect() {

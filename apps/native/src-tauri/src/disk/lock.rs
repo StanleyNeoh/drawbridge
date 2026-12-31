@@ -1,5 +1,5 @@
-// Use the same lock identities as the legacy Electron app. The OS releases the handle even when
-// the process terminates abruptly. No sentinel files travel with the Forest.
+// The OS releases the lock even when the process terminates abruptly.
+// No sentinel files travel with the Forest.
 use cap_std::fs::Dir;
 use std::{io, path::Path};
 

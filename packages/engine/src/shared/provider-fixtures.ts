@@ -56,7 +56,7 @@ function rangeFor(text: string): TextRange {
 export const markdownEditsFixture: ProviderFixture<MarkdownProviderRequest, MarkdownProviderAnswer> = {
   request: {
     document: { text: documentText, revision },
-    selection: { quote: objective },
+    selection: { ...rangeFor(objective), quote: objective },
     messages: [{ role: "user", text: "Explain compounding and the loss constraint in their respective sections." }],
   },
   delayMs: 30,

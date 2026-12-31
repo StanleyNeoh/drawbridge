@@ -1,5 +1,3 @@
-import { newId } from "@drawbridge/core";
-import type { ForestStorage } from "@drawbridge/core";
 import { connectWorkbench } from "./host/preload";
 import { activeRoot, exportLibrary, initializeLibrary } from "./platform/library";
 import { messageBox } from "./platform/dialogs";
@@ -13,7 +11,7 @@ declare global {
   interface Window {
     drawbridgeStartup?: {
       root: HTMLElement;
-      storage: Pick<ForestStorage, "load" | "exportFile">;
+      exportFile(bytes: Uint8Array, name: string): Promise<void>;
       failed(error: unknown): void;
     };
   }
@@ -21,21 +19,9 @@ declare global {
 
 const startup = window.drawbridgeStartup!;
 async function main() {
-  if (!crypto.randomUUID) Object.defineProperty(crypto, "randomUUID", { value: () => newId({}) });
-  // Older system WebViews predate Promise.withResolvers, used by the PDF
-  // reader, queued writes and Forest locks.
-  if (!Promise.withResolvers) Object.defineProperty(Promise, "withResolvers", {
-    configurable: true, writable: true,
-    value<T>() {
-      let resolve!: (value: T | PromiseLike<T>) => void;
-      let reject!: (error?: unknown) => void;
-      const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail; });
-      return { promise, resolve, reject };
-    },
-  });
   installDiagnostics();
   installReports();
-  await initializeLibrary(startup.storage);
+  await initializeLibrary();
   await connectWorkbench();
   await import("./renderer/main");
   const button = document.querySelector<HTMLButtonElement>("#export-forest")!;

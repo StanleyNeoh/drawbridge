@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import type { InspectProviderExchange, ProviderTrafficRecorder, ProviderTransport, TrafficOrigin, WebSocketCaptureEvents } from "../../../providers/traffic";
-import type { ChatRecordV1 } from "../../../shared/forest-contracts";
 import type { ModelCall } from "../../../shared/model-calls";
 import { ForestFiles } from "../../../store/files";
 import { captureExchange, captureSpeechSocket, safeTrafficSnapshot } from "./exchange";
@@ -43,7 +42,6 @@ export class ModelCallHistory implements ProviderTrafficRecorder {
     this.binaryCapture(root, false);
     return this.store(root).clear();
   }
-  recover(root: string, chats: () => Promise<ChatRecordV1[]>) { return this.store(root).recover(chats); }
 
   get activeCount() { return this.pending.size; }
 
@@ -63,7 +61,7 @@ export class ModelCallHistory implements ProviderTrafficRecorder {
   private entry(origin: TrafficOrigin, provider: ModelCall["provider"]): ModelCall {
     const { root, feature, conversation, markdownId, initiator = conversation?.label ?? (markdownId ? "Markdown" : "User") } = origin;
     return { id: randomUUID(), startedAt: Date.now(), feature, initiator, conversation, markdownId, provider, hasResponse: false,
-      scope: root ? "forest" : "app", source: provider === "mock" ? "mock" : "provider", status: "running" };
+      scope: root ? "forest" : "app", provenance: "captured", status: "running" };
   }
 
   async request<T>(transport: ProviderTransport, origin: TrafficOrigin, save: InspectProviderExchange | undefined,

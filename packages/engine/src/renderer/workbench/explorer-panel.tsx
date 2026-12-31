@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { FormActions, FormStatus, TaskForm } from "../components/fluent/form";
 import { mountFluentSurface } from "../components/fluent/theme";
 import type { ForestSession, ForestWorkbenchApi } from "../../shared/host-contracts";
-import { parseUuid, type ChatDraft, type DeletionTarget, type ForestNodeRef, type ForestReference, type NoteRecordV1 } from "../../shared/forest-contracts";
+import { parseUuid, type ChatDraft, type DeletionTarget, type ForestNodeRef, type ForestReference } from "../../shared/forest-contracts";
 import { element } from "./elements";
 import { hasRemovalDrafts, hasRemovalItems, makeDialog, RemovalActions, removalList, showFluentDialog } from "./annotations";
 import { contextKey, showContextMenu, type ContextAction } from "./context-menu";
@@ -25,7 +25,6 @@ interface ExplorerOptions {
   fileActionError(error: unknown): string;
   newConversation(): void;
   openDraft(draft: ChatDraft): void;
-  openNote(note: NoteRecordV1, owner: HTMLElement): void;
   addMarkdown?(node: ForestNodeRef, owner: HTMLElement): void;
   openReference(childId: string, reference: Partial<ForestReference>): Promise<void>;
   changeParent(node: ForestNodeRef, owner: HTMLElement): void;
@@ -33,7 +32,7 @@ interface ExplorerOptions {
 }
 
 export function mountForestExplorer({ overview, navigation, host, writes, currentSession, refresh, report, fileActionError, newConversation,
-  openDraft, openNote, addMarkdown, openReference, changeParent, removalActions }: ExplorerOptions) {
+  openDraft, addMarkdown, openReference, changeParent, removalActions }: ExplorerOptions) {
   const { open, jump } = navigation;
   const sidebarItems = new Map<string, HTMLButtonElement>();
   const selectionTargets = new Map<string, ExplorerTarget>();
@@ -97,7 +96,7 @@ export function mountForestExplorer({ overview, navigation, host, writes, curren
   });
   const activate = (action: () => void) => navigation.activate(explorer, action);
   const resource = (id: string) => currentSession().forest.resources.find(entry => entry.resourceId === id);
-  const image = (id: string) => currentSession().images?.find(entry => entry.id === id);
+  const image = (id: string) => currentSession().images.find(entry => entry.id === id);
   function moveSelection(row: HTMLElement) {
     if (selectedRows.size > 1 && selectedRows.has(row.dataset.explorerFocus ?? "")) {
       return Array.from(tree.querySelectorAll<HTMLElement>('.wb-tree-item, .wb-folder > summary'))
@@ -423,13 +422,12 @@ export function mountForestExplorer({ overview, navigation, host, writes, curren
     treeSignature = signature;
     const paper = session.availableResourceIds[0];
     const expanded = overview && !tree.childElementCount && paper
-      ? new Set([paper, ...(session.images ?? []).filter(image => image.parent?.id === paper).map(image => image.id)])
+      ? new Set([paper, ...session.images.filter(image => image.parent?.id === paper).map(image => image.id)])
       : undefined;
     drawForestTree(tree, session, sidebarItems, {
       openDirectory: () => { void host.openForestDirectory().catch(error => report(fileActionError(error))); },
       open: id => activate(() => open(id)),
       jump: anchor => activate(() => jump(anchor)),
-      edit: note => openNote(note, explorer),
       context: explorerContext,
       unsupportedFile: path => report(`Drawbridge can open PDFs, Markdown, and supported images. ${path} is available in Explorer.`) }, selectionTargets, expanded);
     const availableRows = new Set(Array.from(tree.querySelectorAll<HTMLElement>('[data-explorer-focus]'), row => row.dataset.explorerFocus));

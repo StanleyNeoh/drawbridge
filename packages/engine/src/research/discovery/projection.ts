@@ -1,4 +1,4 @@
-import type { ChatRecordV1, DocumentRevision, ForestManifestV1, ForestNodeRef, NoteRecordV1, PassageAnchorV1 } from "../../shared/forest-contracts";
+import type { ChatRecordV1, DocumentRevision, ForestManifest, ForestNodeRef, PassageAnchorV1 } from "../../shared/forest-contracts";
 import { ForestRelationships, forestRelationshipNodes } from "../../shared/forest-relationships";
 import type { ImageRecord } from "../../shared/image-records";
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
@@ -7,12 +7,11 @@ import { markdownChatLinks } from "./conversation-links";
 type DiscoveryChat = ChatRecordV1 | ChatSummary;
 
 export interface DiscoverySnapshot<Chat extends DiscoveryChat> {
-  forest: ForestManifestV1;
+  forest: ForestManifest;
   markdown?: ReadonlyMap<DocumentRevision, string>;
   chats: readonly Chat[];
   availableResourceIds: readonly string[];
   images?: readonly ImageRecord[];
-  notes?: readonly NoteRecordV1[];
 }
 
 interface DiscoveryNode {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { deepSeekUsage } from "./deepseek-usage";
+import { deepSeekUsage } from "./usage";
 
 test("normalizes Chat Completions usage and preserves zero token counts", () => {
   expect(deepSeekUsage({ usage: {

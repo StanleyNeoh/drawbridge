@@ -1,7 +1,7 @@
 import type { ModelProviderId } from "./model-catalog";
 import type { MarkdownSuggestionSettings } from "./markdown-suggestions";
 import type { ModelFileReferences } from "./model-files";
-import type { ConversationContextMode, ConversationSourceContext, NodeSourceContext, PdfAnchorContext, PdfPageRange, ToolPreferences } from "../nodes/shared";
+import type { ConversationContextMode, ConversationSourceContext, PdfAnchorContext, ToolPreferences } from "../nodes/shared";
 
 declare const uuidBrand: unique symbol;
 declare const pathBrand: unique symbol;
@@ -63,7 +63,7 @@ export function parseResourceRef(value: unknown): ResourceRef {
 export interface ResourceRecord extends ResourceRef, Partial<ForestReference> {
   revision: DocumentRevision;
   title?: string;
-  sourceContext?: PdfAnchorContext | PdfPageRange;
+  sourceContext?: PdfAnchorContext;
   // Keep the identity of an explicitly deleted source for saved research.
   deleted?: true;
 }
@@ -99,7 +99,7 @@ export interface MarkdownAnchorV1 {
   version: 1;
   kind: "markdown-text";
   source: ResourceRef & { kind: "markdown" };
-  /** Redirect for Virtual Nodes and older passage links. */
+  /** Redirect for Virtual Nodes. */
   redirectPath?: string;
   /** Stable identifier of a direct File Node tag. */
   linkId?: string;
@@ -232,13 +232,15 @@ export interface ChatRequestSnapshot {
   partial?: boolean;
 }
 
+export type SavedRequest = ChatRequestSnapshot & { callId: string; calledAt: number };
+
 export interface ConversationMarkdownEdit {
   status: "pending" | "accepted" | "discarded";
   baseRevision: DocumentRevision;
   edits: Array<TextRange & { before: string; replacement: string; preview?: { before: string; replacement: string } }>;
 }
 
-export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; provider?: ModelProviderId; requests?: ChatRequestSnapshot[]; statusMessage?: string; attachmentUnavailable?: true; partialText?: string } & (
+export type ChatAttemptV1 = { id: UUID; startedAt: string; evidence?: EvidenceHistory; provider?: ModelProviderId; requests?: SavedRequest[]; statusMessage?: string; attachmentUnavailable?: true; partialText?: string } & (
   | { status: "queued" | "running" }
   | { status: "completed"; finishedAt: string; answer: ChatMessage; markdownFile?: ResourceRef; markdownEdit?: ConversationMarkdownEdit }
   | { status: "failed"; finishedAt: string; code: ProviderFailure }
@@ -306,12 +308,16 @@ export type ForestChildSummary = ForestNodeRef & {
 };
 export type ForestLinks = Record<string, ForestChildSummary[]>;
 
-export interface NoteRecordV1 extends Partial<ForestReference> {
+export interface NoteDraft extends Partial<ForestReference> {
   version: 1;
   id: UUID;
-  relativePath?: ForestRelativePath;
   title?: string;
   body: string;
+}
+
+export interface NoteRecordV1 extends NoteDraft {
+  relativePath: ForestRelativePath;
+  parent: ForestNodeRef;
 }
 
 export interface SearchExclusions {
@@ -355,7 +361,7 @@ export interface TreeRecordV1 {
   id: UUID;
   title: string;
   root: ResourceRef | { kind: "chat"; chatId: UUID };
-  overrides: Partial<ForestSettings> & { sourceContext?: NodeSourceContext | PdfPageRange };
+  overrides: Partial<ForestSettings>;
   carriedApproval?: Extract<SearchApproval, { kind: "tree" }>;
 }
 
@@ -363,8 +369,8 @@ export type ForestRootEntry =
   | { kind: "file" | "folder"; relativePath: string }
   | { kind: "chat" | "pdf" | "markdown" | "image"; id: UUID };
 
-export interface ForestManifestV1 {
-  version: 1;
+export interface ForestManifest {
+  version: 2;
   id: UUID;
   settings: ForestSettings;
   resources: ResourceRecord[];

@@ -6,9 +6,9 @@ import type { ChatRequestSnapshot } from "../../src/shared/forest-contracts";
 import type { ChatProviderRequest } from "../../src/shared/provider-contracts";
 
 const id = "file-api-research";
-const request = { evidence: [], messages: [{ role: "user" as const, text: "Explain this file", modelFile: { provider: "deepseek" as const, id, filename: "notes.md" } }] };
+const request = { evidence: [], messages: [{ role: "user" as const, text: "Explain this file", modelFiles: [{ provider: "deepseek" as const, id, filename: "notes.md" }] }] };
 const sourceUrl = "https://example.com/paper";
-const expansion = '\n<drawbridge>\n{"localCitations":[],"toolCalls":[{"name":"expand_source_context","sourceId":"source-1","range":{"unit":"line","from":2,"to":3}}]}\n</drawbridge>';
+const expansion = '\n<drawbridge>\n{"localCitations":[],"toolCalls":[{"name":"request_anchor_context","range":{"from":2,"to":3}}]}\n</drawbridge>';
 const answerMetadata = '\n<drawbridge>\n{"localCitations":[],"toolCalls":[]}\n</drawbridge>';
 const flash = { model: "deepseek-flash" as const, key: "secret-credential", structured: false, hosted: true };
 const signal = () => new AbortController().signal;
@@ -127,6 +127,7 @@ test("joins streamed hosted tool activity to its provider citations by block ind
 
 test("passes signed Messages results through an eligible context expansion round", async () => {
   const question: ChatProviderRequest = { messages: [{ role: "user", text: "Summarize the passage." }],
+    research: { kind: "pdf", source: { kind: "pdf", mode: "all-pages" }, tools: ["request_anchor_context", "create_markdown_file"] },
     evidence: [{ kind: "text", id: "source-1", text: "First line." }] };
   const tool = { type: "server_tool_use", id: "read", name: "deepseek_read_url", input: { action: "read_link", url: sourceUrl } };
   const result = { type: "web_fetch_tool_result", tool_use_id: "read", kind: "read_link", signature: "page-signature",

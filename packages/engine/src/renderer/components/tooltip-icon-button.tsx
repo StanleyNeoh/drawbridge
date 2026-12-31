@@ -10,7 +10,7 @@ import {
   TooltipTrigger,
 } from "@/renderer/components/ui/tooltip";
 import { Button } from "@/renderer/components/ui/button";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 
 export type TooltipIconButtonProps = ComponentPropsWithRef<typeof Button> & {
   tooltip: string;

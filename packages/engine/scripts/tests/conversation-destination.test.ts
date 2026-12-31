@@ -368,7 +368,7 @@ test("clearing diagnostic snapshots preserves previous Attempts, answers and bra
     await jobs.settled();
     const chat = await store.readChat(chatId);
     const turn = chat.turns[0];
-    const snapshot = { provider: "mock", prompt: "source-only-marker", body: { raw: "source-only-marker" }, response: "raw-response-marker" };
+    const snapshot = { callId: crypto.randomUUID(), calledAt: Date.now(), provider: "mock", prompt: "source-only-marker", body: { raw: "source-only-marker" }, response: "raw-response-marker" };
     turn.attempt.requests = [snapshot];
     turn.previousAttempts = [{ id: crypto.randomUUID(), startedAt: turn.attempt.startedAt, finishedAt: turn.attempt.finishedAt,
       status: "failed", code: "unavailable", statusMessage: "Earlier error", requests: [snapshot] }];

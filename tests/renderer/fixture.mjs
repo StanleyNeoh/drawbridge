@@ -2,7 +2,7 @@ import { expect, test as base } from "@playwright/test";
 import { resolve, sep } from "node:path";
 import { bundleEntry } from "../../scripts/engine.mjs";
 
-// The legacy regression scenarios use controlled reads, replies and saves. Run
+// The renderer regression scenarios use controlled reads, replies and saves. Run
 // them against the shared renderer without shipping a mock bridge to users.
 export const test = base.extend({
   panelControls: [false, { option: true }],

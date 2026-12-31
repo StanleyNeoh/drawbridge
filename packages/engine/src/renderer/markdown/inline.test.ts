@@ -26,9 +26,9 @@ test("one-sided windows respect zero, document edges and surrogate pairs", () =>
 test("writing suggestions skip only standard Anchor Tags", () => {
   const path = ".meta/redirects/386a3349-54b7-4400-8e30-aa6f5141ac8e.json";
   const current = "[\u2693](../../" + path + ")";
-  const legacy = "[[" + path + "|old passage]]";
+  const wikiLink = "[[" + path + "|a passage]]";
   const ordinary = "[\u2693](notes.md)";
-  const text = "A" + current + legacy + ordinary + "B";
+  const text = "A" + current + wikiLink + ordinary + "B";
   expect(markdownAnchorLinks(text).map(link => link.path)).toEqual([path]);
-  expect(writingContext(text, text.length).prefix).toBe("A" + legacy + ordinary + "B");
+  expect(writingContext(text, text.length).prefix).toBe("A" + wikiLink + ordinary + "B");
 });

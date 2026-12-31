@@ -64,7 +64,7 @@ test("the mock account persists simulated files and provides offline capabilitie
     const [reference] = await host.resolveAttachments([{ id: file.id, provider: "mock" }]);
     expect(reference).toEqual({ provider: "mock", id: file.id, filename: "sample.md" });
     await host.configure("deepseek-flash", "fixture");
-    await expect(host.provider.answer({ messages: [{ role: "user", text: "Read this.", modelFile: reference }], evidence: [] }, signal))
+    await expect(host.provider.answer({ messages: [{ role: "user", text: "Read this.", modelFiles: [reference] }], evidence: [] }, signal))
       .rejects.toThrow("different Provider");
     await host.configure("mock", "");
     const reopened = create();

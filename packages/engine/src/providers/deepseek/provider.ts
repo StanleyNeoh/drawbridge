@@ -1,12 +1,11 @@
 import type { Provider, ProviderAdapters } from "../../shared/provider";
 import type { ProviderCredentials } from "../credentials";
-import type { ProviderTrafficRecorder } from "../traffic";
+import type { ProviderTransport, ProviderTrafficRecorder } from "../traffic";
 import { createProviderFiles } from "./adapter/files";
 import { createProviderMedia } from "./adapter/media";
 import { createProviderAccount } from "./adapter/account";
 import { createModelRequests } from "./adapter/model-requests";
 import { createProviderWebResearch } from "./adapter/web-research";
-import type { DeepSeekTransport } from "./protocol/requests";
 import type { SpeechSocketConnect } from "./protocol/media";
 
 export class DeepSeekProvider implements Provider {
@@ -14,7 +13,7 @@ export class DeepSeekProvider implements Provider {
   private readonly adapters: Omit<ProviderAdapters, "attachments">;
   private readonly attachments: ProviderAdapters["attachments"];
 
-  constructor(private readonly settings: ProviderCredentials, transport: DeepSeekTransport,
+  constructor(private readonly settings: ProviderCredentials, transport: ProviderTransport,
     history: ProviderTrafficRecorder, connectSpeech?: SpeechSocketConnect) {
     const { files: { listForAttachment, ...files }, resolve } = createProviderFiles(settings, transport, history);
     const requests = createModelRequests(settings, transport, history, resolve);

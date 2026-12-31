@@ -263,7 +263,7 @@ test("OpenAI rejects image evidence and foreign attachments before contacting th
     await host.configure("gpt-4.1-mini", key);
     for (const request of [
       { messages: [{ role: "user" as const, text: "Explain" }], evidence: [{ kind: "image" as const, id: "image-1", mimeType: "image/png" as const, bytes: new Uint8Array([1]) }] },
-      { messages: [{ role: "user" as const, text: "Read file", modelFile: { provider: "deepseek" as const, id: "file-1", filename: "source.md" } }], evidence: [] },
+      { messages: [{ role: "user" as const, text: "Read file", modelFiles: [{ provider: "deepseek" as const, id: "file-1", filename: "source.md" }] }], evidence: [] },
     ]) await expect(host.provider.answer(request, new AbortController().signal)).rejects.toThrow("text context only");
     expect(dispatched).toBe(0);
   });

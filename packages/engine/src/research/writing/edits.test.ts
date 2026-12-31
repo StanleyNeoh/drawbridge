@@ -22,7 +22,7 @@ test("Markdown edit tools validate UTF-16 ranges and disambiguate repeated text"
   } });
   expect(reply([{ ...change, range: { from: second - 1, to: second + 6 } }])).toMatchObject({ status: "failed" });
   expect(() => markdownSelection(text, { from: 1, to: 2, quote: text[1] })).toThrow(/no longer matches/);
-  expect(() => markdownSelection(text, "Repeat.")).toThrow(/no longer matches/);
+  expect(() => markdownSelection("Unique", "Unique")).toThrow(/no longer matches/);
 });
 
 test("edits preserve cursor tags between words and at the ends of passages", () => {

@@ -25,7 +25,7 @@ function showNext() {
 function onWindowFocus() {
   showNext();
   if (!pending.length || focusRetry) return;
-  // Native focus events can arrive before Electron reports the new focused window.
+  // Native focus events can arrive before the focused window changes.
   focusRetry = setTimeout(() => {
     focusRetry = undefined;
     showNext();

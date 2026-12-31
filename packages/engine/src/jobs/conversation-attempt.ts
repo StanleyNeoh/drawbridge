@@ -36,9 +36,12 @@ export class ConversationAttemptJob implements Job<void> {
       const running = await this.transition(signal, attempt => ({ ...attempt, status: "running" }));
       if (!running.turns.some(turn => turn.attempt.id === this.id && turn.attempt.status === "running")) return;
       const inspect = async (snapshot: ChatRequestSnapshot, received = false) => {
-        await this.transition(signal, attempt => ({ ...attempt,
-          requests: [...(received ? attempt.requests?.slice(0, -1) : attempt.requests) ?? [], snapshot],
-        }));
+        await this.transition(signal, attempt => {
+          const sent = received ? attempt.requests?.at(-1) : undefined;
+          const request = { ...snapshot, callId: snapshot.callId ?? sent?.callId ?? crypto.randomUUID(),
+            calledAt: snapshot.calledAt ?? sent?.calledAt ?? Date.now() };
+          return { ...attempt, requests: [...(received ? attempt.requests?.slice(0, -1) : attempt.requests) ?? [], request] };
+        });
       };
       const includeTitle = this.nativeTitle && running.labelOrigin === "pending";
       let ordinal = 0;

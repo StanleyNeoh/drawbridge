@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { ForestManifestV1, MarkdownAnchorV1 } from "../shared/forest-contracts";
+import type { ForestManifest, MarkdownAnchorV1 } from "../shared/forest-contracts";
 import {
   formatMarkdownTag, parseMarkdownAnchorKey, markdownAnchorLinks, markdownRedirectDirectory, parseMarkdownRedirectPath,
 } from "../shared/markdown-anchors";
@@ -45,7 +45,7 @@ export class MarkdownAnchors {
     return { anchor, text, destination };
   }
 
-  async publish(forest: ForestManifestV1, { anchor, text, destination }: MarkdownAnchorPublication) {
+  async publish(forest: ForestManifest, { anchor, text, destination }: MarkdownAnchorPublication) {
     const redirectPath = anchor.linkId ? undefined : parseMarkdownRedirectPath(anchor.redirectPath);
     const redirect = redirectPath ? await this.redirect(redirectPath) : undefined;
     const alreadyPublished = redirect?.destination === destination;
@@ -103,7 +103,7 @@ export class MarkdownAnchors {
     if (restoreSource) await this.removeLink(path, sourceId);
   }
 
-  async refreshTags(forest: ForestManifestV1, sourceId: string, destinations: Map<string, string>) {
+  async refreshTags(forest: ForestManifest, sourceId: string, destinations: Map<string, string>) {
     const parent = forest.resources.find(item => item.resourceId === sourceId && item.kind === "markdown" && !item.deleted);
     if (!parent) return;
     let bytes: Buffer;

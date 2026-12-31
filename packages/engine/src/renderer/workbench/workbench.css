@@ -375,7 +375,6 @@ button.wb-reader-mark { pointer-events: auto; cursor: pointer; }
 .wb-note-dialog:not(.wb-fluent-dialog) :is(input,textarea,p) { grid-column: 1/-1; padding: 4px; }
 .wb-fluent-dialog .db-form-actions { justify-content: flex-end; }
 .wb-fluent-dialog .wb-danger-action:not(:disabled) { color: var(--status-error); border-color: var(--status-error); }
-.wb-legacy-markdown-editor { width: min(580px, 84vw); }
 .wb-reader-mark[data-unread] { border-bottom: 3px solid #145ebd; }
 .wb-ancestors { font-size: 12px; }
 .wb-ancestors button { margin: 4px; }

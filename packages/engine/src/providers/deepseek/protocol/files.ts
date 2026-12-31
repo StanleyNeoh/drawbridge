@@ -2,7 +2,7 @@ import { openAsBlob } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { modelFilePurposes, type ModelFile, type ModelFilesPage } from "../../../shared/model-files";
-import type { DeepSeekTransport } from "./requests";
+import type { ProviderTransport } from "../../traffic";
 
 interface FilesCredential {
   key: string;
@@ -78,7 +78,7 @@ const responseErrors: Partial<Record<number, string>> = {
 };
 const badResponse = "DeepSeek returned an invalid file response.";
 
-export function deepSeekFiles(transport: DeepSeekTransport, getCredential: (revision: unknown) => FilesCredential,
+export function deepSeekFiles(transport: ProviderTransport, getCredential: (revision: unknown) => FilesCredential,
   useMessages: () => boolean = () => false) {
   const endpoint = (messages: boolean) => origin + (messages ? "/anthropic/v1/files" : "/files");
   async function request<T>(url: string, init: RequestInit, schema: z.ZodType<T>, credential: FilesCredential, messages: boolean) {

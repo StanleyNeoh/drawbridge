@@ -1,6 +1,6 @@
 import type { ModelProviderId } from "../../shared/model-catalog";
 import { researchNodes } from "../../nodes/research";
-import type { ChatRecordV1, ForestManifestV1, ResourceRecord, UUID } from "../../shared/forest-contracts";
+import type { ChatRecordV1, ForestManifest, ResourceRecord, UUID } from "../../shared/forest-contracts";
 import { messageModelFiles } from "../../shared/model-files";
 import { allowsLocalEvidence, type ResearchStore } from "../context/local-evidence";
 
@@ -9,14 +9,14 @@ interface ConversationHistoryStore extends Pick<ResearchStore, "readManifest"> {
 }
 
 export function conversationParentContext(branch: Pick<ChatRecordV1, "id" | "reference" | "parentHistoryThrough">,
-  parent: ChatRecordV1, forest: ForestManifestV1) {
+  parent: ChatRecordV1, forest: ForestManifest) {
   const source = researchNodes.chat.resolveAnchorContext({ saved: parent.sourceContext, defaults: forest.settings,
     hasAnchor: Boolean(branch.reference?.anchor) });
   return { source, messages: researchNodes.chat.inheritedContext(branch, parent, source.mode) };
 }
 
 export async function projectConversationHistory(store: ConversationHistoryStore, chat: ChatRecordV1, questionId: UUID,
-  { parent, manifest }: { parent?: ChatRecordV1; manifest?: ForestManifestV1 } = {}) {
+  { parent, manifest }: { parent?: ChatRecordV1; manifest?: ForestManifest } = {}) {
   const forest = manifest ?? await store.readManifest();
   const { reference } = chat;
   let context = researchNodes.chat.context(chat, questionId);

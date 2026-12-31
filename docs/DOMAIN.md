@@ -47,7 +47,7 @@ For a **Virtual Node** (a Conversation), the standard Markdown link points to a 
 ]
 ```
 
-Opening a Forest Node's metadata record in Drawbridge opens the corresponding node. A redirect to a Conversation targets `.meta/conversation/<id>.json`. When Drawbridge opens a Forest with records in the older `.meta/chat/` directory, it migrates them to `.meta/conversation/` and preserves Conversation IDs and relationships.
+Opening a Forest Node's metadata record in Drawbridge opens the corresponding node. A redirect to a Conversation targets `.meta/conversation/<id>.json`. Drawbridge uses a [single portable format](adr/0012-require-current-contracts.md) for every client.
 
 If the Conversation is missing or the redirect contains multiple destinations, Drawbridge reports that the linked Conversation is unavailable.
 
@@ -66,7 +66,7 @@ Deleting the tag makes the Anchor location unavailable while preserving the Bran
 
 ### PDF Document
 
-The PDF Forest Node's settings page is where the user sets and saves its Anchor Context. An anchored Conversation uses the whole PDF or a relative page window. Every page window is saved on the PDF as offsets from the Anchor page, as numbers of pages before and after it. For example, with two pages before and one page after an Anchor on page 10, the initial context covers pages 8 through 11. Legacy absolute page ranges are ignored. The context always includes the Anchor when one exists. An unanchored Conversation receives the whole PDF.
+The PDF Forest Node's settings page is where the user sets and saves its Anchor Context. An anchored Conversation uses the whole PDF or a relative page window. Every page window is saved on the PDF as offsets from the Anchor page, as numbers of pages before and after it. For example, with two pages before and one page after an Anchor on page 10, the initial context covers pages 8 through 11. The context always includes the Anchor when one exists. An unanchored Conversation receives the whole PDF.
 
 `request_anchor_context` lets the model request a different page window and resends the same user Turn with that context, including the Anchor when present. The requested window applies to that Turn. The next Turn starts from the PDF's saved settings.
 

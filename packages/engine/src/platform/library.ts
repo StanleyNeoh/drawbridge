@@ -1,15 +1,14 @@
+import workspaceLocations from "../../configs/workspace-locations.json" with { type: "json" };
 import { basename } from "node:path";
 import { invoke } from "@tauri-apps/api/core";
-import type { ForestStorage } from "@drawbridge/core";
-import { commitWrites, database, storeEntries } from "./database";
-import { archiveLimit, packLibrary, readPreview, unpackLibrary, validatePath, type Tree } from "./archives";
+import { database } from "./database";
+import { archiveLimit, checkForestFormat, packLibrary, unpackLibrary, validatePath, type Tree } from "./archives";
 import { desktop, disk, mounted, type NativeRoot } from "./runtime";
-import { entry, getEntry, install, reload, snapshot, stage } from "./volume";
+import { getEntry, install, reload, snapshot } from "./volume";
 import { mkdir } from "./files";
-import { element, messageBox, pickFiles, sheet } from "./dialogs";
+import { element, pickFiles, sheet } from "./dialogs";
 import { save } from "../host/ipc/workspace-flush";
 
-let storage: Pick<ForestStorage, "load" | "exportFile">;
 let currentRoot: string | undefined;
 
 export function activeRoot() { return currentRoot; }
@@ -57,53 +56,13 @@ async function createLibrary(title: string, files: Tree) {
   return root;
 }
 
-export async function initializeLibrary(adapter: typeof storage) {
-  storage = adapter;
-  await importPreview();
+export async function initializeLibrary() {
   await reload();
   await mkdir("/samples/examples", { recursive: true });
 }
 
-async function importPreview() {
-  const db = await database();
-  const marker = "preview-migrated";
-  if (await db.get("settings", marker)) return;
-  for (;;) {
-    try {
-      const archive = await storage.load();
-      const parent = "/libraries/" + crypto.randomUUID();
-      const root = parent + "/Imported Drawbridge preview";
-      const rows = archive?.length ? await storeEntries([
-        entry(parent), ...stage(root, readPreview(archive)),
-        entry("/profile/recent-forest.json", new Blob([JSON.stringify(root)])),
-      ]) : [];
-
-      // The archive, recent path and marker commit together. A concurrent
-      // launch waits here and sees the marker even without Web Locks.
-      const tx = db.transaction(["entries", "settings"], "readwrite");
-      await commitWrites(tx, async writes => {
-        const settings = tx.objectStore("settings");
-        if (await settings.get(marker)) return;
-        const entries = tx.objectStore("entries");
-        for (const row of rows) writes.push(entries.put(row));
-        writes.push(settings.put(true, marker));
-      });
-      return;
-    } catch (error) {
-      const { response } = await messageBox({
-        title: "Could not import the previous preview",
-        message: "The original archive is unchanged. You can open other Forests and retry the import on the next launch.",
-        detail: error instanceof Error ? error.message : String(error),
-        buttons: ["Continue to Drawbridge", "Retry"], cancelId: 0,
-      });
-      if (response !== 1) return;
-    }
-  }
-}
-
-export async function ensureSample(sample?: "reading-research") {
-  const name = sample ?? "forest-ecology";
-  const root = "/samples/examples/" + (sample ?? "Forest ecology");
+export async function ensureSample(name: keyof typeof workspaceLocations.examples) {
+  const root = "/samples/" + workspaceLocations.examples[name].destination;
   try { getEntry(root); return; } catch { /* The seed has not been loaded yet. */ }
   const response = await fetch("/runtime/" + name + ".zip");
   if (!response.ok) throw new Error("Could not load the bundled example.");
@@ -144,7 +103,7 @@ export async function forestFiles(root: string, options: { cloud?: boolean } = {
 
 export async function exportLibrary(root: string) {
   const blob = await packLibrary(await forestFiles(root));
-  await storage.exportFile(new Uint8Array(await blob.arrayBuffer()), basename(root) + ".zip");
+  await window.drawbridgeStartup!.exportFile(new Uint8Array(await blob.arrayBuffer()), basename(root) + ".zip");
 }
 
 async function importZip() {
@@ -163,6 +122,7 @@ async function importFolder() {
     if (!file.webkitRelativePath.startsWith(title + "/") || files.has(path)) throw new Error("Invalid folder contents.");
     files.set(path, file);
   }
+  await checkForestFormat(files);
   return createLibrary(title, files);
 }
 

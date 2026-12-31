@@ -39,7 +39,7 @@ test("a failed archive import leaves the previous library untouched", async () =
   await expect(files.link(root + "/A.md", root + "/A.md")).rejects.toThrow();
 });
 
-test("opening a Forest rolls back a failed upgrade without losing a finishing job in another Forest", async () => {
+test("opening a Forest rolls back a failed open without losing a finishing job in another Forest", async () => {
   await volume.reload();
   const target = "/libraries/opening";
   const previous = "/libraries/opening-previous";
@@ -54,8 +54,8 @@ test("opening a Forest rolls back a failed upgrade without losing a finishing jo
     expect(await files.readFile(target + "/New.md", "utf8")).toBe("staged");
     expect(await db.get("entries", target + "/New.md")).toBeUndefined();
     expect(await db.get("entries", previous + "/Result.md")).toBeDefined();
-    throw new Error("Upgrade failed");
-  })).rejects.toThrow("Upgrade failed");
+    throw new Error("Open failed");
+  })).rejects.toThrow("Open failed");
   expect(volume.getEntry(target + "/Old.md")).toBe(original);
   expect(() => volume.getEntry(target + "/New.md")).toThrow();
   await volume.reload();
@@ -63,10 +63,10 @@ test("opening a Forest rolls back a failed upgrade without losing a finishing jo
   expect(await files.readFile(previous + "/Result.md", "utf8")).toBe("finished");
   await volume.initializeForest(target, async () => {
     await files.rename(target + "/Old.md", target + "/New.md");
-    await files.writeFile(target + "/New.md", "upgraded");
+    await files.writeFile(target + "/New.md", "saved");
   });
   await volume.reload();
-  expect(await files.readFile(target + "/New.md", "utf8")).toBe("upgraded");
+  expect(await files.readFile(target + "/New.md", "utf8")).toBe("saved");
   expect(() => volume.getEntry(target + "/Old.md")).toThrow();
 });
 
@@ -104,7 +104,7 @@ test("exclusive creates and interrupted staged replacements cannot clobber a new
 
 test("ZIPs round-trip empty directories, hidden records and exact bytes", async () => {
   const entries = new Map([["Empty", undefined], ["A file.md", new Blob(["# Page"])],
-    [".meta/markdown/index.json", new Blob(["{}"])]]);
+    [".meta/forest.json", new Blob(['{"version":2}'])]]);
   const restored = await unpackLibrary(await packLibrary(entries));
   expect([...restored.keys()]).toEqual([...entries.keys()]);
   for (const [path, blob] of entries) expect(await restored.get(path)?.text()).toEqual(await blob?.text());
@@ -112,12 +112,12 @@ test("ZIPs round-trip empty directories, hidden records and exact bytes", async 
 
 test("folder ZIPs restore a single Forest root without discarding neighboring files", async () => {
   const files = new Map<string, Blob | undefined>([
-    ["Research", undefined], ["Research/.meta/forest.json", new Blob(["{}"])],
+    ["Research", undefined], ["Research/.meta/forest.json", new Blob(['{"version":2}'])],
     ["Research/Reading/Note.md", new Blob(["Notes"])], ["__MACOSX/._Research", new Blob()],
   ]);
   const restored = await unpackLibrary(await packLibrary(files));
   expect(await restored.get("Reading/Note.md")?.text()).toBe("Notes");
-  expect(await restored.get(".meta/forest.json")?.text()).toBe("{}");
+  expect(await restored.get(".meta/forest.json")?.text()).toBe('{"version":2}');
   files.set("Other/.meta/forest.json", new Blob(["{}"]));
   await expect(unpackLibrary(await packLibrary(files))).rejects.toThrow("one Forest");
   files.set("other/.meta/forest.json", new Blob(["{}"]));

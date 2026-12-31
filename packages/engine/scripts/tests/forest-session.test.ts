@@ -19,7 +19,7 @@ test("session open recovers an interrupted Attempt after a transient Conversatio
   const root = join(profile, "Forest");
   const session = createForestSession({ profile, ForestStore, ConversationJobs,
     ForestDiscovery: class {}, WebResearchRecords: class {}, WebResearchJobs: class { async cancelAll() {} },
-    model: { provider: new MockModel(0), webResearch: () => ({}) }, history: { recover: async () => {} }, onSwitch() {} });
+    model: { provider: new MockModel(0), webResearch: () => ({}) }, history: { binaryCapture: () => false }, onSwitch() {} });
   const read = ForestFiles.prototype.read;
   try {
     await mkdir(root);
@@ -76,7 +76,7 @@ test("Provider cancellation replay releases the retired Forest lock", async () =
   };
   const session = createForestSession({ profile, ForestStore, ConversationJobs,
     ForestDiscovery: class {}, WebResearchRecords: class {}, WebResearchJobs: class { async cancelAll() {} },
-    model: { provider: new MockModel(0), webResearch: () => ({}) }, history: { recover: async () => {} }, onSwitch() {} });
+    model: { provider: new MockModel(0), webResearch: () => ({}) }, history: { binaryCapture: () => false }, onSwitch() {} });
   try {
     await Promise.all([mkdir(first), mkdir(second)]);
     const opened = await session.open(first);
@@ -131,7 +131,7 @@ test("switching Forests invalidates the old session and cancels session-scoped w
     await mkdir(first); await mkdir(second);
     const session = createForestSession({ profile, ForestStore, ConversationJobs, ForestDiscovery, WebResearchJobs, WebResearchRecords, acquireLock,
       model: { provider: {}, webResearch: () => ({}), filesAccount: () => ({ revision: 0 }) },
-      history: { recover: async () => {} }, onSwitch: (active: { sessionId: string }) => switched.push(active.sessionId) });
+      history: { binaryCapture: () => false }, onSwitch: (active: { sessionId: string }) => switched.push(active.sessionId) });
     const opened = await session.open(first);
     expect(session.current(opened.sessionId).root).toBe(first);
     const response = Promise.withResolvers<string>();
@@ -199,7 +199,7 @@ test("reopening a Forest reserves its lock before the previous session finishes 
   }
   const session = createForestSession({ profile, ForestStore, ConversationJobs, WebResearchJobs, acquireLock,
     ForestDiscovery: class {}, WebResearchRecords: class {}, model: { provider: {}, webResearch: () => ({}) },
-    history: { recover: async () => {} }, onSwitch() {} });
+    history: { binaryCapture: () => false }, onSwitch() {} });
   try {
     await mkdir(first); await mkdir(second);
     await session.open(first);

@@ -1,4 +1,4 @@
-import type { ChatRecordV1, Question, QuestionReceipt, DeletionTarget, ForestManifestV1, ForestNodeRef, ForestSettings, NoteRecordV1, ParentChange, ParentChangePreview, PassageAnchorV1, PdfRegionAnchorV1, ResourceRecord } from "./forest-contracts";
+import type { ChatRecordV1, Question, QuestionReceipt, DeletionTarget, ForestManifest, ForestNodeRef, ForestSettings, NoteRecordV1, ParentChange, ParentChangePreview, PassageAnchorV1, PdfRegionAnchorV1, ResourceRecord } from "./forest-contracts";
 import type { ImageRecord } from "./image-records";
 import type { MarkdownTaskAnswer, MarkdownTaskSelection } from "./provider-contracts";
 import type { ChatSummary } from "./chat-summary";
@@ -16,16 +16,16 @@ export interface ForestSession {
   name: string;
   directory: string;
   location: import("../../../cloud/src/index").WorkspaceLocation;
-  forest: ForestManifestV1;
+  forest: ForestManifest;
   chats: ChatSummary[];
   warnings: string[];
   availableResourceIds: string[];
   folders: string[];
   otherFiles: string[];
-  images?: ImageRecord[];
-  notes?: NoteRecordV1[];
-  links?: import("./forest-contracts").ForestLinks;
-  anchors?: Array<{id:string; anchor:PassageAnchorV1}>;
+  images: ImageRecord[];
+  notes: NoteRecordV1[];
+  links: import("./forest-contracts").ForestLinks;
+  anchors: Array<{id:string; anchor:PassageAnchorV1}>;
 }
 
 export type MarkdownBranchDraft = {
@@ -67,7 +67,7 @@ export interface ForestWorkbenchApi {
   writeMarkdown(id: string, revision: ResourceRecord["revision"], text: string): Promise<ResourceRecord["revision"]>;
   reviewMarkdownEdit(chatId: string, attemptId: string, decision: "accept" | "discard"): Promise<void>;
   recoverMarkdown(id: string, text: string): Promise<ResourceRecord>;
-  proposeMarkdown(id: string, revision: ResourceRecord["revision"], selection: MarkdownTaskSelection | string, instruction: string, requestId: string): Promise<MarkdownTaskAnswer>;
+  proposeMarkdown(id: string, revision: ResourceRecord["revision"], selection: MarkdownTaskSelection, instruction: string, requestId: string): Promise<MarkdownTaskAnswer>;
   cancelProposal(requestId: string): Promise<void>;
   refresh(): Promise<ForestSession>;
   readConversationProgress(): Promise<Pick<ForestSession, "sessionId" | "chats">>;
@@ -79,21 +79,20 @@ export interface ForestWorkbenchApi {
   previewMarkdownAnchor(anchor: import("./forest-contracts").MarkdownAnchorV1): Promise<void>;
   setPdfSourceContext(id: string, context: PdfAnchorContext | null): Promise<void>;
   setConversationSourceContext(id: string, mode: ConversationContextMode | null): Promise<void>;
-  readImage?(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;
+  readImage(id: string): Promise<{ bytes: Uint8Array; mediaType: string }>;
   sendQuestion(command: SendQuestion): Promise<QuestionReceipt>;
   researchSettings(...args: ResearchSettingsArgs): Promise<void>;
   openWebEvidence(chat: string, attempt: string, source: string, kind?: "image-result"): Promise<void>;
   cancel(attemptId: string): Promise<void>;
   loadLayout(): Promise<unknown>;
   saveLayout(layout: object): Promise<void>;
-  saveRegion?(screenshotId: string, png: Uint8Array, anchor: PdfRegionAnchorV1 | import("./forest-contracts").ImageRegionAnchorV1): Promise<void>;
-  runMedia?(id: string, request: import("./model-media").MediaRequest): Promise<import("./model-media").MediaResult | null>;
-  cancelMedia?(id: string): Promise<void>;
-  saveMediaMarkdown?(path: string, text: string): Promise<unknown>;
-  createMarkdownBranch?(draft: MarkdownBranchDraft): Promise<MarkdownBranchResult>;
-  retry?(chatId: string, questionId: string, expectedAttemptId: string): Promise<import("./model-files").ConversationRetryResult>;
-  updateChat?(id:string,label?:string,bookmarked?:boolean): Promise<unknown>;
-  updateNote?(id:string,title:string,body:string): Promise<unknown>;
+  saveRegion(screenshotId: string, png: Uint8Array, anchor: PdfRegionAnchorV1 | import("./forest-contracts").ImageRegionAnchorV1): Promise<void>;
+  runMedia(id: string, request: import("./model-media").MediaRequest): Promise<import("./model-media").MediaResult | null>;
+  cancelMedia(id: string): Promise<void>;
+  saveMediaMarkdown(path: string, text: string): Promise<unknown>;
+  createMarkdownBranch(draft: MarkdownBranchDraft): Promise<MarkdownBranchResult>;
+  retry(chatId: string, questionId: string, expectedAttemptId: string): Promise<import("./model-files").ConversationRetryResult>;
+  updateChat(id:string,label?:string,bookmarked?:boolean): Promise<unknown>;
   planDeletion(target:DeletionTarget): Promise<DeletionPlan>;
   confirmDeletion(target:DeletionTarget, plan:DeletionPlan): Promise<unknown>;
 }

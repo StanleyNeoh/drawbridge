@@ -4,7 +4,7 @@ import type { PDFPageProxy } from "pdfjs-dist/types/src/display/api";
 import { createElement } from "react";
 import type { ResourceRecord } from "../../shared/forest-contracts";
 import { createPdfRegionAnchor, createPdfTextAnchor } from "../../nodes/pdf/anchor";
-import type { PdfAnchorContext, PdfPageRange } from "../../nodes/shared";
+import type { PdfAnchorContext } from "../../nodes/shared";
 import { mountFluentSurface } from "../components/fluent/theme";
 import { element } from "../workbench/elements";
 import { eventElement, selectedQuote } from "../workbench/selection";
@@ -37,7 +37,7 @@ interface ReaderOptions {
   signal: AbortSignal;
   file: ResourceRecord;
   load(): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
-  sourceContext(): PdfAnchorContext | PdfPageRange | undefined;
+  sourceContext(): PdfAnchorContext | undefined;
   saveSourceContext(context: PdfAnchorContext | null): Promise<void>;
   saved?: ReaderState;
   save(state: ReaderState): void;
@@ -144,7 +144,7 @@ export function createReader(options: ReaderOptions) {
   function showSourceContext(origin: HTMLButtonElement) {
     const saved = options.sourceContext();
     showPdfAnchorContext(origin, source.resourceId, {
-      path: source.relativePath, saved: saved && "mode" in saved ? saved : undefined,
+      path: source.relativePath, saved,
       save: options.saveSourceContext,
     });
   }

@@ -51,9 +51,8 @@ export interface ModelCallSummary {
   endpoint?: string;
   hasResponse: boolean;
   status?: "running" | "completed" | "failed" | "canceled" | "interrupted";
-  source?: "provider" | "mock" | "legacy";
-  provenance?: "captured" | "saved";
-  scope?: "forest" | "app";
+  provenance: "captured" | "saved";
+  scope: "forest" | "app";
   model?: string;
   initiator?: string;
   finishedAt?: number;
@@ -83,7 +82,6 @@ export interface ModelCallUsage {
 
 export interface ModelCall extends ModelCallSummary {
   snapshot?: ChatRequestSnapshot;
-  savedText?: string;
   providerRequestId?: string;
   usage?: ModelCallUsage;
   request?: { method: string; url: string; headers: Record<string, string>; body?: TrafficBody; partial?: boolean };
@@ -92,39 +90,16 @@ export interface ModelCall extends ModelCallSummary {
   error?: string;
 }
 
-export function modelCallProvenance(call: ModelCallSummary): ModelCallSummary["provenance"] {
-  if (call.provenance) return call.provenance;
-  if (call.source === "legacy") return "saved";
-  if (call.source !== "mock" || call.attempt || call.finishedAt !== undefined || "request" in call || "response" in call) {
-    return "captured";
-  }
-  // Older Local mock imports shared their source with captures. Only their full
-  // records can confirm a saved payload when Attempt and completion metadata are absent.
-  if (("snapshot" in call && call.snapshot !== undefined) || ("savedText" in call && call.savedText !== undefined)) return "saved";
-}
-
-// Old Forests used the visible answer as the only saved copy. A retained
-// destination after an explicit purge must not recreate that inspector entry.
-export function hasLegacyReply(attempt: ChatAttemptV1) {
-  return attempt.status === "completed" && !attempt.provider && !attempt.requests?.length;
-}
-
 export function savedConversationCalls(attempt: ChatAttemptV1, conversation: ModelCallConversation): ModelCall[] {
-  const startedAt = Date.parse(attempt.startedAt);
-  const base = { startedAt, conversation, scope: "forest", source: "legacy", provenance: "saved", initiator: conversation.label } as const;
-  const entries = (attempt.requests ?? []).map((snapshot, index): ModelCall => {
+  return (attempt.requests ?? []).map((snapshot): ModelCall => {
     const purpose = snapshot.purpose;
     const feature = purpose === "web-tool" || purpose === "hosted-answer" ? "Web research"
       : purpose === "citation-resolution" || purpose === "local-citations" || purpose === "citation-clarification" ? "Citation resolution"
       : "Conversation reply";
     const status = attempt.status === "queued" ? "running" : attempt.status;
-    return { ...base, id: snapshot.callId ?? `${attempt.id}:${index}`, startedAt: snapshot.calledAt ?? startedAt,
-      feature, provider: snapshot.provider, endpoint: snapshot.endpoint, hasResponse: snapshot.response !== undefined, status,
-      model: typeof snapshot.body.model === "string" ? snapshot.body.model : undefined,
-      source: snapshot.provider === "mock" ? "mock" : "legacy", snapshot };
+    return { id: snapshot.callId, startedAt: snapshot.calledAt, conversation, scope: "forest", provenance: "saved",
+      initiator: conversation.label, feature, provider: snapshot.provider, endpoint: snapshot.endpoint,
+      hasResponse: snapshot.response !== undefined, status, snapshot,
+      model: typeof snapshot.body.model === "string" ? snapshot.body.model : undefined };
   });
-  if (attempt.status === "completed" && hasLegacyReply(attempt)) entries.push({
-    ...base, id: `${attempt.id}:reply`, feature: "Conversation reply", status: "completed", savedText: attempt.answer.text, hasResponse: true,
-  });
-  return entries;
 }

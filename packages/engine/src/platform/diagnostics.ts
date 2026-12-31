@@ -93,7 +93,7 @@ const measured: Partial<Record<keyof ForestInvocation, Feature>> = {
   choose: "forest", example: "forest", restore: "forest", "create-entry": "documents", "delete-entry": "documents",
   "rename-file": "documents", "move-entry": "documents", search: "documents", "save-region": "pdf",
   "pdf-source-context": "pdf", "write-markdown": "markdown", "review-markdown-edit": "markdown", propose: "markdown",
-  "update-note": "notes", organize: "mindmap", "run-web-research": "research", "open-evidence": "research",
+  organize: "mindmap", "run-web-research": "research", "open-evidence": "research",
   "set-model": "settings", "clear-model-key": "settings", "drop-files": "import", "paste-files": "import",
   "provider-media": "provider", "upload-model-files": "provider", "delete-model-file": "provider",
 };

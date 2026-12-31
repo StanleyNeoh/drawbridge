@@ -10,7 +10,6 @@
     "tauri": "bun x --bun --no-install tauri"
   },
   "dependencies": {
-    "@drawbridge/core": "workspace:*",
     "@drawbridge/workbench": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "@tauri-apps/plugin-os": "^2.4.0",

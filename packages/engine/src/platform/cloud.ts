@@ -1,5 +1,4 @@
 import { cloudOrigin, type Profile } from "../../../cloud/src/index";
-import { defaultCloudOrigin } from "../../../cloud/src/origins";
 import { native } from "./runtime";
 import { database } from "./database";
 import { wrappingKey } from "./vault";
@@ -8,8 +7,7 @@ export class CloudError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
-// Preserve existing official sessions without forwarding them to another deployment.
-const sessionKey = "drawbridge-cloud-session" + (cloudOrigin === defaultCloudOrigin ? "" : ":" + cloudOrigin);
+const sessionKey = "drawbridge-cloud-session:" + cloudOrigin;
 const binding = new TextEncoder().encode(sessionKey);
 let token: string | null | undefined;
 let account: string | undefined;
@@ -79,16 +77,27 @@ export async function cloudJSON<T>(path: string, method = "GET", data?: unknown,
   }
   return response.json();
 }
+function requireProfile(value: Profile) {
+  if (!value?.account?.id || !value.account.access?.groupId || !Array.isArray(value.pricing) || !Array.isArray(value.ai?.choices)) {
+    throw new CloudError(0, "This Cloud service returned an unsupported account profile. Use a matching Workbench and Cloud release.");
+  }
+  return value;
+}
+
 export async function profile() {
-  const result = await cloudJSON<Profile>("me");
-  account = result.account.id;
-  return result;
+  const current = requireProfile(await cloudJSON<Profile>("me"));
+  account = current.account.id;
+  return current;
 }
 export async function signIn(action: "login" | "register", email: string, password: string) {
   const result = await cloudJSON<{ profile: Profile; token?: string }>(action, "POST", { email, password });
-  if (native) await saveToken(result.token ?? null);
-  account = result.profile.account.id;
-  return result.profile;
+  const current = requireProfile(result.profile);
+  if (native) {
+    if (!result.token) throw new CloudError(0, "Cloud did not return a device session.");
+    await saveToken(result.token);
+  }
+  account = current.account.id;
+  return current;
 }
 export async function signOut() {
   try { await cloudJSON("logout", "POST"); }

@@ -6,7 +6,6 @@ FROM base AS manifests
 COPY package.json bun.lock bunfig.toml ./
 COPY apps/app/package.json ./apps/app/
 COPY apps/native/package.json ./apps/native/
-COPY packages/core/package.json ./packages/core/
 COPY packages/engine/package.json ./packages/engine/
 COPY packages/workbench/package.json ./packages/workbench/
 

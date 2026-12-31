@@ -24,7 +24,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/renderer/components/tooltip-icon-button";
 import { useCopyToClipboard } from "@/renderer/hooks/use-copy-to-clipboard";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 import { inlineCitationMarkers, type InlineCitations } from "../chat/inline-citations";
 
 type MarkdownTextProps = Partial<TextMessagePartProps> & {

@@ -27,7 +27,6 @@ test("mobile shell keeps tools in one window and exports through the device brid
       __TAURI_OS_PLUGIN_INTERNALS__: { os_type: platform },
       __TAURI_INTERNALS__: {
         async invoke(command: string, body: { archive: string } | Uint8Array) {
-          if (command === "load_forest") return new ArrayBuffer(0);
           if (command !== "export_forest") throw new Error("Unexpected native call " + command);
           const binary = body instanceof Uint8Array;
           const bytes = binary ? body : Uint8Array.from(atob(body.archive), c => c.charCodeAt(0));

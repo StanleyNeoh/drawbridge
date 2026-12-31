@@ -1,10 +1,10 @@
 import { parseUuid, type DocumentRevision, type ForestSettings, type ResourceRecord, type SourceAnchorV1 } from "../shared/forest-contracts";
 import type { RequestedPdfPages } from "../shared/tool-contracts/request-anchor-context";
 import type { SourceInput } from "../research/context/source-input";
-import type { EffectiveSourceContext, NodeSourceContext, PdfPageRange } from "./types";
+import type { EffectiveSourceContext, NodeSourceContext } from "./types";
 
 export interface AnchorContextOptions {
-  saved?: NodeSourceContext | PdfPageRange;
+  saved?: NodeSourceContext;
   defaults?: Pick<ForestSettings, "conversationContextMode">;
   hasAnchor?: boolean;
   requestedPages?: RequestedPdfPages;

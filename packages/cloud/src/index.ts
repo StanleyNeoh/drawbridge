@@ -48,17 +48,14 @@ export interface Account {
   email: string;
   role: "member" | "admin";
   disabled: boolean;
-  hostedGrant: boolean;
   quotaMiB: number | null;
   dailyLimit: number | null;
   subscription: string | null;
-  assignedTier: string | null;
-  tier: string;
-  access?: {
+  access: {
     groupId: string;
     groupName: string;
     revision: number;
-    source: "default" | "manual" | "subscription" | "pass" | "legacy";
+    source: "default" | "manual" | "subscription" | "pass";
     endsAt: number | null;
     nextGroup: string | null;
     dailyLimit: number;
@@ -77,9 +74,7 @@ export interface Profile {
   hosted: { available: boolean; entitled: boolean; quotaBytes: number };
   drive: boolean;
   s3Endpoints: string[];
-  checkout: boolean;
-  offers: Array<{ id: string; name: string; dailyLimit: number | null; hostedMiB: number }>;
-  pricing?: Array<{ id: string; name: string; kind: "subscription" | "pass"; price: string;
+  pricing: Array<{ id: string; name: string; kind: "subscription" | "pass"; price: string;
     durationDays: number | null; dailyLimit: number; hostedMiB: number }>;
   portal: boolean;
   uploadLimit: number;
@@ -93,21 +88,15 @@ export interface S3Settings {
   secretAccessKey: string;
   pathStyle?: boolean;
 }
-export interface Connection {
-  id: string;
-  label: string;
-  kind: "hosted" | "s3" | "drive";
-  writable?: boolean;
-  usedBytes?: number;
-  limitBytes?: number | null;
-}
+export type Connection = { id: string; label: string; writable: boolean } & (
+  | { kind: "hosted"; usedBytes: number; limitBytes: number | null }
+  | { kind: "s3" | "drive" }
+);
 export type RemoteLocation = { kind: "remote"; provider: Connection["kind"]; connectionId: string };
 export type WorkspaceLocation = { kind: "local" } | RemoteLocation;
 export interface Project {
   id: string;
   location: RemoteLocation;
-  // Retained for clients released before workspace locations.
-  connection: string;
   title: string;
   revision: number;
   bytes: number;

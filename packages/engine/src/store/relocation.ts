@@ -58,13 +58,12 @@ export type MoveNodeEvidence = {
 
 export type MoveImageEvidence = { id: UUID; relativePath: ForestRelativePath; revision: DocumentRevision };
 
-export type MovePlacement = { from: ForestRelativePath; to: ForestRelativePath; entryIdentity?: FilesystemEntryIdentity } & (
+export type MovePlacement = { from: ForestRelativePath; to: ForestRelativePath; entryIdentity: FilesystemEntryIdentity } & (
   { kind: "file"; entryRevision?: DocumentRevision } |
   { kind: "folder"; entryRevision?: DirectoryFingerprint }
 );
 
-function parseMoveNodeEvidence(value: unknown): MoveNodeEvidence[] | undefined {
-  if (value === undefined) return undefined;
+function parseMoveNodeEvidence(value: unknown): MoveNodeEvidence[] {
   if (!Array.isArray(value)) throw new Error("Invalid pending forest move evidence");
   return value.map((entry: unknown) => {
     if (!entry || typeof entry !== "object" || !("relativePath" in entry) || !("revision" in entry) || !("kind" in entry) ||
@@ -74,8 +73,7 @@ function parseMoveNodeEvidence(value: unknown): MoveNodeEvidence[] | undefined {
   });
 }
 
-function parseMoveImageEvidence(value: unknown, from: ForestRelativePath): MoveImageEvidence[] | undefined {
-  if (value === undefined) return undefined;
+function parseMoveImageEvidence(value: unknown, from: ForestRelativePath): MoveImageEvidence[] {
   if (!Array.isArray(value)) throw new Error("Invalid pending Image move evidence");
   const paths = new Set<string>();
   const ids = new Set<UUID>();
@@ -109,18 +107,19 @@ export function movePlan(value: unknown) {
       toParts.some(part => part.startsWith("_")) || !/\.(md|markdown)$/i.test(from))) {
     throw new Error("Invalid pending detached Markdown Document");
   }
-  const detachedRevision = detach && "detachedRevision" in value ? parseDocumentRevision(value.detachedRevision) : undefined;
-  const detachedIdentity = detach && "detachedIdentity" in value && value.detachedIdentity !== undefined
-    ? parseFilesystemEntryIdentity(value.detachedIdentity) : undefined;
-  const entryIdentity = "entryIdentity" in value && value.entryIdentity !== undefined ? parseFilesystemEntryIdentity(value.entryIdentity) : undefined;
-  const forestIdentity = "forestIdentity" in value && value.forestIdentity !== undefined ? parseFilesystemEntryIdentity(value.forestIdentity) : undefined;
+  if (!("entryIdentity" in value) || !("forestIdentity" in value) || !("sourceImages" in value) || !("sourceNodes" in value)) {
+    throw new Error("Incomplete pending forest move");
+  }
+  const detachedRevision = detach ? parseDocumentRevision("detachedRevision" in value ? value.detachedRevision : undefined) : undefined;
+  const entryIdentity = parseFilesystemEntryIdentity(value.entryIdentity);
+  const forestIdentity = parseFilesystemEntryIdentity(value.forestIdentity);
   const rawRevision = "entryRevision" in value ? value.entryRevision : undefined;
   const detachedRedirect = "detachedRedirect" in value && value.detachedRedirect !== undefined
     ? parseMarkdownAnchorKey(value.detachedRedirect) : undefined;
   if (detachedRedirect && !detach) throw new Error("Invalid pending detached Markdown Document redirect");
-  const plan = { from, to, detach, detachedRevision, detachedIdentity, detachedRedirect, entryIdentity, forestIdentity,
-    sourceNodes: parseMoveNodeEvidence("sourceNodes" in value ? value.sourceNodes : undefined),
-    sourceImages: parseMoveImageEvidence("sourceImages" in value ? value.sourceImages : undefined, from) };
+  const plan = { from, to, detach, detachedRevision, detachedRedirect, entryIdentity, forestIdentity,
+    sourceNodes: parseMoveNodeEvidence(value.sourceNodes),
+    sourceImages: parseMoveImageEvidence(value.sourceImages, from) };
   return value.kind === "folder"
     ? { ...plan, kind: "folder" as const, entryRevision: rawRevision === undefined ? undefined : parseDirectoryFingerprint(rawRevision) }
     : { ...plan, kind: "file" as const, entryRevision: rawRevision === undefined ? undefined : parseDocumentRevision(rawRevision) };

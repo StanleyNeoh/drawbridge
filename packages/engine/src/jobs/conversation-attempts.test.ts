@@ -808,7 +808,7 @@ test("a Conversation created at a PDF region sends the enclosing page and red fo
   });
 });
 
-test("branches inherit forest defaults and use migrated parent conversation settings", async () => {
+test("branches inherit forest defaults and use saved parent conversation settings", async () => {
   await withForest(async (store, dir) => {
     const requests: ChatProviderRequest[] = [];
     const mock = new MockModel(0);
@@ -834,14 +834,12 @@ test("branches inherit forest defaults and use migrated parent conversation sett
     expect(requests[1].messages.map(({ role }) => role)).toEqual(["assistant", "user"]);
     expect(requests[1].messages[0]).toMatchObject({ text: answer.text, focus: { from: 0, to: 12, unit: "utf16" } });
     expect(requests[1].research?.tools).not.toContain("web_search");
-    const libraryEntry = await reopened.readTree(root.treeId);
-    await reopened.saveTree({ ...libraryEntry, overrides: { sourceContext: { kind: "chat", mode: "full-history" } } });
-    const migrated = await ForestStore.open(dir);
-    expect((await migrated.readChat(root.id)).sourceContext).toEqual({ kind: "chat", mode: "full-history" });
-    expect((await migrated.readTree(root.treeId)).overrides.sourceContext).toBeUndefined();
-    const migratedJobs = new ConversationJobs(migrated, provider);
-    await migratedJobs.sendQuestion({ target, question: "Explicit override" });
-    await idle(migratedJobs);
+    await reopened.updateConversationSourceContext(root.id, "full-history");
+    const restored = await ForestStore.open(dir);
+    expect((await restored.readChat(root.id)).sourceContext).toEqual({ kind: "chat", mode: "full-history" });
+    const restoredJobs = new ConversationJobs(restored, provider);
+    await restoredJobs.sendQuestion({ target, question: "Explicit override" });
+    await idle(restoredJobs);
     expect(requests[2].messages.map(({ role }) => role)).toEqual(["user", "assistant", "user"]);
     expect(requests[2].messages[0].text).toBe("Earlier context");
   });

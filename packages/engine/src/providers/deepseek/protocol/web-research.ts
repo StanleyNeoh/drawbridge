@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { fetchWebInput, researchWebUrl, searchWebInput, type WebResearchHit } from "../../../shared/web-research";
-import type { DeepSeekTransport } from "./requests";
+import type { ProviderTransport } from "../../traffic";
 
 const api = "https://api.deepseek.com/v1/tools/";
 const responseLimit = 8 * 1024 * 1024;
@@ -46,7 +46,7 @@ async function readBody(response: Response, signal: AbortSignal): Promise<unknow
   catch { throw new Error("DeepSeek returned invalid web research data."); }
 }
 
-export function deepSeekWebResearch(transport: DeepSeekTransport,
+export function deepSeekWebResearch(transport: ProviderTransport,
   credential: (revision: unknown) => { key: string; signal: AbortSignal }) {
   async function request<T>(
     kind: "search" | "fetch", revision: unknown, body: object, schema: z.ZodType<T>, caller: AbortSignal,

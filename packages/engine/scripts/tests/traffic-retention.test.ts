@@ -12,16 +12,16 @@ test("traffic trims the oldest completed records by count and bytes across resta
   try {
     const history = (bytes: number) => new TrafficStore(Promise.resolve(new ForestFiles(root)), true, () => {}, { records: 3, bytes });
     const store = history(10_000);
-    const record = (id: string): ModelCall => ({ id, startedAt: Date.now(), feature: "Test", hasResponse: false, status: "running" });
+    const record = (id: string): ModelCall => ({ id, startedAt: Date.now(), scope: "forest", provenance: "captured", feature: "Test", hasResponse: false, status: "running" });
     const inFlight = record("active");
     await store.start(inFlight, 0);
     for (const id of ["first", "second", "third", "fourth"]) {
       const call = record(id);
       await store.start(call, 0);
-      await store.finish({ ...call, status: "completed", savedText: "z".repeat(1200) });
+      await store.finish({ ...call, status: "completed", response: { headers: {}, body: { kind: "text", text: "z".repeat(1200) } } });
     }
     expect((await store.list()).map(call => call.id).sort()).toEqual(["active", "fourth", "third"]);
-    await store.finish({ ...inFlight, status: "completed", savedText: "x".repeat(1200) });
+    await store.finish({ ...inFlight, status: "completed", response: { headers: {}, body: { kind: "text", text: "x".repeat(1200) } } });
     const next = history(2100);
     expect(await next.list()).toHaveLength(1);
     const folder = join(root, ".meta", "provider-traffic");

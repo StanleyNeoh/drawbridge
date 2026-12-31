@@ -4,14 +4,11 @@ export type { ResearchToolCall } from "../../shared/tool-contracts";
 import { z } from "zod";
 import { providerToolDefinitions, type ChatProviderRequest } from "../../shared/provider-contracts";
 import { parser as markdown } from "@lezer/markdown";
-import { createMarkdownFile } from "../../shared/tool-contracts/create-markdown-file";
 import { blankInsertion, editInline } from "../../shared/tool-contracts/edit-inline";
 import { ocrToMarkdown, ocrWithoutAnchor } from "../../shared/tool-contracts/ocr-to-markdown";
-import { expandSourceContext } from "../../shared/tool-contracts/expand-source-context";
 import { conversationToolDefinitions, type ConversationToolDefinition } from "../../shared/tool-contracts";
 import { researchNodes } from "../../nodes/research";
 
-const defaultTools = [expandSourceContext.name, createMarkdownFile.name] as const;
 function selectedTools(names: readonly string[], definitions = conversationToolDefinitions) {
   return definitions.filter(tool => names.includes(tool.name));
 }
@@ -23,14 +20,14 @@ function eligibleCitations(citations: LocalCitation[], imageIds: ReadonlySet<str
   });
 }
 
-export function parseResearchResponse(text: string, imageIds: ReadonlySet<string>, names: readonly string[] = defaultTools,
+export function parseResearchResponse(text: string, imageIds: ReadonlySet<string>, names: readonly string[] = [],
   definitions?: readonly ConversationToolDefinition[]): ResearchResponse {
   const reply = structuredSchema(selectedTools(names, definitions)).parse(JSON.parse(text));
   reply.localCitations = eligibleCitations(reply.localCitations, imageIds);
   return reply;
 }
 
-export function parseHostedResearchResponse(text: string, imageIds: ReadonlySet<string>, names: readonly string[] = defaultTools,
+export function parseHostedResearchResponse(text: string, imageIds: ReadonlySet<string>, names: readonly string[] = [],
   definitions?: readonly ConversationToolDefinition[]): ResearchResponse {
   const start = text.lastIndexOf("\n<drawbridge>") + 1;
   const block = /^<drawbridge>([\s\S]*?)<\/drawbridge>\s*$/.exec(text.slice(start));
@@ -85,8 +82,7 @@ function structuredEnding(tools: readonly ConversationToolDefinition[], example:
     "Return one JSON object matching this schema.\n" + JSON.stringify(z.toJSONSchema(structuredSchema(tools))),
     "Include answerMarkdown, localCitations, and toolCalls. Use empty arrays when there are no citations or calls.",
     localCitationInstructions,
-    ...toolInstructions(tools, "For this reply, leave answerMarkdown and localCitations empty.",
-      "Return just that tool call, with empty answerMarkdown and localCitations."),
+    ...toolInstructions(tools, "Return just that tool call, with empty answerMarkdown and localCitations."),
     "Example JSON\n" + JSON.stringify(example),
   ].filter(Boolean).join("\n\n");
 }
@@ -94,25 +90,22 @@ function structuredEnding(tools: readonly ConversationToolDefinition[], example:
 function hostedEnding(tools: readonly ConversationToolDefinition[], { answerMarkdown, ...metadata }: ResearchResponse) {
   return [
     "Use hosted web search for current facts or external verification. Respect local-only requests. Attach native web citations to the claims they support. Include a short source quote or section heading when you can identify it precisely.",
-    ...toolInstructions(tools, "For this reply, return only a <drawbridge> block with expansion calls and an empty localCitations array.",
-      "Return only a <drawbridge> block with that tool call and an empty localCitations array."),
+    ...toolInstructions(tools, "Return only a <drawbridge> block with that tool call and an empty localCitations array."),
     `When answering, write the final Markdown followed by a <drawbridge> block on a new line.
 Use an empty toolCalls array when no Forest tool is needed. Include localCitations for claims supported by local evidence,
 or use an empty array. Keep native web citations in the Markdown.`,
     localCitationInstructions,
     "Put the <drawbridge> block last, without code fences. Its contents must match this schema.\n" + JSON.stringify(z.toJSONSchema(hostedSchema(tools))),
     ...tools.filter(tool => tool.example).map(tool => {
-      const label = tool.reply === "legacy-expansion" ? "source context request"
-        : tool.reply === "anchor-context" ? "Anchor Context request" : tool.label;
+      const label = tool.reply === "anchor-context" ? "Anchor Context request" : tool.label;
       return `Example ${label}\n<drawbridge>\n${JSON.stringify({ localCitations: [], toolCalls: [tool.example] })}\n</drawbridge>`;
     }),
     `Example answer\n${answerMarkdown}\n<drawbridge>\n${JSON.stringify(metadata)}\n</drawbridge>`,
   ].filter(Boolean).join("\n\n");
 }
 
-function toolInstructions(tools: readonly ConversationToolDefinition[], expansion: string, anchorRequest: string) {
+function toolInstructions(tools: readonly ConversationToolDefinition[], anchorRequest: string) {
   return tools.map(tool => {
-    if (tool.reply === "legacy-expansion") return tool.instructions + " " + expansion;
     if (tool.reply === "anchor-context") return tool.instructions + " " + anchorRequest;
     return tool.instructions;
   });
@@ -122,7 +115,7 @@ export const researchFollowUp = "Use the updated supplied source context and ava
 
 export function researchTools(request: ChatProviderRequest) {
   const { research } = request;
-  return selectedTools(research?.tools ?? defaultTools, request[providerToolDefinitions]).map(tool => {
+  return selectedTools(research?.tools ?? [], request[providerToolDefinitions]).map(tool => {
     if (tool.name === ocrToMarkdown.name && !request.evidence.some(item => item.kind === "image" && item.focus)) {
       return { ...tool, ...ocrWithoutAnchor };
     }

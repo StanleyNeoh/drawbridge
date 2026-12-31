@@ -9,7 +9,6 @@
     "build": "bun --bun next build"
   },
   "dependencies": {
-    "@drawbridge/core": "workspace:*",
     "@drawbridge/workbench": "workspace:*",
     "next": "16.5.3",
     "react": "19.3.1",

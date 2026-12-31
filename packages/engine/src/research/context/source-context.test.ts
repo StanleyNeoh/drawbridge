@@ -285,7 +285,7 @@ test("image-only PDF pages are sent in the Anchor Context window, with focus onl
     const file = (await store.snapshot()).forest.resources[0];
     const treeId = parseUuid("20000000-0000-4000-8000-000000000001");
     await store.saveTree({ version: 1, id: treeId, root: file, title: "My library title",
-      overrides: { sourceContext: { kind: "pdf", from: 1, to: 1 } } });
+      overrides: {} });
     const reopened = await ForestStore.open(root);
     const requests: ChatProviderRequest[] = [];
     const jobs = new ConversationJobs(reopened, {

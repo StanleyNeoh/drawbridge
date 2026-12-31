@@ -2,7 +2,6 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { addDocument, ask, createForest, localMock, makeDocument, pack } from "@drawbridge/core";
 import type {} from "../packages/engine/src/shared/desktop-bridge";
 import { dock } from "./panels";
 import { explainSamplePassage } from "./passage";
@@ -141,31 +140,30 @@ test("the editor saves Markdown, imports images and restores an exported Forest 
   await expect(page.locator('img[src^="blob:"]:visible').first()).toBeVisible();
 });
 
-for (const fixture of ["portable", "portable-current"]) {
-  test("opens the legacy " + fixture + " fixture with metadata intact", async ({ page }) => {
-    await home(page);
-    await importLibrary(page, fixture, portable(fixture, fixture === "portable-current" ? "Research/" : ""));
-    await expect(page).toHaveTitle(fixture + " · Drawbridge");
-    const result = await page.evaluate(async () => {
-      const saved = await window.drawbridge.restoreForest();
-      if (!saved) throw new Error("Missing recent Forest.");
-      const first = saved.forest.resources.find(item => item.relativePath === "readings/growth-strategy.md")!;
-      const { content } = await window.drawbridge.readResource(saved.sessionId, first.resourceId);
-      return { forest: saved.forest.id, content, chats: saved.chats };
-    });
-    expect(result.forest).toBe("f0000000-0000-4000-8000-000000000001");
-    const quote = "Expected log growth compares compounded wealth";
-    expect(result.content).toContain(quote);
-    expect(result.chats).toHaveLength(5);
-    expect(result.chats.find(chat => chat.id === "30000000-0000-4000-8000-000000000001")).toMatchObject({
-      reference: {
-        parent: { kind: "markdown", id: "10000000-0000-4000-8000-000000000001" },
-        anchor: { kind: "markdown-text", text: { quote } },
-      },
-      latestAttempt: { id: "50000000-0000-4000-8000-000000000002", status: "completed" },
-    });
+test("opens a wrapped portable Forest with metadata intact", async ({ page }) => {
+  const fixture = "portable-current";
+  await home(page);
+  await importLibrary(page, fixture, portable(fixture, "Research/"));
+  await expect(page).toHaveTitle(fixture + " · Drawbridge");
+  const result = await page.evaluate(async () => {
+    const saved = await window.drawbridge.restoreForest();
+    if (!saved) throw new Error("Missing recent Forest.");
+    const first = saved.forest.resources.find(item => item.relativePath === "readings/growth-strategy.md")!;
+    const { content } = await window.drawbridge.readResource(saved.sessionId, first.resourceId);
+    return { forest: saved.forest.id, content, chats: saved.chats };
   });
-}
+  expect(result.forest).toBe("f0000000-0000-4000-8000-000000000001");
+  const quote = "Expected log growth compares compounded wealth";
+  expect(result.content).toContain(quote);
+  expect(result.chats).toHaveLength(5);
+  expect(result.chats.find(chat => chat.id === "30000000-0000-4000-8000-000000000001")).toMatchObject({
+    reference: {
+      parent: { kind: "markdown", id: "10000000-0000-4000-8000-000000000001" },
+      anchor: { kind: "markdown-text", text: { quote } },
+    },
+    latestAttempt: { id: "50000000-0000-4000-8000-000000000002", status: "completed" },
+  });
+});
 
 test("a second tab cannot overwrite a live Forest and can resume it after release", async ({ page, context }) => {
   await sample(page);
@@ -268,11 +266,7 @@ test("Explorer paste supports keep both, cancel and replacement across a restart
   expect(new TextDecoder().decode(restored["Seedlings (2).md"])).toBe("# Incoming");
 });
 
-test("an older WebView can create a Forest, save an edit, and reject stale writes", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
-    Object.defineProperty(Promise, "withResolvers", { value: undefined, configurable: true });
-  });
+test("a new Forest saves edits, rejects stale writes and keeps file identity across moves", async ({ page }) => {
   await home(page);
   await page.locator("#choose-folder").click();
   await page.getByLabel("New Forest name").fill("Research");
@@ -300,110 +294,19 @@ test("an older WebView can create a Forest, save an edit, and reject stale write
   expect(result.folders).not.toContain("Notes");
 });
 
-test("the first v2 preview archive keeps its IDs and conversations", async ({ page }) => {
-  const first = makeDocument("Trial.md", strToU8("# First preview"));
-  const article = makeDocument("Report.md", strToU8("Details"));
-  const forest = addDocument(createForest("Preview", first), article);
-  const { forest: updated } = ask(forest, { parentId: first.id }, "What changed?", localMock);
-  await home(page);
-  await importLibrary(page, "Upgraded", Buffer.from(pack(updated)));
-  await expect(page).toHaveTitle("Upgraded · Drawbridge");
-  const result = await page.evaluate(async () => {
-    const host = window.drawbridge;
-    const saved = (await host.restoreForest())!;
-    const chat = await host.readChat(saved.sessionId, saved.chats[0].id);
-    return { ids: saved.forest.resources.map(item => item.resourceId), chat, warnings: saved.warnings };
-  });
-  expect(result.warnings).toEqual([]);
-  expect(result.ids).toContain(first.id);
-  expect(result.chat.id).toBe(updated.conversations[0].id);
-  expect(result.chat.turns[0].attempt).toMatchObject({ status: "completed", answer: { text: updated.conversations[0].turns[0].answer } });
-});
-
-async function previewSnapshot(page: Page, bytes?: Uint8Array) {
-  return page.evaluate(async data => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("drawbridge-v2", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("forests");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      const tx = db.transaction("forests", data ? "readwrite" : "readonly");
-      const store = tx.objectStore("forests");
-      if (data) store.put({ revision: "original", bytes: new Uint8Array(data) }, "current");
-      const result = store.get("current");
-      await new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-      });
-      return Array.from(result.result.bytes as Uint8Array);
-    } finally { db.close(); }
-  }, bytes ? Array.from(bytes) : null);
-}
-
-test("the previous browser profile migrates exactly once and keeps the original archive", async ({ page, context }) => {
-  await page.goto("/runtime/popout.html");
-  const original = pack(createForest("Earlier", makeDocument("Original.md", strToU8("# Old notes"))));
-  await previewSnapshot(page, original);
-  const other = await context.newPage();
-  await Promise.all([page.goto("/"), other.goto("/")]);
-  for (const tab of [page, other]) await expect(tab.locator("#resume-forest")).toHaveText("Imported Drawbridge preview");
-  await other.close();
-  await button(page, "Skip tutorial").click();
-  await page.locator("#resume-forest").click();
-  await tree(page, "Original.md").click();
-  await expect(page.locator(".cm-content:visible").first()).toContainText("Old notes");
-  await page.reload();
-  await button(page, "Open forest").click();
-  await expect(page.locator(".db-library-list button")).toHaveText(["Imported Drawbridge preview"]);
-  expect(await previewSnapshot(page)).toEqual(Array.from(original));
-});
-
-test("interrupted preview migration rolls back its files and retries without duplicates", async ({ page }) => {
-  await page.goto("/runtime/popout.html");
-  const original = pack(createForest("Earlier", makeDocument("Original.md", strToU8("# My notes"))));
-  await previewSnapshot(page, original);
+test("startup leaves an unrelated preview profile alone and rejects its ZIP", async ({ page }) => {
   await page.addInitScript(() => {
-    const put = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function (value, ...args) {
-      if (this.name === "settings" && args[0] === "preview-migrated") {
-        IDBObjectStore.prototype.put = put;
-        throw new DOMException("Failed to save import marker", "DataCloneError");
-      }
-      return put.call(this, value, ...args);
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function(name: string, version?: number) {
+      if (name === "drawbridge-v2") throw new Error("Unexpected access to a preview profile.");
+      return open.call(this, name, version);
     };
   });
-  await page.goto("/");
-  await expect(page.getByRole("dialog", { name: "Could not import the previous preview" })).toBeVisible();
-  await button(page, "Retry").click();
-  await button(page, "Skip tutorial").click();
-  await button(page, "Open forest").click();
-  await expect(page.locator(".db-library-list button")).toHaveText(["Imported Drawbridge preview"]);
-  expect(await previewSnapshot(page)).toEqual(Array.from(original));
-});
-
-test("a damaged preview can be set aside without blocking other Forests or erasing the archive", async ({ page }) => {
-  await page.goto("/runtime/popout.html");
-  const original = new Uint8Array([0, 1, 2, 3]);
-  await previewSnapshot(page, original);
-  await page.goto("/");
-  await button(page, "Continue to Drawbridge").click();
-  await button(page, "Skip tutorial").click();
-  await page.locator("#example").click();
-  await expect(documentPage(page)).toBeVisible();
-  expect(await previewSnapshot(page)).toEqual(Array.from(original));
-  // A readable ZIP without the preview manifest must also remain recoverable.
-  await previewSnapshot(page, zipSync({ "loose.md": strToU8("No metadata") }));
-  await page.reload();
-  await expect(page.getByRole("dialog", { name: "Could not import the previous preview" })).toBeVisible();
-  const repaired = pack(createForest("Repaired", makeDocument("Recovered.md", strToU8("# Recovered notes"))));
-  await previewSnapshot(page, repaired);
-  await button(page, "Retry").click();
-  await page.locator("#resume-forest").click();
-  await tree(page, "Recovered.md").click();
-  await expect(page.locator(".cm-content:visible").first()).toContainText("Recovered notes");
-  expect(await previewSnapshot(page)).toEqual(Array.from(repaired));
+  await home(page);
+  const data = zipSync({ ".meta/forest.json": strToU8(JSON.stringify({ format: "drawbridge-v2-preview-1" })) });
+  await importLibrary(page, "Preview", Buffer.from(data));
+  await expect(page.locator(".db-library .db-alert")).toContainText("Unsupported forest manifest");
+  await expect(page.locator(".db-library-list button")).toHaveCount(0);
 });
 
 test("browser panel windows detach and dock with the document still open", async ({ page, context }) => {
@@ -435,7 +338,7 @@ test("provider capabilities preserve storage, media and research history without
   await home(page);
   const data = await page.evaluate(async () => {
     const host = window.drawbridge;
-    const session = (await host.openExample())!.sessionId;
+    const session = (await host.openExample("forest-ecology"))!.sessionId;
     const account = await host.getModelFilesAccount();
     const audio = await host.runProviderMedia(session, crypto.randomUUID(), {
       kind: "speak", text: "Sample", mode: "http", voice: "tide",

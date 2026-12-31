@@ -1,5 +1,5 @@
 import {
-  type ContextLimit, type EvidenceHistory, type ForestManifestV1, type ForestSettings,
+  type ContextLimit, type EvidenceHistory, type ForestManifest, type ForestSettings,
   type PageWindow, type ResourceRecord, type SourceAnchorV1, type TextRange, type TreeRecordV1,
 } from "../../shared/forest-contracts";
 import type { EffectiveSourceContext } from "../../nodes/shared";
@@ -10,7 +10,7 @@ import { textFocus } from "./ranges";
 import { researchNodes } from "../../nodes/research";
 
 export interface ResearchStore {
-  readManifest(): Promise<ForestManifestV1>;
+  readManifest(): Promise<ForestManifest>;
   readResource(id: string): Promise<{ resource: ResourceRecord; content: string | Uint8Array }>;
 }
 

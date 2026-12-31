@@ -23,16 +23,16 @@ export function branchesOfMarkdown(session: ForestSession, parentId: string): Re
     if (!file.deleted) add({ kind: file.kind, id: file.resourceId }, file.title || file.relativePath.split("/").at(-1)!,
       file, available.has(file.resourceId));
   }
-  for (const file of session.images ?? []) {
+  for (const file of session.images) {
     if (file.storage === "managed" || !file.deleted)
       add({ kind: "image", id: file.id }, file.title || file.relativePath.split("/").at(-1)!,
         file, file.storage === "managed" || file.available !== false);
   }
-  for (const note of session.notes ?? []) {
+  for (const note of session.notes) {
     branches.delete(note.id);
-    const editable = !!note.relativePath && available.has(note.id);
+    const editable = available.has(note.id);
     add({ kind: "markdown", id: note.id }, note.title || markdownWithoutTags(note.body).text.trim() || "Markdown document",
-      note, !note.relativePath || editable, editable);
+      note, editable, editable);
   }
   for (const chat of session.chats) {
     if (chat.reference) add({ kind: "chat", id: chat.id }, chatTitle(chat), chat.reference, true, false);

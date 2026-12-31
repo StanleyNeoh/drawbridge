@@ -5,7 +5,7 @@ import { matchesTraffic, type MarkdownTraffic } from "./model-call-selection";
 test("Markdown Debug matches retained requests by document ID and direct Conversation, independently of the tab lifetime", () => {
   const selection: MarkdownTraffic = { kind: "markdown", id: "doc", label: "new name.md",
     includesConversation: id => id === "child" };
-  const call: ModelCallSummary = { id: "request", scope: "forest", startedAt: 1, feature: "Writing suggestion", hasResponse: false };
+  const call: ModelCallSummary = { id: "request", provenance: "captured", scope: "forest", startedAt: 1, feature: "Writing suggestion", hasResponse: false };
   expect(matchesTraffic({ ...call, markdownId: "doc", status: "failed" }, selection)).toBe(true);
   expect(matchesTraffic({ ...call, markdownId: "other", initiator: "new name.md" }, selection)).toBe(false);
   expect(matchesTraffic({ ...call, markdownId: "doc", scope: "app" }, selection)).toBe(false);

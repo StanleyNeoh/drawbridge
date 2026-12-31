@@ -1,18 +1,16 @@
 #[cfg(desktop)]
 mod disk;
-mod forest;
+#[cfg(desktop)]
+mod profile;
 mod windows;
 
 use base64::prelude::*;
 use std::{borrow::Cow, io::Write};
-use tauri::{ipc, Manager, State};
+use tauri::ipc;
+#[cfg(desktop)]
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::{FsExt, OpenOptions};
-
-#[tauri::command]
-fn load_forest(store: State<'_, forest::Store>) -> Result<ipc::Response, String> {
-    store.load().map(ipc::Response::new)
-}
 
 const MAX_EXPORT: usize = 512 * 1024 * 1024;
 
@@ -100,22 +98,21 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let store = forest::Store::new(app.path().app_local_data_dir()?);
-            // Even without a session bus, two desktop processes must never
-            // start WebViews writing to the same profile.
             #[cfg(desktop)]
-            if !store.claim().map_err(std::io::Error::other)? {
-                app.handle().exit(0);
-                return Ok(());
+            {
+                // Also protect the profile when there is no session bus.
+                let directory = app.path().app_local_data_dir()?;
+                let Some(lock) = profile::claim(&directory)? else {
+                    app.handle().exit(0);
+                    return Ok(());
+                };
+                app.manage(lock);
+                app.manage(disk::Mounts::new(directory));
             }
-            app.manage(store);
-            #[cfg(desktop)]
-            app.manage(disk::Mounts::new(app.path().app_local_data_dir()?));
             windows::create(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            load_forest,
             export_forest,
             windows::open_devtools,
             #[cfg(desktop)]

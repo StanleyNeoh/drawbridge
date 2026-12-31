@@ -103,7 +103,8 @@ test("tab actions preserve drafts and references in docked and detached panels",
     await action("Reader.md", "Close Tabs to the Right", true);
     await tabFor("Preview.png").waitFor({ state: "detached" });
     assert.equal(await tabFor("Reader.md").getAttribute("aria-selected"), "true");
-    assert.equal(await owner.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null), false);
+    // The closing popover releases focus in its toggle event, after the tab disappears.
+    await owner.waitForFunction(() => document.activeElement?.closest('[role="menu"]') === null);
     if (detached) {
       // Dock before reopening siblings so the Explorer uses its usual pane.
       await dock(owner);

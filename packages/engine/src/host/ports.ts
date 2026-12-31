@@ -1,5 +1,5 @@
 import type { CredentialStorage } from "./services/provider/settings";
-import type { DeepSeekTransport } from "../providers/deepseek/protocol/requests";
+import type { ProviderTransport } from "../providers/traffic";
 import type { AnswerFinished } from "./services/provider";
 import type { MockProviderModel } from "../providers/mock/provider";
 
@@ -45,7 +45,7 @@ export interface WorkspacePorts {
   owner: WorkspaceOwner;
   clipboard: Clipboard;
   credentials: CredentialStorage;
-  transport: DeepSeekTransport;
+  transport: ProviderTransport;
   localModel?: MockProviderModel;
   workspaceLocation?(root: string): import("../../../cloud/src/index").WorkspaceLocation;
   initializeForest?<T>(root: string, action: () => Promise<T>): Promise<T>;

@@ -4,13 +4,11 @@ import { parseResearchResponse, researchFollowUp, researchInstructions, research
 import { type ChatProviderAnswer, type ChatProviderRequest, type ProviderReply } from "../../../shared/provider-contracts";
 import { hostedResearchAnswer, hostedConfiguration, responsesAnswerText } from "./web";
 import { clarificationPrompt } from "../../../research/context/citations";
-import { openAIStream } from "./openai-stream";
-import { responseText } from "./response-body";
+import { openAIStream } from "../../chat/openai-stream";
+import { responseText } from "../../chat/response-body";
 import { contextImageLabel } from "./image-context";
 import { exchangeChat, latestReminder, type ChatTransport } from "./chat-exchange";
-import { partialAnswerText } from "./partial-answer";
-
-export type { DeepSeekTransport } from "./chat-exchange";
+import { partialAnswerText } from "../../chat/partial-answer";
 
 interface DeepSeekOptions extends ChatTransport {
   structured: boolean;

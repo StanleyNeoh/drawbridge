@@ -20,7 +20,7 @@ export class PdfResearchNode extends DocumentResearchNode {
   resolveAnchorContext({ saved, hasAnchor, requestedPages }: AnchorContextOptions): EffectiveSourceContext {
     if (requestedPages) return { kind: "pdf", mode: "requested-pages", ...requestedPages };
     if (hasAnchor === false) return { kind: "pdf", mode: "all-pages" };
-    if (saved?.kind === "pdf" && "mode" in saved) return saved;
+    if (saved?.kind === "pdf") return saved;
     return { kind: "pdf", mode: "page-window", before: 0, after: 0 };
   }
 
@@ -139,9 +139,8 @@ export class PdfResearchNode extends DocumentResearchNode {
 }
 
 async function withPdf<T>(content: Uint8Array, read: (pdf: PDFDocumentProxy) => T | Promise<T>) {
-  const modulePath = "pdfjs-dist/legacy/build/pdf.mjs";
   const browser = typeof document !== "undefined";
-  const pdfjs: typeof import("pdfjs-dist") = browser ? await import("pdfjs-dist") : await import(modulePath);
+  const pdfjs = await import("pdfjs-dist");
   const standardFontDataUrl = browser ? new URL("/runtime/standard_fonts/", document.baseURI).href
     : require.resolve("pdfjs-dist/package.json").replace(/package\.json$/, "standard_fonts/");
   if (browser) pdfjs.GlobalWorkerOptions.workerSrc = "/runtime/pdf.worker.min.mjs";

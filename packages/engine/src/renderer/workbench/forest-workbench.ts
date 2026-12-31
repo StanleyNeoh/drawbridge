@@ -38,14 +38,13 @@ import { createForestImagePanel } from "./panels/image";
 import { createMarkdownDocumentPanel } from "./panels/markdown-document";
 import { showAddMarkdown } from "./add-markdown";
 import type { PassageQuestion } from "./passage-actions";
-import { editLegacyMarkdown } from "./legacy-markdown-edit";
 import { createMarkdownWrites } from "./panels/markdown-writes";
 import { createConversationPanel } from "./panels/conversation";
 import type { SourcePanelActions } from "./panels/source-actions";
 import type { ChatDraft, ChatParentV1, NoteRecordV1, PassageAnchorV1, ResourceRecord } from "../../shared/forest-contracts";
 import type { ImageRecord } from "../../shared/image-records";
 
-type Snapshot = { version: 1; explorerOpen: boolean; explorerWidth?: number; explorerAutomaticallyCollapsed?: boolean; compactGroups?: string[];
+type Snapshot = { version: 2; explorerWidth?: number; explorerAutomaticallyCollapsed?: boolean; compactGroups?: string[];
   dock: SerializedDockview; readers?: Record<string, ReaderState>;
   drafts?: Record<string, ChatDraft>; unread?:string[]; collapsedGroups?: string[]; selectedEntry?: string };
 const component = "forest-entry";
@@ -75,8 +74,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       passagePreviews.set(key, saved);
       return saved;
     }
-    for (const highlight of session.anchors ?? []) entry(highlight.anchor);
-    for (const note of session.notes ?? []) {
+    for (const highlight of session.anchors) entry(highlight.anchor);
+    for (const note of session.notes) {
       if (note.anchor) entry(note.anchor).notes.push([note.title, note.body].filter(Boolean).join(" · "));
     }
     for (const file of anchoredFileEntries(session)) entry(file.anchor).notes.push(file.label);
@@ -103,7 +102,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
       if (matches(conversation.reference?.anchor)) destinations.set(conversation.id,
         { title: chatTitle(conversation), kind: "chat", open: () => navigation.open(conversation.id) });
     }
-    for (const note of session.notes ?? []) {
+    for (const note of session.notes) {
       if (matches(note.anchor)) destinations.set(note.id,
         { title: note.title || note.body, kind: "markdown", open: () => openNote(note) });
     }
@@ -170,8 +169,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   const forestExplorer = mountForestExplorer({
     overview: replacements?.overview,
     navigation, host, writes: markdownWrites, currentSession: () => session, refresh: update, report, fileActionError: ipcErrorMessage,
-    newConversation: () => navigation.open(newChat), openDraft, openNote, openReference: jumpFromReference, changeParent: openParentChange,
-    addMarkdown: host.createMarkdownBranch ? (node, owner) => openAddMarkdown(owner, node) : undefined, removalActions,
+    newConversation: () => navigation.open(newChat), openDraft, openReference: jumpFromReference, changeParent: openParentChange,
+    addMarkdown: (node, owner) => openAddMarkdown(owner, node), removalActions,
   });
   const explorer = forestExplorer.element;
   const toggle = iconButton("Explorer", "explorer", () => {
@@ -234,8 +233,8 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function removalActions(target: DeletionTarget, dialogRoot = workspace): ContextAction[] {
     const kind = "id" in target ? target.kind : "passage";
     const record = target.kind === "conversation" ? chat(target.id) : undefined;
-    const rename = record && host.updateChat ? () => renameConversation(dialogRoot, record, async (label) => {
-      await host.updateChat!(record.id, label);
+    const rename = record ? () => renameConversation(dialogRoot, record, async (label) => {
+      await host.updateChat(record.id, label);
       await update();
     }) : undefined;
     return [...rename ? [{ label: "Rename conversation", run: rename }] : [],
@@ -303,7 +302,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   for (const warning of new Set(session.warnings)) report(warning, "warning");
 
   function resource(id: string) { return session.forest.resources.find(entry => entry.resourceId === id); }
-  function image(id: string) { return session.images?.find(entry => entry.id === id); }
+  function image(id: string) { return session.images.find(entry => entry.id === id); }
   function chat(id: string) { return summaries.get(id); }
   function sourceId(id: string) {
     const draft = drafts.get(id);
@@ -349,12 +348,12 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     finally { conversationStarts.delete(id); }
   }
   function openAddMarkdown(owner: HTMLElement, parent: ForestNodeRef, initialSelection?: ParentAnchorSelection) {
-    if (disposed || !owner.isConnected || !host.createMarkdownBranch) return;
+    if (disposed || !owner.isConnected) return;
     showAddMarkdown(owner, {
       parent, parentTitle: title(parent.id), initialSelection,
       async save(draft) {
         if (parent.kind === "markdown") await markdownWrites.waitFor(parent.id);
-        const result = await host.createMarkdownBranch!(draft);
+        const result = await host.createMarkdownBranch(draft);
         if (result.status === "anchor-unavailable" || result.status === "parent-unavailable") {
           await update().catch(reason => report(ipcErrorMessage(reason), "error"));
         }
@@ -415,7 +414,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     return resource(parent.id)?.kind === parent.kind && session.availableResourceIds.includes(parent.id);
   }
   function currentReference(childId: string): Partial<ForestReference> | undefined {
-    return chat(childId)?.reference ?? session.notes?.find(note => note.id === childId) ?? resource(childId) ?? image(childId);
+    return chat(childId)?.reference ?? resource(childId) ?? image(childId);
   }
   async function jumpFromReference(childId: string, reference: Partial<ForestReference>) {
     // Menus and detached panels can hold a Reference from the previous snapshot.
@@ -453,28 +452,11 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     }
     if (!disposed) report("Anchor location unavailable.", "warning");
   }
-  function jumpFromNote(note: NoteRecordV1) {
-    return jumpFromReference(note.id, note);
-  }
   function openRecoveryBranch(owner: HTMLElement, branch: RecoveryBranch) {
-    const note = session.notes?.find(note => note.id === branch.node.id);
-    if (note && !note.relativePath) openNote(note, owner);
-    else navigation.activate(owner, () => open(branch.node.id));
+    navigation.activate(owner, () => open(branch.node.id));
   }
-  function openNote(note: NoteRecordV1, dialogRoot = workspace) {
-    if (note.relativePath) { open(note.id); return; }
-    editLegacyMarkdown(dialogRoot, {
-      note,
-      openParent() {
-        if (dialogRoot === explorer) navigation.activate(explorer, () => jumpFromNote(note));
-        else void jumpFromNote(note);
-      },
-      async save(title, body) {
-        if (!host.updateNote) throw new Error("Editing Markdown documents is unavailable.");
-        await host.updateNote(note.id, title, body);
-        await update();
-      },
-    });
+  function openNote(note: NoteRecordV1) {
+    open(note.id);
   }
   function title(id: string) {
     const file = resource(id) ?? image(id);
@@ -535,7 +517,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
   function persist() {
     if (!ready || disposed || document.fullscreenElement || workspace.querySelector("[data-fullscreen-pending]") || !viewport.clientWidth || !viewport.clientHeight) return;
     const selected = forestExplorer.selected;
-    const snapshot: Snapshot = { version: 1, explorerOpen: !!dock.getPanel(explorerId), explorerWidth: explorerLayout.preferredWidth,
+    const snapshot: Snapshot = { version: 2, explorerWidth: explorerLayout.preferredWidth,
       explorerAutomaticallyCollapsed: explorerLayout.automaticallyCollapsed, compactGroups: explorerLayout.compactGroups(), dock: persistentLayout(dock.toJSON(), id => !recoveryDrafts.has(id)),
       selectedEntry: selected && !recoveryDrafts.has(selected) ? selected : undefined, readers: Object.fromEntries(readerState),
       drafts: Object.fromEntries([...drafts].filter(([id]) => dock.getPanel(id))), unread:[...unread], collapsedGroups: entryWindows.collapsedIds() };
@@ -616,9 +598,9 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     canUseParentAnchor: choosingAnchorIn,
     useParentAnchor,
     openAnchors: openAnchoredBranches,
-    recognize: host.runMedia ? screenshotId => {
-      if (!disposed) tools?.show("ocr", { kind: "ocr", screenshotId });
-    } : undefined,
+    recognize(screenshotId) {
+      if (!disposed) tools.show("ocr", { kind: "ocr", screenshotId });
+    },
   };
 
   function makePdf(file: ResourceRecord) {
@@ -828,13 +810,12 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
           if (parent?.kind === "unanchored-branch" && chat(parent.chatId) ||
             (parent?.kind === "branch" || parent?.kind === "source") && parent.anchor) drafts.set(id, parent);
         }
-        if (layout.version !== 1 || typeof layout.explorerOpen !== "boolean" || !layout.dock?.grid || !layout.dock.panels ||
+        if (layout.version !== 2 || !layout.dock?.grid || !layout.dock.panels ||
           layout.dock.floatingGroups?.length || layout.dock.popoutGroups?.some(group => group.url !== entryWindowUrl) || layout.dock.edgeGroups ||
           Object.entries(layout.dock.panels).some(([id, panel]) => panel?.id !== id || panel.contentComponent !== component)) {
           throw new Error("Invalid forest layout");
         }
-        // Older builds saved recovery tabs without the corresponding in-memory question.
-        const restored = persistentLayout(layout.dock, id => !id.startsWith(newChat + "/") || valid(id));
+        const restored = layout.dock;
         if (Object.keys(restored.panels).some(id => id !== explorerId && !valid(id))) throw new Error("Invalid forest layout");
         if (layout.selectedEntry && valid(layout.selectedEntry)) forestExplorer.select(layout.selectedEntry);
         const explorerState = restored.panels[explorerId];
@@ -844,8 +825,6 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
         if (disposed) return;
         entryWindows.restore(layout.collapsedGroups);
         explorerLayout.restore(layout.explorerWidth, layout.explorerAutomaticallyCollapsed, layout.compactGroups);
-        // Older layouts stored Explorer visibility outside the Dockview grid.
-        if (layout.explorerOpen && !dock.getPanel(explorerId)) showExplorer(false);
         ready = true;
       }
     } catch {
@@ -877,13 +856,13 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     refresh.start();
   }
   const initialized = restore();
-  const tools = host.runMedia && host.cancelMedia && host.saveMediaMarkdown ? forestProviderTools(workspace, initial.sessionId, {
+  const tools = forestProviderTools(workspace, initial.sessionId, {
     run: host.runMedia,
     cancel: host.cancelMedia,
-    async save(path, text) { await host.saveMediaMarkdown!(path, text); await update(); },
-  }, report) : undefined;
-  return { showExplorer, unsaved: markdownWrites.unsaved, showProviderTools: (page?: ProviderToolPage) => tools?.show(page),
-    closeProviderTools: () => tools?.close(), dirtyForms: workbench.dirtyForms, dirtyQuestions: () => dirtyQuestions(dock.panels), initialized, async flush(retry = false) {
+    async save(path, text) { await host.saveMediaMarkdown(path, text); await update(); },
+  }, report);
+  return { showExplorer, unsaved: markdownWrites.unsaved, showProviderTools: (page?: ProviderToolPage) => tools.show(page),
+    closeProviderTools: () => tools.close(), dirtyForms: workbench.dirtyForms, dirtyQuestions: () => dirtyQuestions(dock.panels), initialized, async flush(retry = false) {
     if (retry) await markdownWrites.retry();
     await markdownWrites.flush();
     await saveQueue;
@@ -892,7 +871,7 @@ export function mountForestWorkbench(root: HTMLElement, initial: ForestSession, 
     persist();
     disposed = true;
     lifetime.abort();
-    tools?.close();
+    tools.close();
     refresh.dispose();
     anchorControls.dispose();
     forestExplorer.dispose();

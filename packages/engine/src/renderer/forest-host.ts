@@ -33,7 +33,6 @@ export function forestHost(host: DesktopBridge, id: string): ForestWorkbenchApi 
     openWebEvidence: (...args) => host.openWebEvidence(id, ...args),
     retry: (...args) => host.retry(id, ...args),
     updateChat: (...args) => host.updateChat(id, ...args),
-    updateNote: (...args) => host.updateNote(id, ...args),
     planDeletion: (...args) => host.planDeletion(id, ...args),
     confirmDeletion: (...args) => host.confirmDeletion(id, ...args),
     createMarkdownBranch: draft => host.createMarkdownBranch(id, draft),

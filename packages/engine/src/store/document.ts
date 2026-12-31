@@ -4,7 +4,7 @@ import { diffArrays } from "diff";
 import { parseDocumentRevision, type DocumentRevision, type ForestRelativePath, type ResourceRecord } from "../shared/forest-contracts";
 import type { ForestFiles } from "./files";
 
-function legacyEncoding(bytes: Buffer): "utf-16le" | "utf-16be" | "binary" | "windows-1252" | undefined {
+function nonUtf8Encoding(bytes: Buffer): "utf-16le" | "utf-16be" | "binary" | "windows-1252" | undefined {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
   if (bytes.includes(0)) return "binary";
@@ -12,7 +12,7 @@ function legacyEncoding(bytes: Buffer): "utf-16le" | "utf-16be" | "binary" | "wi
 }
 
 export function document(bytes: Buffer, kind: ResourceRecord["kind"]) {
-  const encoding = kind === "markdown" && legacyEncoding(bytes);
+  const encoding = kind === "markdown" && nonUtf8Encoding(bytes);
   const content = kind === "markdown"
     ? (encoding && encoding !== "binary" ? new TextDecoder(encoding).decode(bytes) : bytes.toString("utf8")).replace(/\r\n?/g, "\n")
     : bytes;
@@ -22,13 +22,13 @@ export function document(bytes: Buffer, kind: ResourceRecord["kind"]) {
 }
 
 export async function assertEditableMarkdown(files: ForestFiles, path: string, bytes: Buffer) {
-  if (legacyEncoding(bytes)) throw new Error("This Markdown document is not UTF-8. Open it read-only and save a UTF-8 copy.");
+  if (nonUtf8Encoding(bytes)) throw new Error("This Markdown document is not UTF-8. Open it read-only and save a UTF-8 copy.");
   if (!await files.documentMode(path)) throw new Error("This Markdown document is read-only. Save a copy to edit it.");
 }
 
 // CodeMirror works in LF offsets. Retain original line endings, including in mixed files.
 export function markdownReplacement(bytes: Buffer, text: string) {
-  if (legacyEncoding(bytes)) throw new Error("Cannot overwrite non-UTF-8 Markdown.");
+  if (nonUtf8Encoding(bytes)) throw new Error("Cannot overwrite non-UTF-8 Markdown.");
   if (text.includes("\0") || /[\uD800-\uDFFF]/u.test(text)) throw new Error("Invalid Markdown text.");
   const original = bytes.toString("utf8");
   let normalized = text.replace(/\r\n?/g, "\n");

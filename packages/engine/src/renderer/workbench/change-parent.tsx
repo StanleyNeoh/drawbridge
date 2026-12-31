@@ -1,7 +1,7 @@
 import { Button, Combobox, Field, Option, Select } from "@fluentui/react-components";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chatTitle } from "../../shared/chat-summary";
-import { referenceAt, type ForestNodeRef, type ParentChange, type PassageAnchorV1 } from "../../shared/forest-contracts";
+import { type ForestNodeRef, type ParentChange, type PassageAnchorV1 } from "../../shared/forest-contracts";
 import type { ForestSession, ForestWorkbenchApi } from "../../shared/host-contracts";
 import { FormActions, FormStatus, TaskForm, type FormFeedback } from "../components/fluent/form";
 import { mountFluentSurface } from "../components/fluent/theme";
@@ -19,7 +19,7 @@ function destinations(session: ForestSession, source: ForestNodeRef) {
     if (!available.has(file.resourceId)) continue;
     put({ kind: file.kind, id: file.resourceId }, [forestNodeLabel(file.kind), file.title, file.relativePath].filter(Boolean).join(" · "), file.parent);
   }
-  for (const image of session.images ?? []) {
+  for (const image of session.images) {
     if (image.storage === "user" && image.available === false) continue;
     put({ kind: "image", id: image.id }, forestNodeLabel("image") + " · " + image.relativePath, image.parent);
   }
@@ -32,11 +32,6 @@ function destinations(session: ForestSession, source: ForestNodeRef) {
     const label = forestNodeLabel("chat") + " · " + chatTitle(chat);
     put({ kind: "chat", id: chat.id }, location ? label + " · " + location : label, parent);
   }
-  for (const note of session.notes ?? []) {
-    const entry = nodes.get(note.id);
-    if (entry) entry.parent = note.parent ?? (note.anchor && referenceAt(note.anchor).parent);
-  }
-
   function valid(candidate: Destination) {
     const visited = new Set<string>([source.id]);
     let current: ForestNodeRef | undefined = candidate.node;
@@ -110,10 +105,10 @@ function ChangeParentForm({ node, fixedParent, snapshot, host, refresh, errorMes
   useEffect(() => () => cancelAnchor.current?.(), []);
 
   const destination = choices.find(choice => choice.node.id === (fixedParent?.id ?? draft.destinationId));
-  const sourcePath = node.kind === "image" ? session.images?.find(image => image.id === node.id)?.relativePath
+  const sourcePath = node.kind === "image" ? session.images.find(image => image.id === node.id)?.relativePath
     : session.forest.resources.find(file => file.resourceId === node.id)?.relativePath;
   const makingRoot = !fixedParent && draft.text === "";
-  const managed = node.kind === "markdown" && session.notes?.find(note => note.id === node.id && note.relativePath);
+  const managed = node.kind === "markdown" && session.notes.find(note => note.id === node.id);
   const folders = session.folders.filter(path => path.split("/").every(part => !part.startsWith("_")));
   const folderAvailable = draft.folder === "" || folders.includes(draft.folder);
   const search = draft.destinationId ? "" : draft.text.trim().toLocaleLowerCase();
@@ -174,7 +169,7 @@ function ChangeParentForm({ node, fixedParent, snapshot, host, refresh, errorMes
         return;
       }
       const description = destination ? "Parent: " + destination.label : "This node will become a Root Node." +
-        (managed ? " Document location: " + [draft.folder, managed.relativePath?.split("/").at(-1)].filter(Boolean).join("/") : "");
+        (managed ? " Document location: " + [draft.folder, managed.relativePath.split("/").at(-1)].filter(Boolean).join("/") : "");
       setPreview({ ...result, change, description });
     } catch (reason) { setFeedback({ intent: "error", text: errorMessage(reason) }); }
     finally { setPending(undefined); }

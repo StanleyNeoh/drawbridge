@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { parseUuid, type NoteRecordV1, type ResourceRecord } from "../shared/forest-contracts";
+import { parseUuid, type NoteDraft, type ResourceRecord } from "../shared/forest-contracts";
 import { ForestFiles } from "./files";
 import { ForestStore } from "./forest-store";
 
-function noteFrom(resource: ResourceRecord): NoteRecordV1 {
+function noteFrom(resource: ResourceRecord): NoteDraft {
   if (resource.kind !== "markdown") throw new Error("Expected Markdown source");
   return {
     version: 1, id: parseUuid(randomUUID()), title: "Observation", body: "Saved note.",
@@ -46,7 +46,7 @@ test("Markdown children own their anchor and retain their identity across a pare
     expect(String(moved.relativePath)).toBe(`archive/_paper.md-${source.resourceId.slice(0, 8)}_childrens/Observation.md`);
     expect(moved.anchor).toMatchObject({ source: { resourceId: source.resourceId, relativePath: "archive/paper.md" } });
     expect(await readFile(join(root, "archive/_paper.md_childrens/Existing.md"), "utf8")).toBe("User document.");
-    await store.updateNote(note.id, "Updated", "Edited body.");
+    await store.writeMarkdown(note.id, (await store.readResource(note.id)).resource.revision, "Edited body.");
     expect((await store.readNote(note.id)).body).toBe("Edited body.");
     const target = { kind: "note" as const, id: note.id };
     const plan = await store.planDeletion(target);
@@ -154,37 +154,24 @@ test.each(["Branch metadata", "Parent metadata", "Forest manifest", "journal ret
     }
   }, 20_000);
 
-test("a conflicting Markdown Branch update keeps its Reference and saves the intended edit separately", async () => {
+test("a conflicting Markdown Branch edit keeps its Reference and can be saved as an independent recovery copy", async () => {
   const root = await mkdtemp(join(tmpdir(), "drawbridge-branch-update-"));
-  const write = ForestFiles.prototype.write;
   try {
     const store = await ForestStore.open(root);
     const source = await store.createMarkdown("Parent.md", "Text.");
     const parent = { kind: "markdown", id: source.resourceId } as const;
     const branch = await store.createMarkdownBranch({ parent, title: "Child", body: "Original." });
     if (branch.status !== "saved") throw new Error("Expected a saved Branch");
-    const note = await store.readNote(branch.id);
-    let changed = false;
-    ForestFiles.prototype.write = async function(name, ...args) {
-      await write.call(this, name, ...args);
-      if (this.root === root && name === ".meta/child-note.pending.json" && !changed) {
-        changed = true;
-        await writeFile(join(root, note.relativePath!), "External edit.");
-      }
-    };
-    await expect(store.updateNote(note.id, "New title", "Drawbridge edit.")).rejects.toThrow(/saved in .*\.recovered-/);
-    ForestFiles.prototype.write = write;
-    const reopened = await ForestStore.open(root);
-    await reopened.createMarkdown("Other.md", "Independent work.");
+    const { resource } = await store.readResource(branch.id);
+    await writeFile(join(root, resource.relativePath), "External edit.");
+    await expect(store.writeMarkdown(branch.id, resource.revision, "Drawbridge edit.")).rejects.toThrow(/changed on disk/);
+    const copy = await store.recoverMarkdown(branch.id, "Drawbridge edit.");
     const verified = await ForestStore.open(root);
-    expect(await verified.readNote(note.id)).toMatchObject({ relativePath: note.relativePath, title: "Child", body: "External edit.", parent });
-    const drafts = (await verified.explorerSnapshot()).forest.resources.filter(file => file.relativePath.includes(".recovered-"));
-    expect(drafts).toHaveLength(1);
-    expect((await verified.readResource(drafts[0].resourceId)).content).toBe("Drawbridge edit.");
-  } finally {
-    ForestFiles.prototype.write = write;
-    await rm(root, { recursive: true, force: true });
-  }
+    expect(await verified.readNote(branch.id)).toMatchObject({ relativePath: resource.relativePath, title: "Child", body: "External edit.", parent });
+    expect(copy.relativePath).toContain(".recovered-");
+    expect(copy.resourceId).not.toBe(branch.id);
+    expect((await verified.readResource(copy.resourceId)).content).toBe("Drawbridge edit.");
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("Branch replay preserves an Image Anchor capture and never claims an independently placed identical document", async () => {
@@ -238,7 +225,7 @@ test("deleting an anchored Markdown Document restores its Parent's text", async 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test.each(["legacy", "permissions"])("link maintenance preserves a protected Parent and permits reopening (%s)", async protection => {
+test.each(["non-UTF-8", "permissions"])("link maintenance preserves a protected Parent and permits reopening (%s)", async protection => {
   const root = await mkdtemp(join(tmpdir(), "drawbridge-protected-parent-"));
   try {
     const store = await ForestStore.open(root);
@@ -247,7 +234,7 @@ test.each(["legacy", "permissions"])("link maintenance preserves a protected Par
     const result = await store.createMarkdownBranch({ parent: { kind: "markdown", id: source.resourceId }, anchor, title, body });
     if (result.status !== "saved") throw new Error("Expected a saved branch");
     const path = join(root, "paper.md");
-    if (protection === "legacy") await writeFile(path, Buffer.concat([Buffer.from("café ", "latin1"), await readFile(path)]));
+    if (protection === "non-UTF-8") await writeFile(path, Buffer.concat([Buffer.from("café ", "latin1"), await readFile(path)]));
     else await chmod(path, 0o444);
     const before = await readFile(path);
     const target = { kind: "note", id: result.id } as const;
@@ -288,42 +275,6 @@ test("a new Markdown branch requires a current Anchor and can explicitly save un
   }
 });
 
-test("legacy notes keep their IDs and original bytes and replay publication after a metadata fault", async () => {
-  const root = await mkdtemp(join(tmpdir(), "drawbridge-child-note-legacy-"));
-  try {
-    await writeFile(join(root, "paper.md"), "Text.");
-    const store = await ForestStore.open(root);
-    const source = (await store.explorerSnapshot()).forest.resources[0];
-    const note = noteFrom(source);
-    const legacyPath = join(root, ".meta/notes", note.id + ".json");
-    const legacy = JSON.stringify(note);
-    await writeFile(legacyPath, legacy);
-    const badPath = join(root, ".meta/notes", randomUUID() + ".json");
-    await writeFile(badPath, "{");
-    const write = ForestFiles.prototype.write;
-    ForestFiles.prototype.write = function (name, ...args) {
-      if (this.root === root && name === `.meta/markdown/${note.id}.json`) throw new Error("Interrupted note metadata write");
-      return write.call(this, name, ...args);
-    };
-    try {
-      await expect(ForestStore.open(root)).rejects.toThrow("Interrupted note metadata write");
-    } finally {
-      ForestFiles.prototype.write = write;
-    }
-    expect(await readFile(legacyPath, "utf8")).toBe(legacy);
-    const recovered = await ForestStore.open(root);
-    expect(await recovered.readNote(note.id)).toMatchObject(note);
-    expect(await readFile(join(root, ".meta/notes-v1-backup", note.id + ".json"), "utf8")).toBe(legacy);
-    expect(await readFile(badPath, "utf8")).toBe("{");
-    const workspace = await recovered.explorerSnapshot();
-    expect(workspace.notes).toHaveLength(1);
-    expect(workspace.warnings).toEqual([expect.stringContaining(".meta/notes/")]);
-    expect(workspace.forest.resources.filter(resource => resource.resourceId === note.id)).toHaveLength(1);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("node-level notes can attach to a user image and follow its folder move", async () => {
   const root = await mkdtemp(join(tmpdir(), "drawbridge-node-note-"));
   try {
@@ -331,7 +282,7 @@ test("node-level notes can attach to a user image and follow its folder move", a
     await mkdir(join(root, "figures"));
     const store = await ForestStore.open(root);
     const image = (await store.explorerSnapshot()).images[0];
-    const note: NoteRecordV1 = {
+    const note: NoteDraft = {
       version: 1, id: parseUuid(randomUUID()), parent: { kind: "image", id: image.id }, body: "A node-level note.",
     };
     await expect(store.saveNote({ ...note, parent: { kind: "pdf", id: image.id } })).rejects.toThrow("parent file is unavailable");
@@ -413,31 +364,4 @@ test.each([[false], [true]])("a pending descendant Markdown Document defers Conv
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
-});
-
-test("opening legacy Markdown notes preserves existing keys and historical excerpts without guessing a tag", async () => {
-  const root = await mkdtemp(join(tmpdir(), "drawbridge-legacy-location-"));
-  try {
-    const linkId = "file:" + randomUUID();
-    const text = "Text. Text. [⚓](_paper.md_childrens/Tagged.md)<!--drawbridge:" + linkId + "-->";
-    await writeFile(join(root, "paper.md"), text);
-    const store = await ForestStore.open(root);
-    const source = (await store.explorerSnapshot()).forest.resources[0];
-    const tagged = noteFrom(source), quoted = noteFrom(source);
-    if (tagged.anchor?.kind !== "markdown-text" || quoted.anchor?.kind !== "markdown-text") throw new Error("Expected Markdown");
-    tagged.title = "Tagged";
-    Object.assign(tagged.anchor, { linkId });
-    quoted.anchor.text = { from: 0, to: 4, quote: "Text", prefix: "", suffix: "." };
-    for (const note of [tagged, quoted]) {
-      await writeFile(join(root, ".meta/notes", note.id + ".json"), JSON.stringify(note));
-    }
-    for (let pass = 0; pass < 2; pass++) {
-      const reopened = await ForestStore.open(root);
-      for (const note of [tagged, quoted]) {
-        expect(await reopened.readNote(note.id)).toMatchObject(note);
-        expect(await readFile(join(root, ".meta/notes-v1-backup", note.id + ".json"), "utf8")).toBe(JSON.stringify(note));
-      }
-      expect(await readFile(join(root, "paper.md"), "utf8")).toBe(text);
-    }
-  } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -1,11 +1,10 @@
 import { deepSeekTraffic } from "../protocol/traffic";
 import { runDeepSeekMedia, type SpeechSocketConnect } from "../protocol/media";
-import type { DeepSeekTransport } from "../protocol/requests";
 import type { ProviderAdapters } from "../../../shared/provider";
-import type { ProviderTrafficRecorder } from "../../traffic";
+import type { ProviderTransport, ProviderTrafficRecorder } from "../../traffic";
 import type { ProviderCredentials } from "../../credentials";
 
-export function createProviderMedia(settings: ProviderCredentials, transport: DeepSeekTransport,
+export function createProviderMedia(settings: ProviderCredentials, transport: ProviderTransport,
   history: ProviderTrafficRecorder, connectSpeech?: SpeechSocketConnect) {
   const { credential } = settings;
   const media: ProviderAdapters["media"]["run"] = (revision, request, signal, source, root, attempt) => {

@@ -14,7 +14,7 @@ function inode() {
   return ((BigInt(bytes[0]) << 32n) | BigInt(bytes[1])).toString();
 }
 
-export function entry(path: string, data?: Blob, mode = data ? 0o600 : 0o700): Entry {
+function entry(path: string, data?: Blob, mode = data ? 0o600 : 0o700): Entry {
   return { path, inode: inode(), links: 1, time: Date.now(), data, mode };
 }
 
@@ -53,7 +53,7 @@ export function children(path: string) {
 }
 
 // A remote editing session owns only memory. Its entries, including Store
-// upgrades, must never reach the device library or survive closing the session.
+// initialization, must never reach the device library or survive closing the session.
 const remote = new Map<string, () => void>();
 export const remotePath = (path: string) => path.startsWith("/remote/");
 
@@ -98,7 +98,7 @@ async function apply(puts: Entry[], deletes: Entry[] = []) {
 }
 
 // Called after acquiring the Forest lock, before publishing a session. Stage
-// the seed and Store upgrades in memory, then commit only the changed entries.
+// the seed and Store initialization in memory, then commit only the changed entries.
 // Other Forests (including jobs finishing on the previous one) still persist.
 export async function initializeForest<T>(root: string, action: () => Promise<T>) {
   if (mounted(root)) return action();
@@ -144,7 +144,7 @@ export function reload(root = "/") {
 }
 
 // Validate a complete archive before opening its transaction.
-export function stage(root: string, files: Map<string, Blob | undefined>) {
+function stage(root: string, files: Map<string, Blob | undefined>) {
   const imported = new Map([[root, entry(root)]]);
   for (const [name, data] of files) {
     const parts = name.split("/");

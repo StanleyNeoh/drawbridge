@@ -48,13 +48,7 @@ export function registerMarkdownHandlers(host: MarkdownDependencies) {
     } finally { request.finish(); }
   });
   bound("write-markdown", (current, id, revision, text) => current.store.writeMarkdown(id, revision, text));
-  bound("recover-markdown", async (current, id, text) => {
-    const { forest } = await current.store.snapshot();
-    const file = forest.resources.find(item => item.kind === "markdown" && item.resourceId === id);
-    if (!file) throw new Error("Unknown Markdown source");
-    const stem = file.relativePath.replace(/\.(?:md|markdown)$/i, "");
-    return current.store.createMarkdown(stem + ".recovered-" + randomUUID() + ".md", text);
-  });
+  bound("recover-markdown", (current, id, text) => current.store.recoverMarkdown(id, text));
   bound("propose", async (current, id, revision, selection, instruction, requestId) => {
     if (typeof instruction !== "string" || !instruction.trim()) throw new Error("Enter a Markdown edit request.");
     const request = admit(current, requestId);

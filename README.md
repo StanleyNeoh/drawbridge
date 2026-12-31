@@ -17,10 +17,12 @@ The browser starts at `http://localhost:3000`. Local use and personal Provider k
 
 ## Open an existing Forest
 
-- **Desktop** — Close the Forest in the legacy Electron app. Keep a backup of the entire directory, including hidden files. Choose **Open forest → Open folder on disk**. Changes go directly to that directory. Drawbridge holds an exclusive lock while it is open and checks the folder identity before restoring access. Do not edit one folder concurrently through different machines or a shared drive.
+This release reads the [current Forest format](docs/adr/0012-require-current-contracts.md) only. A Forest uses a version 2 manifest and version 1 Node records. For other formats, keep an untouched backup and use the matching application release to access the data. There is no automatic conversion. A folder of source documents without Forest metadata can start a new Forest.
+
+- **Desktop** — Close other sessions first. Keep a backup of the entire directory, including hidden files. Choose **Open forest → Open folder on disk**. Changes go directly to that directory. Drawbridge holds an exclusive lock while it is open and checks the folder identity before restoring access. Do not edit one folder concurrently through different machines or a shared drive.
 - **All clients** — ZIP the Forest folder or its contents, including `.meta` and all hidden child folders. Choose **Open forest → Import Forest ZIP**. You can also use **Import folder copy** for loose files. Browsers and system pickers can omit hidden records, so use ZIP to move a Forest with existing Conversations and Anchors.
-- **Local library** — Create a Forest or open an imported copy under **Local Forests on this device**. These copies live in IndexedDB, separated by app profile or website origin. The initial preview is imported once, leaving its original archive untouched. If import fails, you can retry or continue with other Forests and retry on the next launch. Clearing app data, uninstalling the app or clearing site storage can remove the only local copy. Use **Export Forest** to back it up. ZIP transfers support nested folders, up to 20,000 entries and 512 MiB including expansion. Large files also depend on available memory and device storage.
-- **Preferences** — Set up appearance, shortcuts and personal Provider keys in the new profile. They stay outside the Forest. Browser requests using personal keys require the selected Provider to accept requests from the app origin. Native clients use a scoped HTTP plugin.
+- **Local library** — Create a Forest or open an imported copy under **Local Forests on this device**. These copies live in IndexedDB, separated by app profile or website origin. Clearing app data, uninstalling the app or clearing site storage can remove the only local copy. Use **Export Forest** to back it up. ZIP transfers support nested folders, up to 20,000 entries and 512 MiB including expansion. Large files also depend on available memory and device storage.
+- **Preferences** — Set up appearance, shortcuts and personal Provider keys in the device profile. They stay outside the Forest. Browser requests using personal keys require the selected Provider to accept requests from the app origin. Native clients use a scoped HTTP plugin.
 - **Workspace location** — A Local Forest saves to this device. To work across devices, sign in to **Drawbridge Cloud** and choose **New remote Forest** or **Open remote**. The Workbench saves remote edits to one location on Drawbridge Cloud, personal S3 or Google Drive. Wait for **Saved** before leaving. **Clone to remote** and **Clone to local** create independent Forests. Future edits stay with the Forest you opened.
 - **Privacy** — Usage sharing is off initially. **Settings → Cloud & privacy** and **Debug → Diagnostics** control usage statistics and individual error reports separately.
 
@@ -60,7 +62,6 @@ See the [Tauri CLI reference](https://v2.tauri.app/reference/cli/) for device se
 | Location | Responsibility |
 | --- | --- |
 | [packages/engine](packages/engine/src/boot.ts) | Workbench, Forest Store, validated operations, Provider adapters, jobs, research and platform integrations |
-| [packages/core](packages/core/src/index.ts) | Initial preview archive compatibility and client storage interface |
 | [packages/workbench](packages/workbench/src/Workbench.tsx) | React host for the shared Workbench |
 | [apps/native](apps/native/src/main.tsx) | Vite entry point and [Rust host](apps/native/src-tauri/src/lib.rs) for native dialogs, windows and desktop disk access |
 | [apps/app](apps/app/app/page.tsx) | Next.js browser client |
@@ -69,7 +70,7 @@ See the [Tauri CLI reference](https://v2.tauri.app/reference/cli/) for device se
 
 ## Deployment and request routing
 
-The web image serves the static Workbench on port 80. Drawbridge Cloud runs separately. The web and native clients share the settings in the root [`.env.example`](.env.example).
+The web image serves the static Workbench on port 80. Drawbridge Cloud runs separately. Deploy matching Workbench, Cloud, console and landing site builds together. Use a current browser or WebView with Web Crypto and `Promise.withResolvers`. The web and native clients share the settings in the root [`.env.example`](.env.example).
 
 ### Coolify
 
@@ -138,14 +139,14 @@ For a mobile library check, add the Rust target, then run `cargo check --locked 
 
 ### Check a release on native devices
 
-Record the build, OS version and device for each run. Use separate copies of the same Forest to compare with the legacy Electron app. Keep the original closed and backed up.
+Record the build, OS version and device for each run. Keep the original closed and backed up. Test a separate copy on each device.
 
 | Where | What to check |
 | --- | --- |
 | Each installed app | Start offline with a fresh profile. Open the example paper, select a passage, choose **Explain this** with **Local mock** and ask a question. Quit, reopen the Forest and use **Jump to anchor** to return to the same words. |
-| Windows, macOS and Linux | Open a copy of a legacy Electron folder on disk. Confirm a second instance cannot edit it concurrently. Edit Markdown, detach the panel with an unsaved draft, cancel closing it and dock it again. Verify the text survives a restart. Close the Forest and confirm the legacy Electron app can reopen the copy. |
+| Windows, macOS and Linux | Open a current Forest folder on disk. Confirm a second instance cannot edit it concurrently. Edit Markdown, detach the panel with an unsaved draft, cancel closing it and dock it again. Verify the text survives a restart. Close the Forest and confirm a new session can reopen the copy. |
 | Physical Android and iOS devices | Import a Forest ZIP through the system picker. Open a PDF, start a question, rotate with the keyboard open, background the app and resume. Check that the draft survives and the controls remain reachable. Export to the device, cancel once, then save and reopen the ZIP in a fresh profile. |
-| Between clients | Import both [legacy](packages/engine/data/fixtures/forests/portable/) and [current](packages/engine/data/fixtures/forests/portable-current/) legacy fixtures as separate ZIPs including hidden files. Verify all five Conversations, the Markdown in `readings/growth-strategy.md` and its existing Anchors. Edit, export and open the copy on another platform. Check the edit and the same References there. |
+| Between clients | Import the [portable fixture](packages/engine/data/fixtures/forests/portable-current/) as a ZIP including hidden files. Verify all five Conversations, the Markdown in `readings/growth-strategy.md` and its existing Anchors. Edit, export and open the copy on another platform. Check the edit and the same References there. |
 
 ## License
 

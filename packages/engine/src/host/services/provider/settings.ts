@@ -9,12 +9,11 @@ interface StoredModelSettings {
 
 export interface CredentialStorage {
   isEncryptionAvailable(): boolean;
-  getSelectedStorageBackend?(): string;
   encryptString(value: string): Buffer;
   decryptString(value: Buffer): string;
 }
 
-export function createProviderSettings(profile: string, safeStorage: CredentialStorage, platform = process.platform) {
+export function createProviderSettings(profile: string, vault: CredentialStorage) {
   const file = path.join(profile, "provider.json");
   let settings: StoredModelSettings = { model: "mock", credentials: {} };
   let revision = 0;
@@ -22,8 +21,8 @@ export function createProviderSettings(profile: string, safeStorage: CredentialS
   let controller = new AbortController();
   const credentialChanged = "The Provider credential changed. Refresh Provider Store and try again.";
   function requireEncryption() {
-    if (!safeStorage.isEncryptionAvailable() || (platform === "linux" && safeStorage.getSelectedStorageBackend?.() === "basic_text")) {
-      throw new Error(platform === "linux" ? "Credential encryption unavailable. Unlock a desktop keyring to store or use Provider API keys." : "Credential encryption unavailable.");
+    if (!vault.isEncryptionAvailable()) {
+      throw new Error("Credential encryption unavailable. Unlock the profile vault to store or use Provider API keys.");
     }
   }
   try {
@@ -51,7 +50,7 @@ export function createProviderSettings(profile: string, safeStorage: CredentialS
     signal.throwIfAborted();
     requireEncryption();
     try {
-      const key = safeStorage.decryptString(Buffer.from(encrypted, "base64"));
+      const key = vault.decryptString(Buffer.from(encrypted, "base64"));
       if (key.trim()) return { key, signal };
     } catch { /* A copied profile may refer to another user's key. */ }
     throw new Error(`Could not unlock the ${label} API key. Re-enter it in Settings.`);
@@ -81,7 +80,7 @@ export function createProviderSettings(profile: string, safeStorage: CredentialS
     if (requiresKey && key) {
       if (!key.trim()) throw new Error(`Enter a nonempty ${label} API key`);
       requireEncryption();
-      credentials[provider] = safeStorage.encryptString(key.trim()).toString("base64");
+      credentials[provider] = vault.encryptString(key.trim()).toString("base64");
     }
     if (requiresKey && !credentials[provider]) throw new Error(`Enter your ${label} API key`);
     return { model, commit: () => persist({ model, credentials }) };

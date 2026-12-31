@@ -1,12 +1,12 @@
 import type { ModelId } from "../../../shared/model-catalog";
 import { writingStyle } from "../../../research/prompts/markdown-suggestion";
 import type { ModelProvider } from "../../../shared/provider-contracts";
-import type { DeepSeekTransport } from "./requests";
-import { responseText } from "./response-body";
+import type { ProviderTransport } from "../../traffic";
+import { responseText } from "../../chat/response-body";
 import { requestSizeIssue } from "../../chat/request-budget";
 
 export async function completeDeepSeek(
-  transport: DeepSeekTransport, model: Exclude<ModelId, "mock">, key: string, credential: AbortSignal,
+  transport: ProviderTransport, model: Exclude<ModelId, "mock">, key: string, credential: AbortSignal,
   prefix: string, suffix: string, inspect: NonNullable<Parameters<ModelProvider["answer"]>[2]>,
 ) {
   const between = suffix.length > 0 || !prefix;

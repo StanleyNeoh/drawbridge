@@ -2,7 +2,7 @@
 
 import type { ComponentProps } from "react";
 import { useRef, useState } from "react";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 import { useIsomorphicLayoutEffect } from "./useIsomorphicLayoutEffect";
 
 export const paper = "bg-background border border-border/60 dark:bg-popover";

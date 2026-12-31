@@ -7,7 +7,6 @@ fn main() {
         println!("cargo::rustc-link-arg-cdylib=-Wl,--exclude-all-symbols");
     }
     let commands = tauri_build::AppManifest::new().commands(&[
-        "load_forest",
         "export_forest",
         "open_devtools",
         "close_panel",

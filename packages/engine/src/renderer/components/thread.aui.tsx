@@ -28,7 +28,7 @@ import { ArrowUpRegular, PlayRegular, StopRegular } from "@fluentui/react-icons"
 import { TooltipIconButton } from "@/renderer/components/tooltip-icon-button";
 import { Button } from "@/renderer/components/ui/button";
 import { Skeleton } from "@/renderer/components/ui/skeleton";
-import { cn } from "@/renderer/lib/utils";
+import { cn } from "cn";
 import {
   ActionBarPrimitive,
   AuiIf,

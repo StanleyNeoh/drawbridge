@@ -103,7 +103,7 @@ function Settings({ host, session, forestFeedback, selected, select, openToolDoc
       </section>
       <section className="settings-page" id="cloud-settings" aria-labelledby="cloud-heading" hidden={page !== "privacy"}>
         <Title2 as="h2" id="cloud-heading">Cloud &amp; privacy</Title2>
-        <CloudSettings />
+        <CloudPrivacySettings />
       </section>
       <section className="settings-page" id="shortcut-settings" aria-labelledby="shortcut-heading" hidden={page !== "shortcuts"}>
         <Title2 as="h2" id="shortcut-heading">Keyboard shortcuts</Title2>
@@ -124,11 +124,11 @@ function Settings({ host, session, forestFeedback, selected, select, openToolDoc
   </>;
 }
 
-function CloudSettings() {
+function CloudPrivacySettings() {
   const enabled = useSyncExternalStore(observeConsent, optedIn);
   const [failed, report] = useState(false);
   return <>
-    <p>A free account lets you use Drawbridge AI and your own storage. Local Forests and Local mock work without an account.</p>
+    <p>Your usage group determines which AI models and hosted storage you can use. Local Forests and Local mock work without an account.</p>
     <div><Button onClick={() => window.dispatchEvent(new Event("drawbridge:cloud"))}>Open Drawbridge Cloud</Button></div>
     <Switch label="Share usage statistics" checked={enabled} onChange={(_, data) => report(!consent(data.checked))} />
     <p>Share feature names, success and failure counts, platform, app version and a random installation ID.

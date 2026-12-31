@@ -41,7 +41,7 @@ for (const change of ["provider", "model", "account", "forest", "cancel"]) {
       const suggestion = randomUUID(), edit = randomUUID();
       const results = Promise.allSettled([
         handlers.get("complete")(current, "Private draft", "", resourceId, suggestion),
-        handlers.get("propose")(current, resourceId, resource.revision, "Existing text", "Review", edit),
+        handlers.get("propose")(current, resourceId, resource.revision, { from: 0, to: 13, quote: "Existing text" }, "Review", edit),
       ]);
       await Promise.all([readingSettings.promise, readingResource.promise]);
       expect(current.writingRequests.size).toBe(2);

@@ -25,13 +25,13 @@ export function workspaceLocation(root: string): WorkspaceLocation {
 export const match = (owner: string, revision: number) =>
   ({ "If-Match": '"' + revision + '"', "X-Drawbridge-Account": owner });
 
-// Older Cloud services returned just the connection ID. Resolve that on read,
-// but never let a response rebind a running session to another location.
 export function located(project: Project, connection?: Connection): Project {
-  if (!connection || project.connection !== connection.id ||
-      (project.location && (project.location.kind !== "remote" || project.location.connectionId !== connection.id ||
-        project.location.provider !== connection.kind))) throw new Error("The Forest's storage connection changed.");
-  return { ...project, location: { kind: "remote", provider: connection.kind, connectionId: connection.id } };
+  const { location } = project;
+  if (!connection || location?.kind !== "remote" || location.connectionId !== connection.id ||
+      location.provider !== connection.kind || typeof connection.writable !== "boolean") {
+    throw new Error("The Forest's storage connection changed.");
+  }
+  return project;
 }
 
 export function size(bytes: number) {

@@ -33,12 +33,12 @@ test("personal keys stay with their Provider while hosted chat and anonymous tel
   const original = globalThis.fetch;
   const sent: { url: string; headers: Headers; credentials?: RequestCredentials; redirect?: RequestRedirect }[] = [];
   const api = "https://cloud-drawbridge.ankvale.com/api/";
-  let signedIn = false;
+  let signedIn = false, complete = false;
   globalThis.fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
     const request = { url: String(url), headers: new Headers(init?.headers), credentials: init?.credentials, redirect: init?.redirect };
     sent.push(request);
     if (request.url === api + "me") return signedIn
-      ? Response.json({ account: { id: "member" }, ai: { available: true } })
+      ? Response.json({ account: { id: "member", access: complete ? { groupId: "default" } : undefined }, pricing: [], ai: { available: true, choices: [] } })
       : Response.json({ error: "Sign in" }, { status: 401 });
     return Response.json({});
   }, { preconnect: original.preconnect });
@@ -58,6 +58,9 @@ test("personal keys stay with their Provider while hosted chat and anonymous tel
     assert.equal((await providerTransport(chat, init)).status, 401);
     assert.deepEqual(sent.map(r => r.url), [api + "me"]);
     signedIn = true;
+    await assert.rejects(providerTransport(chat, init), /unsupported account profile/);
+    assert.equal(sent.pop()?.url, api + "me");
+    complete = true;
     await providerTransport(chat, init);
     assert.deepEqual(sent.map(r => r.url), [api + "me", api + "me", chat]);
     assert.equal(sent.at(-1)!.credentials, "include");

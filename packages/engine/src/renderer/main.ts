@@ -136,7 +136,7 @@ async function openWorkspace(action: "restore" | "choose" | "example" | "guide")
   readingGuide.disabled = openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = true;
   try {
     const session = await (action === "restore" ? host.restoreForest() : action === "choose" ? host.chooseForest()
-      : host.openExample(action === "guide" ? "reading-research" : undefined));
+      : host.openExample(action === "guide" ? "reading-research" : "forest-ecology"));
     if (!session) return false;
     if (mountedForest) settings.moveTo(homeDockOwner());
     mountedForest?.workbench.dispose();

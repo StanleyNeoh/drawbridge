@@ -1,6 +1,6 @@
 import type { ChatSummary } from "./chat-summary";
 import { chatTitle } from "./chat-summary";
-import { referenceAt, type ChatRecordV1, type ForestNodeRef, type ForestReference, type NoteRecordV1,
+import { referenceAt, type ChatRecordV1, type ForestNodeRef, type ForestReference,
   type PassageAnchorV1, type ResourceRecord } from "./forest-contracts";
 import type { ImageRecord } from "./image-records";
 
@@ -20,7 +20,6 @@ export interface NamedForestNode extends RelatedForestNode {
 interface ForestNodeRecords {
   chats: readonly (ChatRecordV1 | ChatSummary)[];
   resources: readonly ResourceRecord[];
-  notes?: readonly NoteRecordV1[];
   images?: readonly ImageRecord[];
 }
 
@@ -31,16 +30,9 @@ function referenceOf(record: Partial<ForestReference>) {
 
 // Callers choose which records are eligible. Discovery can include unavailable Nodes,
 // while Reference changes require an available destination and deletion also needs tombstone policy.
-export function forestRelationshipNodes({ chats, resources, notes = [], images = [] }: ForestNodeRecords): NamedForestNode[] {
+export function forestRelationshipNodes({ chats, resources, images = [] }: ForestNodeRecords): NamedForestNode[] {
   const nodes: NamedForestNode[] = chats.map(chat => ({ node: { kind: "chat", id: chat.id }, title: chatTitle(chat), ...chat.reference }));
-  const files = new Map(resources.map(file => [file.resourceId, file]));
-  for (const note of notes) {
-    const file = files.get(note.id);
-    nodes.push({ node: { kind: "markdown", id: note.id }, title: note.title ?? file?.title,
-      path: file?.relativePath ?? note.relativePath, ...(file && referenceOf(file) || referenceOf(note)) });
-    files.delete(note.id);
-  }
-  for (const file of files.values()) nodes.push({ node: { kind: file.kind, id: file.resourceId },
+  for (const file of resources) nodes.push({ node: { kind: file.kind, id: file.resourceId },
     path: file.relativePath, title: file.title, ...referenceOf(file) });
   for (const image of images) nodes.push({ node: { kind: "image", id: image.id },
     path: image.relativePath, title: image.title, ...referenceOf(image) });
