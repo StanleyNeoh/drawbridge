@@ -1,0 +1,33 @@
+{
+  "kind": "markdown",
+  "resourceId": "562b4423-c91f-4db4-97dd-7d2d24df5ece",
+  "relativePath": "_Forest networks.pdf_childrens/Field notes.md",
+  "revision": "sha256:9e815dc47e431a085e1f17cdf2d8859607dc10e81ff3a93bc47fe846849b3ac0",
+  "parent": {
+    "kind": "pdf",
+    "id": "debf9bbd-2e3f-4e60-8df7-c15cf0464ab3"
+  },
+  "anchor": {
+    "version": 1,
+    "kind": "pdf-text",
+    "source": {
+      "kind": "pdf",
+      "relativePath": "Forest networks.pdf",
+      "resourceId": "debf9bbd-2e3f-4e60-8df7-c15cf0464ab3"
+    },
+    "revision": "sha256:48c684468dfa98baa2a02dedb714ac354a204eb110ed87bb38e02f2597773e56",
+    "pageIndex": 0,
+    "extractionVersion": "pdfjs-textlayer-v1",
+    "text": {
+      "from": 54,
+      "to": 106,
+      "quote": "A single fungus can link the roots of several trees.",
+      "prefix": " Forest ecologyThe Wood Wide Web",
+      "suffix": "These connections form a common "
+    }
+  },
+  "title": "Field notes.md",
+  "version": 1,
+  "note": true,
+  "childFolder": "_Forest networks.pdf_childrens/_Field notes.md_childrens"
+}

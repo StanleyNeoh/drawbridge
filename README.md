@@ -1,0 +1,112 @@
+# Drawbridge v1.0.0
+
+Open a local folder as a Forest and connect Conversations, PDFs, images and Markdown documents. Tauri 2 on desktop and mobile and the [web client](https://app-drawbridge.ankvale.com/) run the same Workbench. See the [tour](https://drawbridge.ankvale.com/), [guide](packages/engine/README.md), [glossary](GLOSSARY.md) and [repository split](docs/adr/0009-deploy-clients-and-cloud-separately.md).
+
+## Try it locally
+
+Use Bun 1.3.14 in this directory.
+
+```sh
+bun install --frozen-lockfile
+bun run dev
+```
+
+Open the local Next.js URL. Choose **Use sample Forest** in the tutorial or **Open example paper** on Home. Select a passage in *The Wood Wide Web*, right-click and choose **Explain this**. Ask a question with **Local mock**, reopen the Conversation and choose **Jump to anchor**. Edit **Field notes.md** and try the **Mind map**. Local work needs no account, API key or cloud service.
+
+The browser starts at `http://localhost:3000`. Local use and personal Provider keys work with just this checkout. To test accounts, opt-in telemetry, hosted AI or storage locally, run Drawbridge Cloud separately on `http://localhost:3001`. Use the same loopback hostname for both.
+
+## Open an existing Forest
+
+- **Desktop** — Close the Forest in the legacy Electron app. Keep a backup of the entire directory, including hidden files. Choose **Open forest → Open folder on disk**. Changes go directly to that directory. Drawbridge holds an exclusive lock while it is open and checks the folder identity before restoring access. Do not edit one folder concurrently through different machines or a shared drive.
+- **All clients** — ZIP the Forest folder or its contents, including `.meta` and all hidden child folders. Choose **Open forest → Import Forest ZIP**. You can also use **Import folder copy** for loose files. Browsers and system pickers can omit hidden records, so use ZIP to move a Forest with existing Conversations and Anchors.
+- **Local library** — Create a Forest or open an imported copy under **On this device**. These copies live in IndexedDB, separated by app profile or website origin. The initial preview is imported once, leaving its original archive untouched. If import fails, you can retry or continue with other Forests and retry on the next launch. Clearing app data, uninstalling the app or clearing site storage can remove the only local copy. Use **Export Forest** to back it up. ZIP transfers support nested folders, up to 20,000 entries and 512 MiB including expansion. Large files also depend on available memory and device storage.
+- **Preferences** — Set up appearance, shortcuts and personal Provider keys in the new profile. They stay outside the Forest. Browser requests using personal keys require the selected Provider to accept requests from the app origin. Native clients use a scoped HTTP plugin.
+- **Across devices** — Sign in from **Cloud**, choose storage and save a revision. Open that revision as a local copy on another device. Use **Update cloud copy** after editing. If a newer revision exists, open it or save a separate copy. There is no background merge. Usage sharing is off initially. **Settings → Cloud & privacy** and **Debug → Diagnostics** control usage statistics and individual error reports separately.
+
+## Run on desktop
+
+Install a current stable Rust toolchain (1.94 or later) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your operating system. After `bun install --frozen-lockfile`, run
+
+```sh
+bun run tauri dev
+bun run tauri build --debug --no-bundle
+```
+
+The first command runs the development app. The second builds an executable with bundled frontend assets. Use `bun run tauri build` for a release build and configure signing for distribution.
+
+## Run on mobile
+
+For Android, configure the JDK, Android SDK and NDK with `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`. Start an emulator or connect a development device, then run
+
+```sh
+bun run tauri android init
+bun run tauri android dev
+```
+
+To build a debug APK for an ARM64 device, run `bun run tauri android build --debug --apk --target aarch64` after initialization.
+
+For iOS, use macOS with Xcode and the iOS simulator tooling. A physical device also requires Apple development signing.
+
+```sh
+bun run tauri ios init
+bun run tauri ios dev
+```
+
+See the [Tauri CLI reference](https://v2.tauri.app/reference/cli/) for device selection and build flags. Verify local editing, background and resume, system file dialogs, safe areas and export on each target. A Rust cross-check alone cannot exercise the mobile WebView or signing.
+
+## Code layout
+
+| Location | Responsibility |
+| --- | --- |
+| [packages/engine](packages/engine/src/boot.ts) | Workbench, Forest Store, validated operations, Provider adapters, jobs, research and platform integrations |
+| [packages/core](packages/core/src/index.ts) | Initial preview archive compatibility and client storage interface |
+| [packages/workbench](packages/workbench/src/Workbench.tsx) | React host for the shared Workbench |
+| [apps/native](apps/native/src/main.tsx) | Vite entry point and [Rust host](apps/native/src-tauri/src/lib.rs) for native dialogs, windows and desktop disk access |
+| [apps/app](apps/app/app/page.tsx) | Next.js browser client |
+| [packages/cloud](packages/cloud/src/index.ts) | Client-side Cloud types, origins and storage form |
+| [scripts](scripts/assets.mjs) | Bundle the engine, samples, PDF worker, fonts and license files for both builds |
+
+## Deployment and request routing
+
+Build the root Dockerfile with `docker build -t drawbridge-app .` and route `https://app-drawbridge.ankvale.com` to port 80. Alternatively run `bun run build:app` and serve `apps/app/out/` at the root of an HTTPS origin, including `_next/` and `runtime/`. The image serves static files only.
+
+Personal keys go directly to the selected Provider. Drawbridge AI requires sign-in and uses the account’s allowed Models and daily allowance. Both clients send Cloud requests, opt-in usage and user-submitted reports to `https://cloud-drawbridge.ankvale.com/api/`. Browser sessions use credentialed requests between the two HTTPS origins. Native sessions use the scoped HTTP plugin. Operator keys, the console and the landing site live in the private Drawbridge Cloud repository.
+
+## Verify
+
+Run these commands from the repository root. Native checks also need the Tauri prerequisites.
+
+```sh
+bun run check
+bun run test
+bun run test:engine
+bun run build
+bun --bun playwright install --only-shell chromium
+bun run test:ui
+```
+
+Use Node.js 24 on PATH for the Playwright runner on Windows. The Playwright tests use both built frontends with isolated test profiles. Rebuild after frontend changes. The [mobile scenario](tests/mobile.spec.ts) exercises the Vite shell with touch input and simulated Tauri commands for iOS and Android. The [renderer scenarios](tests/renderer/) also compile a separate test fixture with the same platform bindings. They check delayed reads, draft recovery, failed saves, keyboard controls and detached panels. The fixture stays outside the shipped assets. For all three browser engines, run `bun --bun playwright install --with-deps --only-shell chromium firefox webkit` and `bun run test:ui --browser=all`.
+
+```sh
+cd apps/native/src-tauri
+cargo fmt --check
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+For a mobile library check, add the Rust target, then run `cargo check --locked --lib --target aarch64-linux-android` or, on a Mac, `cargo check --locked --lib --target aarch64-apple-ios-sim` with the matching toolchain.
+
+### Check a release on native devices
+
+Record the build, OS version and device for each run. Use separate copies of the same Forest to compare with the legacy Electron app. Keep the original closed and backed up.
+
+| Where | What to check |
+| --- | --- |
+| Each installed app | Start offline with a fresh profile. Open the example paper, select a passage, choose **Explain this** with **Local mock** and ask a question. Quit, reopen the Forest and use **Jump to anchor** to return to the same words. |
+| Windows, macOS and Linux | Open a copy of a legacy Electron folder on disk. Confirm a second instance cannot edit it concurrently. Edit Markdown, detach the panel with an unsaved draft, cancel closing it and dock it again. Verify the text survives a restart. Close the Forest and confirm the legacy Electron app can reopen the copy. |
+| Physical Android and iOS devices | Import a Forest ZIP through the system picker. Open a PDF, start a question, rotate with the keyboard open, background the app and resume. Check that the draft survives and the controls remain reachable. Export to the device, cancel once, then save and reopen the ZIP in a fresh profile. |
+| Between clients | Import both [legacy](packages/engine/data/fixtures/forests/portable/) and [current](packages/engine/data/fixtures/forests/portable-current/) legacy fixtures as separate ZIPs including hidden files. Verify all five Conversations, the Markdown in `readings/growth-strategy.md` and its existing Anchors. Edit, export and open the copy on another platform. Check the edit and the same References there. |
+
+## License
+
+Drawbridge uses the [MIT License](LICENSE). Both frontend builds include the project license and installed JavaScript package notices under `runtime/`.

@@ -1,0 +1,29 @@
+.db-model-file-upload-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: var(--spacingVerticalM) var(--spacingHorizontalM);
+}
+
+.db-model-file-upload-results {
+  display: grid;
+  gap: var(--spacingVerticalXS);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.db-model-file-upload-result {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacingHorizontalS);
+  padding: var(--spacingVerticalS) var(--spacingHorizontalS);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: var(--borderRadiusMedium);
+  overflow-wrap: anywhere;
+}
+
+.db-model-file-upload-result > svg { flex: none; margin-block-start: 2px; }
+.db-model-file-upload-result > button { margin-inline-start: auto; }
+.db-model-file-upload-result[data-failed] > svg { color: var(--colorStatusDangerForeground1); }
+.db-model-file-upload-result[data-uploaded] > svg { color: var(--colorStatusSuccessForeground1); }
+.db-model-file-upload > [aria-live]:empty { margin-block-start: calc(-1 * var(--spacingVerticalM)); }

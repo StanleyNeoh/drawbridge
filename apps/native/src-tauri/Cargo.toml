@@ -1,0 +1,43 @@
+[package]
+name = "drawbridge"
+version = "1.0.0"
+description = "Drawbridge local research workbench"
+edition = "2021"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[lib]
+name = "drawbridge_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.23"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-http = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-os = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+cap-fs-ext = "4"
+cap-std = "4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-single-instance = "2"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+[target."cfg(windows)".dependencies]
+sha2 = "0.11"
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security"] }

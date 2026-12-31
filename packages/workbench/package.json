@@ -1,0 +1,16 @@
+{
+  "name": "@drawbridge/workbench",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/Workbench.tsx",
+    "./styles.css": "./src/styles.css"
+  },
+  "dependencies": {
+    "@drawbridge/core": "workspace:*",
+    "@fontsource-variable/geist": "6.0.1",
+    "pdfjs-dist": "6.5.438",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

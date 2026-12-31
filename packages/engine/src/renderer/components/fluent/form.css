@@ -1,0 +1,12 @@
+.db-task-form { display: grid; gap: var(--spacingVerticalM); }
+.db-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacingHorizontalS); }
+.db-form-status {
+  display: flex;
+  align-items: center;
+  gap: var(--spacingHorizontalS);
+  color: var(--colorNeutralForeground2);
+  font-size: var(--fontSizeBase200);
+  overflow-wrap: anywhere;
+}
+.db-form-status:empty { block-size: 0; margin-block-start: calc(-1 * var(--spacingVerticalM)); }
+.db-form-status[role="alert"] { color: var(--colorStatusDangerForeground1); }

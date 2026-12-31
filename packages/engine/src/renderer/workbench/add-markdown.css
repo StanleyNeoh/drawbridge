@@ -1,0 +1,12 @@
+.db-markdown-draft {
+  padding: var(--spacingVerticalM) var(--spacingHorizontalM);
+}
+.db-markdown-draft-source {
+  overflow-wrap: anywhere;
+  color: var(--colorNeutralForeground2);
+}
+.db-markdown-draft-source > div {
+  white-space: pre-wrap;
+  max-block-size: 6em;
+  overflow: auto;
+}

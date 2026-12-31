@@ -1,0 +1,8 @@
+[install]
+# The shared build scripts resolve tools and assets from the workspace root.
+linker = "hoisted"
+
+[test]
+preload = ["./packages/engine/scripts/tests/setup.ts"]
+# Playwright owns the browser suites.
+pathIgnorePatterns = ["**/*.spec.ts", "**/*.spec.mjs"]

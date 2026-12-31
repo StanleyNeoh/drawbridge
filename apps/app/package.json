@@ -1,0 +1,18 @@
+{
+  "name": "@drawbridge/app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "predev": "bun ../../scripts/assets.mjs",
+    "dev": "bun --bun next dev -p 3000",
+    "prebuild": "bun ../../scripts/assets.mjs",
+    "build": "bun --bun next build"
+  },
+  "dependencies": {
+    "@drawbridge/core": "workspace:*",
+    "@drawbridge/workbench": "workspace:*",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

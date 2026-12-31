@@ -1,0 +1,14 @@
+{
+  "kind": "markdown",
+  "resourceId": "96a76191-d805-4880-8135-75a49c32d0dd",
+  "relativePath": "_Mycorrhizae_childrens/A second explanation.md",
+  "revision": "sha256:fe8b12576d057bea63159bc51a709a38a238db9a73c808ee9cc8ccb63139fcff",
+  "parent": {
+    "kind": "chat",
+    "id": "4c1a70f4-6c5c-46fc-ae39-f12ebcd8bf14"
+  },
+  "title": "A second explanation",
+  "version": 1,
+  "note": true,
+  "childFolder": "_Mycorrhizae_childrens/_A second explanation.md_childrens"
+}

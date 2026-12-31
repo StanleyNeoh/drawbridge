@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "id": "30000000-0000-4000-8000-000000000003",
+  "treeId": "20000000-0000-4000-8000-000000000001",
+  "label": "Zero wealth",
+  "bookmarked": true,
+  "parent": {
+    "kind": "branch",
+    "anchor": {
+      "version": 1,
+      "kind": "chat-text",
+      "chatId": "30000000-0000-4000-8000-000000000002",
+      "messageId": "40000000-0000-4000-8000-000000000006",
+      "revision": "sha256:7fe4d2a2e1af13b3f2f7279ce37ad2bb3435b1b45933a35f5963eb4963e91b8c",
+      "text": {
+        "from": 29,
+        "to": 43,
+        "quote": "wealth is zero",
+        "prefix": " losing the full stake, ",
+        "suffix": "."
+      }
+    }
+  },
+  "turns": [
+    {
+      "question": {
+        "id": "40000000-0000-4000-8000-000000000009",
+        "text": "How would you check that?",
+        "revision": "sha256:90d525aa661cc16a498563b875c0284aa5ea95fbef90091eca79914d9d5002b8",
+        "createdAt": "2026-12-02T00:00:00.000Z"
+      },
+      "attempt": {
+        "id": "50000000-0000-4000-8000-000000000005",
+        "startedAt": "2026-12-02T00:00:00.000Z",
+        "finishedAt": "2026-12-02T00:00:00.000Z",
+        "status": "completed",
+        "answer": {
+          "id": "40000000-0000-4000-8000-00000000000a",
+          "text": "Start with a factor of one and multiply it by zero.",
+          "revision": "sha256:097131f1ccd0fe813038af85ad58ba9ab3a37731cb39da5cdf222dd75a7048cf",
+          "createdAt": "2026-12-02T00:00:00.000Z"
+        }
+      }
+    }
+  ]
+}

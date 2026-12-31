@@ -1,0 +1,20 @@
+{
+  "fixtures": {
+    "portable": "data/fixtures/forests/portable-current",
+    "legacyPortable": "data/fixtures/forests/portable",
+    "windows": "data/fixtures/forests/windows"
+  },
+  "examples": {
+    "forest-ecology": {
+      "source": "data/samples/forests/forest-ecology",
+      "destination": "examples/Forest ecology",
+      "guide": "Forest networks.pdf"
+    },
+    "reading-research": {
+      "source": "data/samples/forests/reading-research",
+      "destination": "examples/reading-research",
+      "guide": "Returning to a source.pdf",
+      "legacy": true
+    }
+  }
+}

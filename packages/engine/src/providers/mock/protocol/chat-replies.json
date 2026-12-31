@@ -1,0 +1,6 @@
+[
+  "### Reading the claim\n\n1. State the **main claim** in one sentence.\n2. Identify an observation that would support it.\n3. Write down a result that would make you reconsider.",
+  "### Comparing observations\n\nKeep the conditions the same and compare the two readings, $x_1$ and $x_2$. Their difference is\n\n\\[\n\\Delta x = x_2 - x_1.\n\\]\n\nA **positive difference** means the second reading is larger.",
+  "### Testing an assumption\n\n- Change **one assumption** while holding the others fixed.\n- Predict which result would change.\n- Check your prediction against the passage.",
+  "### Evidence and uncertainty\n\n**Evidence:** quote the observation most directly related to the claim.\n\n**Uncertainty:** name the missing measurement that would help settle the question."
+]

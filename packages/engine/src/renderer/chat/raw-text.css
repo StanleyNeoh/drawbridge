@@ -1,0 +1,32 @@
+.wb-raw-inspect {
+  display: inline-block;
+  min-inline-size: 0;
+  max-inline-size: min(100%, 72ch);
+  overflow: hidden;
+  vertical-align: bottom;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.wb-raw-inspect {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.wb-raw-inspect:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: -2px; }
+
+.wb-text-contents { padding: 6px; overflow-wrap: anywhere; user-select: text; }
+.wb-text-contents .wb-verbatim { margin: 0; white-space: pre-wrap; }
+.wb-json-tree { font: 12px/1.65 ui-monospace, monospace; overflow-wrap: anywhere; }
+.wb-json-children { padding-inline-start: 1.1em; margin-inline-start: .4em; border-inline-start: 1px solid var(--line); }
+.wb-json-node summary { cursor: pointer; }
+.wb-json-key { color: var(--muted); }
+.wb-json-count { color: var(--muted); font-size: .9em; }
+.wb-json-value .wb-raw-inspect { color: var(--accent); vertical-align: top; }

@@ -1,0 +1,31 @@
+{
+  "kind": "markdown",
+  "resourceId": "60000000-0000-4000-8000-000000000002",
+  "relativePath": "readings/_withdrawn-draft.pdf_childrens/Note.md",
+  "revision": "sha256:56f6f662021efbe742e7b8162f8bbea8bca3559a2012028383336e02091219a4",
+  "parent": {
+    "kind": "pdf",
+    "id": "10000000-0000-4000-8000-000000000003"
+  },
+  "anchor": {
+    "version": 1,
+    "kind": "pdf-text",
+    "source": {
+      "kind": "pdf",
+      "resourceId": "10000000-0000-4000-8000-000000000003",
+      "relativePath": "readings/withdrawn-draft.pdf"
+    },
+    "revision": "sha256:31814f76af5274ed14f969761a8ec4d9d331735a82b285ee78f28f08e5c0375e",
+    "pageIndex": 0,
+    "extractionVersion": "fixture-1",
+    "text": {
+      "from": 23,
+      "to": 40,
+      "quote": "compounded growth",
+      "prefix": "The objective measures ",
+      "suffix": "."
+    }
+  },
+  "version": 1,
+  "note": true
+}

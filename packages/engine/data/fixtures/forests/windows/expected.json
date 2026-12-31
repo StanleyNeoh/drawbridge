@@ -1,0 +1,115 @@
+{
+  "pdfs": [
+    {
+      "path": "forest/papers/two-columns.pdf",
+      "sha256": "0bcbf323cd1930411b9114d823a3c9794e33e8d2079ae736d37a8727b96b75c1",
+      "pageCount": 1,
+      "pages": [
+        {
+          "page": 1,
+          "imageCount": 0,
+          "selections": [
+            {
+              "excerpt": "Keep the source passage in view.",
+              "occurrences": [
+                {
+                  "id": "baseline",
+                  "bounds": [48, 291.3, 207.51, 305.07],
+                  "before": "The baseline instruction follows.",
+                  "after": "Record window width before the attempt."
+                },
+                {
+                  "id": "follow-up",
+                  "bounds": [320, 291.3, 479.51, 305.07],
+                  "before": "The follow-up instruction follows.",
+                  "after": "Record display scale after the attempt."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "forest/papers/mixed-scan.pdf",
+      "sha256": "c015ac048308fe46e9ef7ee8dcc20a901b5e4cb250c7eb946d4ad8296a914d02",
+      "pageCount": 2,
+      "pages": [
+        {
+          "page": 1,
+          "imageCount": 0,
+          "selections": [
+            {
+              "excerpt": "The median return time was 21 seconds.",
+              "occurrences": [{"id": "summary", "bounds": [48, 180.1, 264.756, 196.588]}]
+            }
+          ]
+        },
+        {
+          "page": 2,
+          "imageCount": 1,
+          "region": {
+            "id": "worksheet-chart",
+            "label": "Return time by session",
+            "bounds": [72, 282, 540, 517],
+            "normalizedBounds": [0.117647, 0.356061, 0.882353, 0.652778],
+            "visibleEvidence": "18 s, 20 s, 22 s, 28 s. Median = (20 s + 22 s) / 2 = 21 s"
+          }
+        }
+      ]
+    },
+    {
+      "path": "faults/two-columns.replacement.pdf",
+      "sha256": "b05e85e18120ddb07aec974de9b15c3eebd5724e04cf8b4841b0a41d78e911d9",
+      "pageCount": 1,
+      "pages": [
+        {
+          "page": 1,
+          "imageCount": 0,
+          "selections": [
+            {
+              "excerpt": "Keep the source passage in view.",
+              "occurrences": [
+                {"id": "replacement-baseline", "bounds": [48, 291.3, 207.51, 305.07]},
+                {"id": "replacement-follow-up", "bounds": [320, 291.3, 479.51, 305.07]}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": "forest/papers/attention-is-all-you-need-v7.pdf",
+      "source": "https://arxiv.org/pdf/1706.03762v7",
+      "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "pageCount": 15,
+      "pages": [
+        {
+          "page": 1,
+          "imageCount": 0,
+          "selections": [
+            {
+              "excerpt": "based solely on attention mechanisms",
+              "occurrences": [{"id": "transformer-abstract", "bounds": [143.866, 457.121, 290.404, 466.984]}]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "markdown": {
+    "path": "forest/notes/reading-drift.md",
+    "repeatedExcerpt": "Keep the source passage in view.",
+    "occurrences": [
+      {"id": "markdown-baseline", "line": 9, "column": 1},
+      {"id": "markdown-follow-up", "line": 23, "column": 1}
+    ],
+    "staleEdit": {
+      "baseText": "The baseline used eight sessions.",
+      "proposedText": "The baseline used eight paired sessions.",
+      "manualText": "The baseline used twelve sessions.",
+      "independentBaseText": "Report the median for each condition.",
+      "independentProposedText": "Report the median and the number of sessions for each condition."
+    }
+  }
+}

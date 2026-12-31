@@ -1,0 +1,42 @@
+.db-toasts {
+  position: fixed;
+  z-index: 40;
+  inset-inline-end: 12px;
+  inset-block-end: 12px;
+  inline-size: min(27rem, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.db-toast-surface { background: transparent; }
+
+.db-toast[data-intent] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--spacingHorizontalS);
+  padding: var(--spacingVerticalS) var(--spacingHorizontalS) var(--spacingVerticalS) var(--spacingHorizontalM);
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: var(--borderRadiusMedium);
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  box-shadow: var(--shadow16);
+  pointer-events: auto;
+}
+
+.db-toast [role="status"] {
+  align-self: center;
+  overflow-wrap: anywhere;
+  max-block-size: min(12rem, 55vh);
+  overflow-y: auto;
+}
+
+.db-toast-icon {
+  align-self: start;
+  margin-block-start: 6px;
+  font-size: 20px;
+  color: var(--colorBrandForeground1);
+}
+
+.db-toast[data-intent="success"] .db-toast-icon { color: var(--colorStatusSuccessForeground1); }
+.db-toast[data-intent="warning"] .db-toast-icon { color: var(--colorStatusWarningForeground1); }
+.db-toast[data-intent="error"] .db-toast-icon { color: var(--colorStatusDangerForeground1); }

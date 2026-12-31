@@ -1,0 +1,82 @@
+.wb-thread-host > .wb-conversation-thread {
+  flex: 1;
+  min-block-size: 0;
+  min-inline-size: 0;
+  background: var(--colorNeutralBackground1);
+}
+.wb-conversation-thread .aui-thread-root,
+.wb-conversation-thread .aui-thread-viewport-footer {
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+}
+.wb-conversation-thread .aui-thread-root {
+  --composer-bg: var(--colorNeutralBackground1) !important;
+  --composer-radius: var(--borderRadiusMedium) !important;
+}
+.wb-conversation-thread [data-slot="aui_composer-shell"] {
+  border-color: var(--colorNeutralStroke1);
+  box-shadow: var(--shadow2);
+}
+.wb-conversation-thread [data-slot="aui_composer-shell"]:focus-within {
+  border-color: var(--colorBrandStroke1);
+  outline: 1px solid var(--colorBrandStroke1);
+}
+.wb-question-content { min-inline-size: 0; }
+.wb-conversation-thread .wb-sent-question {
+  background: var(--colorNeutralBackground3);
+  border-color: var(--colorNeutralStroke2);
+  border-radius: var(--borderRadiusMedium);
+  color: var(--colorNeutralForeground1);
+}
+.wb-attachment-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  margin-block: 4px;
+  padding: 0;
+  min-inline-size: 0;
+}
+.wb-attachment-tags > li {
+  display: flex;
+  align-items: center;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.wb-attachment-tags .fui-Tag { max-inline-size: min(20rem, 100%); min-inline-size: 0; }
+.wb-composer { display: grid; gap: 4px; margin-block-start: 4px; }
+.wb-composer-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-inline-size: 0; }
+.wb-retry-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-block: 8px; }
+.wb-attachment-picker-content { display: grid; align-content: start; gap: 8px; }
+.wb-attachment-picker-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.wb-attachment-picker-toolbar > .fui-Input { flex: 1 1 10rem; }
+.wb-attachment-picker-list {
+  list-style: none;
+  max-block-size: min(42vh, 28rem);
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: var(--borderRadiusMedium);
+}
+.wb-attachment-picker-list > li + li { border-block-start: 1px solid var(--colorNeutralStroke2); }
+.wb-attachment-picker-list .fui-Checkbox { display: flex; padding-inline: 4px; }
+.wb-attachment-picker-list label { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.wb-attachment-picker-list small { display: block; color: var(--colorNeutralForeground2); }
+.wb-attachment-picker .fui-DialogActions { align-items: center; flex-wrap: wrap; }
+.wb-thread-host > .wb-conversation-thread { display: flex; flex-direction: column; overflow: hidden; }
+.wb-conversation-thread > .aui-thread-root { min-block-size: 0; flex: 1; }
+.wb-conversation-thread > .wb-panel-bar { max-block-size: 35%; overflow: auto; }
+.wb-conversation-thread > .wb-conversation-header { flex-wrap: wrap; }
+.wb-conversation-thread .wb-conversation-label { flex: 1 1 8rem; }
+.wb-conversation-thread .wb-conversation-actions { flex-wrap: wrap; }
+.wb-conversation-rename .fui-Input { min-inline-size: 0; }
+.wb-response-actions { display: flex; align-items: center; gap: 2px; }
+.wb-request-progress { margin-block: 8px; }
+.wb-request-progress .wb-reply-status,
+.wb-request-submitting { display: flex; align-items: center; gap: 8px; }
+.wb-request-progress .wb-reply-status { margin-block: 0 4px; }
+.wb-request-elapsed { color: var(--colorNeutralForeground2); font-size: var(--fontSizeBase200); }
+.wb-request-submitting { margin: 8px 16px; color: var(--colorNeutralForeground2); }
+.wb-conversation-menu { z-index: 150; -webkit-app-region: no-drag; }

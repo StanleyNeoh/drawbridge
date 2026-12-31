@@ -1,0 +1,14 @@
+.wb-passage-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 8px;
+  width: min(270px, 85vw);
+  box-sizing: border-box;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  box-shadow: 0 3px 14px #0003;
+}
+.wb-passage-popover .fui-Textarea { width: 100%; }

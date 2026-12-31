@@ -1,0 +1,39 @@
+.db-cloud, .db-diagnostics {
+  width: min(620px, calc(100% - 24px));
+  overscroll-behavior: contain;
+}
+.db-sheet .db-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.db-sheet .db-flex { flex: 1 1 180px; min-width: 0; }
+.db-sheet .db-link { color: var(--accent); }
+.db-cloud-content { padding: 0; margin: 0; min-width: 0; border: 0; }
+.db-cloud-content > section + section { border-top: 1px solid var(--line); margin-top: 18px; }
+.db-cloud h3 { font-size: 16px; }
+.db-cloud :is(p, small) { margin: 6px 0 10px; }
+.db-sheet small { display: block; font-size: 12px; color: var(--muted); margin: 0; }
+.db-cloud progress { width: 100%; height: 8px; accent-color: var(--accent); margin-block-end: 10px; }
+.db-save { margin-block: 12px; padding: 14px; background: var(--canvas); border-radius: 6px; }
+.db-save .db-row { margin-top: 10px; }
+.db-forest-row { padding-block: 12px; border-top: 1px solid var(--line); }
+.db-cloud form { display: grid; gap: 12px; margin-block-start: 16px; }
+.db-cloud :is(input,select,textarea) { box-sizing: border-box; }
+.db-cloud form label, .db-sheet .db-description { display: grid; gap: 4px; font-weight: 500; }
+.db-cloud form label > :is(input,select) { width: 100%; min-width: 0; font-weight: 400; }
+.db-cloud .s3-form { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.db-cloud .s3-form :is(p, button, .s3-check) { grid-column: 1 / -1; }
+.db-sheet label.s3-check { display: flex; gap: 8px; align-items: center; }
+.db-sheet .s3-check input[type=checkbox] { flex: none; width: 16px; min-width: 0; height: 16px; margin: 0; padding: 0; }
+.db-notice > :not(:empty) { margin-bottom: 12px; }
+.db-log {
+  margin-block: 12px; max-height: min(330px, 42dvh); overflow: auto; user-select: text;
+  background: var(--canvas); border: 1px solid var(--line); border-radius: 4px;
+}
+.db-log table { width: 100%; font-size: 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.db-log :is(th,td) { text-align: start; padding: 6px; border-bottom: 1px solid var(--line); }
+.db-log th { position: sticky; top: 0; background: var(--surface); }
+pre.db-log { padding: 10px; font: 12px/1.45 monospace; white-space: pre-wrap; }
+.db-description textarea { resize: vertical; margin-bottom: 10px; }
+#db-crash { position: fixed; bottom: 20px; right: 12px; z-index: 9999; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 500px) {
+  .db-cloud .s3-form { grid-template-columns: minmax(0, 1fr); }
+  .db-sheet :is(input,select,textarea) { font-size: 16px; }
+}

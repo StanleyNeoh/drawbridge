@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "id": "f0000000-0000-4000-8000-000000000001",
+  "settings": {
+    "webSearch": "ask",
+    "otherResources": "ask",
+    "exclusions": {
+      "resourceIds": [],
+      "directories": [
+        "drafts"
+      ]
+    },
+    "model": {
+      "provider": "mock",
+      "modelId": "deterministic"
+    }
+  },
+  "resources": [
+    {
+      "kind": "markdown",
+      "resourceId": "10000000-0000-4000-8000-000000000001",
+      "relativePath": "readings/growth-strategy.md",
+      "revision": "sha256:589ad3bc9f866f239a4813407b6311ec1a19279c8a13d488835149e4fd640cc1"
+    },
+    {
+      "kind": "markdown",
+      "resourceId": "10000000-0000-4000-8000-000000000002",
+      "relativePath": "cheatsheets/growth.md",
+      "revision": "sha256:9b9aeedfa9c5798efa3da811b8bee43cdabc2b613a55fbdfe7642068dc4456c8"
+    },
+    {
+      "kind": "pdf",
+      "resourceId": "10000000-0000-4000-8000-000000000003",
+      "relativePath": "readings/withdrawn-draft.pdf",
+      "revision": "sha256:31814f76af5274ed14f969761a8ec4d9d331735a82b285ee78f28f08e5c0375e"
+    }
+  ],
+  "trees": [
+    {
+      "version": 1,
+      "id": "20000000-0000-4000-8000-000000000001",
+      "title": "Compare growth strategies",
+      "root": {
+        "kind": "markdown",
+        "resourceId": "10000000-0000-4000-8000-000000000001",
+        "relativePath": "readings/growth-strategy.md"
+      },
+      "overrides": {
+        "webSearch": "automatic"
+      },
+      "carriedApproval": {
+        "kind": "tree",
+        "treeId": "20000000-0000-4000-8000-000000000001",
+        "resourceIds": [
+          "10000000-0000-4000-8000-000000000003"
+        ]
+      }
+    },
+    {
+      "version": 1,
+      "id": "20000000-0000-4000-8000-000000000002",
+      "title": "Compounding",
+      "root": {
+        "kind": "chat",
+        "chatId": "30000000-0000-4000-8000-000000000005"
+      },
+      "overrides": {}
+    }
+  ]
+}

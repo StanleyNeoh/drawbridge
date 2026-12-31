@@ -1,0 +1,113 @@
+import { cloudOrigin, type Profile } from "../../../cloud/src/index";
+import { native } from "./runtime";
+import { database } from "./database";
+import { wrappingKey } from "./vault";
+
+export class CloudError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+const sessionKey = "drawbridge-cloud-session";
+const binding = new TextEncoder().encode(sessionKey);
+let token: string | null | undefined;
+let account: string | undefined;
+async function saveToken(value: string | null) {
+  token = value;
+  const db = await database();
+  await db.delete("settings", sessionKey);
+  if (!value) return;
+  try {
+    const key = await wrappingKey("session");
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: binding }, key, new TextEncoder().encode(value));
+    await db.put("settings", { data, iv }, sessionKey);
+  } catch { /* With no durable vault, the login lasts for this process only. */ }
+}
+async function session() {
+  if (token !== undefined) return token;
+  try {
+    const record = await (await database()).get("settings", sessionKey) as { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer } | undefined;
+    if (!record) return null;
+    const key = await wrappingKey("session");
+    const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: record.iv, additionalData: binding }, key, record.data);
+    return token = new TextDecoder().decode(data);
+  } catch { return null; }
+}
+
+export async function cloudRequest(path: string, init: RequestInit = {}, anonymous = false) {
+  const origin = !native && typeof location !== "undefined" && location.protocol === "http:" &&
+    ["localhost", "127.0.0.1"].includes(location.hostname) ? "http://" + location.hostname + ":3001" : cloudOrigin;
+  const url = new URL("/api/" + path, origin);
+  if (url.origin !== origin || !url.pathname.startsWith("/api/")) throw new Error("Invalid cloud destination.");
+  const headers = new Headers(init.headers);
+  headers.set("X-Drawbridge-Client", native ? "native" : "web");
+  headers.delete("Authorization");
+  if (native && !anonymous) {
+    const value = await session();
+    if (value) headers.set("Authorization", "Bearer " + value);
+  }
+  if (account && !anonymous && !headers.has("X-Drawbridge-Account") &&
+      !["login", "register", "me", "logout"].includes(path)) headers.set("X-Drawbridge-Account", account);
+  const request: RequestInit = {
+    ...init, headers, redirect: "error", credentials: anonymous || native ? "omit" : "include",
+    signal: init.signal ?? AbortSignal.timeout(150_000),
+  };
+  try {
+    if (native) {
+      const { fetch: send } = await import("@tauri-apps/plugin-http");
+      return await send(url, { ...request, maxRedirections: 0 });
+    }
+    return await fetch(url, request);
+  } catch (error) {
+    if (request.signal?.aborted) throw error;
+    throw new CloudError(0, "Drawbridge Cloud is unreachable. Local work is still available.");
+  }
+}
+
+export async function checked(response: Response) {
+  if (response.ok) return response;
+  const data = await response.json().catch(() => ({}));
+  const message = typeof data.error === "string" ? data.error : "Drawbridge Cloud is unavailable on this server.";
+  throw new CloudError(response.status, message);
+}
+export async function cloudJSON<T>(path: string, method = "GET", data?: unknown, anonymous = false): Promise<T> {
+  const response = await checked(await cloudRequest(path, { method, ...(data !== undefined ? {
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+  } : {}) }, anonymous));
+  if (!response.headers.get("Content-Type")?.includes("application/json")) {
+    throw new CloudError(0, "Drawbridge Cloud returned an unexpected response.");
+  }
+  return response.json();
+}
+export async function profile() {
+  const result = await cloudJSON<Profile>("me");
+  account = result.account.id;
+  return result;
+}
+export async function signIn(action: "login" | "register", email: string, password: string) {
+  const result = await cloudJSON<{ profile: Profile; token?: string }>(action, "POST", { email, password });
+  if (native) await saveToken(result.token ?? null);
+  account = result.profile.account.id;
+  return result.profile;
+}
+export async function signOut() {
+  try { await cloudJSON("logout", "POST"); }
+  finally {
+    if (native) await saveToken(null);
+    account = undefined;
+  }
+}
+
+export async function cloudChat(init: RequestInit) {
+  // Authenticate outside Provider traffic recording. A request snapshot never sees a session token.
+  try {
+    const current = await profile();
+    if (!current.ai.available) return new Response(null, { status: 503 });
+  } catch (error) {
+    if (error instanceof CloudError && error.status === 401) return new Response(null, { status: 401 });
+    throw error;
+  }
+  return cloudRequest("chat/completions", {
+    method: "POST", body: init.body, signal: init.signal, headers: { "Content-Type": "application/json" },
+  });
+}

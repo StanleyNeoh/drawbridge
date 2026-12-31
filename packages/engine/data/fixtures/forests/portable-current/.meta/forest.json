@@ -1,0 +1,86 @@
+{
+  "version": 2,
+  "id": "f0000000-0000-4000-8000-000000000001",
+  "settings": {
+    "webSearch": "ask",
+    "otherResources": "ask",
+    "exclusions": {
+      "resourceIds": [],
+      "directories": [
+        "drafts"
+      ]
+    },
+    "model": {
+      "provider": "mock",
+      "modelId": "deterministic"
+    }
+  },
+  "resources": [
+    {
+      "resourceId": "10000000-0000-4000-8000-000000000001",
+      "kind": "markdown"
+    },
+    {
+      "resourceId": "10000000-0000-4000-8000-000000000002",
+      "kind": "markdown"
+    },
+    {
+      "resourceId": "10000000-0000-4000-8000-000000000003",
+      "kind": "pdf"
+    },
+    {
+      "resourceId": "60000000-0000-4000-8000-000000000001",
+      "kind": "markdown"
+    },
+    {
+      "resourceId": "60000000-0000-4000-8000-000000000002",
+      "kind": "markdown"
+    }
+  ],
+  "trees": [
+    {
+      "version": 1,
+      "id": "20000000-0000-4000-8000-000000000001",
+      "title": "Compare growth strategies",
+      "root": {
+        "kind": "markdown",
+        "resourceId": "10000000-0000-4000-8000-000000000001",
+        "relativePath": "readings/growth-strategy.md"
+      },
+      "overrides": {
+        "webSearch": "automatic"
+      },
+      "carriedApproval": {
+        "kind": "tree",
+        "treeId": "20000000-0000-4000-8000-000000000001",
+        "resourceIds": [
+          "10000000-0000-4000-8000-000000000003"
+        ]
+      }
+    },
+    {
+      "version": 1,
+      "id": "20000000-0000-4000-8000-000000000002",
+      "title": "Compounding",
+      "root": {
+        "kind": "chat",
+        "chatId": "30000000-0000-4000-8000-000000000005"
+      },
+      "overrides": {}
+    }
+  ],
+  "children": [
+    {
+      "kind": "folder",
+      "relativePath": "cheatsheets"
+    },
+    {
+      "kind": "folder",
+      "relativePath": "readings"
+    },
+    {
+      "kind": "chat",
+      "id": "30000000-0000-4000-8000-000000000005"
+    }
+  ]
+}

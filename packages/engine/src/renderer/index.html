@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Drawbridge</title>
+    <link rel="icon" href="./drawbridge.png">
+    <style>
+      @font-face {
+        font-family: Geist;
+        src: url("./fonts/geist.woff2") format("woff2");
+        font-weight: 100 900;
+        font-display: swap;
+      }
+    </style>
+    <link rel="stylesheet" href="./katex.min.css">
+    <link rel="stylesheet" href="./assistant-ui.css">
+    <link rel="stylesheet" href="./main.css">
+    <script type="module" src="./main.js"></script>
+  </head>
+  <body>
+    <header class="app-header">
+      <button type="button" class="app-icon app-brand" id="home" aria-label="Drawbridge Home" data-icon-tooltip="Home">
+        <span class="app-bridge" aria-hidden="true"></span>
+        <span class="app-name">Drawbridge</span>
+      </button>
+      <button type="button" id="views" hidden popovertarget="views-menu" aria-controls="views-menu" aria-haspopup="menu" aria-expanded="false">Views</button>
+      <div id="views-menu" class="wb-context-menu" popover role="menu" aria-label="Views"></div>
+      <button type="button" hidden class="app-icon" id="export-forest" aria-label="Export Forest ZIP" title="Export Forest ZIP">Export</button>
+      <button type="button" class="app-icon" id="cloud" aria-label="Drawbridge Cloud" data-icon-tooltip="Drawbridge Cloud"></button>
+      <button type="button" id="debug" popovertarget="debug-menu" aria-controls="debug-menu" aria-haspopup="menu" aria-expanded="false">Debug</button>
+      <div id="debug-menu" class="wb-context-menu" popover role="menu" aria-label="Debug"></div>
+      <button type="button" hidden id="open-forest" class="app-settings app-icon" aria-label="Open forest" data-icon-tooltip="Open forest"></button>
+      <button type="button" id="settings" class="app-settings app-icon" aria-label="Settings" data-icon-tooltip="Settings"></button>
+      <button type="button" class="app-icon app-documentation" id="documentation" aria-label="Documentation" data-icon-tooltip="Documentation"></button>
+    </header>
+    <main class="app-panels">
+      <section id="home-workbench" class="app-panel db-workbench">
+        <section id="welcome" aria-labelledby="welcome-title">
+          <span class="app-bridge" aria-hidden="true"></span>
+          <h1 id="welcome-title">Your research workbench</h1>
+          <p>Open a folder of PDFs, images, and Markdown files, or explore <em>The Wood Wide Web</em> in the example Forest.</p>
+          <div class="home-actions">
+            <button type="button" id="choose-folder">Open forest</button>
+            <button type="button" id="example">Open example paper</button>
+          </div>
+          <button type="button" id="reading-guide" title="Returning to a source and Attention Is All You Need">Open reading guide</button>
+          <div id="recent-forest" hidden>
+            <h2>Recent forest</h2>
+            <button type="button" id="resume-forest"></button>
+          </div>
+        </section>
+      </section>
+      <section class="app-panel" id="workbench-panel" aria-label="Workbench" hidden></section>
+    </main>
+  </body>
+</html>

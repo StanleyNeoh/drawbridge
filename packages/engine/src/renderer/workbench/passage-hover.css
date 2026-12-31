@@ -1,0 +1,18 @@
+.wb-passage-preview {
+  position: fixed;
+  z-index: 500;
+  pointer-events: none;
+  max-width: min(44ch, calc(100vw - 12px));
+  max-height: min(12em, 45vh);
+  overflow: hidden;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 7px 10px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 3px 12px #0003;
+  font: 12px/1.45 system-ui, sans-serif;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

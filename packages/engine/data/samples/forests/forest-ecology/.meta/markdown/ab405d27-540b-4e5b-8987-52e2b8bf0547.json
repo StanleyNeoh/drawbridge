@@ -1,0 +1,14 @@
+{
+  "kind": "markdown",
+  "resourceId": "ab405d27-540b-4e5b-8987-52e2b8bf0547",
+  "relativePath": "_Soil carbon.pdf_childrens/Moisture.md",
+  "revision": "sha256:ff213aa3cd0877bb3663588e3ed1c1cbac2547bc7cb838dc7ab912b151ba4901",
+  "parent": {
+    "kind": "pdf",
+    "id": "51865857-2ae7-47bc-a263-4eb20d468ca9"
+  },
+  "title": "Moisture",
+  "version": 1,
+  "note": true,
+  "childFolder": "_Soil carbon.pdf_childrens/_Moisture.md_childrens"
+}

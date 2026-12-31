@@ -1,0 +1,61 @@
+.wb-evidence-container, .wb-cited-answer { min-width: 0; }
+.wb-inline-citation {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  min-height: 18px;
+  margin-inline-start: 3px;
+  padding-inline: 3px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--wb-selected);
+  color: var(--ink);
+  vertical-align: text-top;
+  cursor: pointer;
+  user-select: none;
+}
+.db-workbench button.wb-inline-citation { font-size: 10px; font-weight: 600; line-height: 1; }
+.wb-inline-citation:is([data-citation-kind="web"], [data-citation-kind="mixed"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.wb-inline-citation[data-citation-kind="web"] { background: var(--surface); }
+.wb-cited-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-block: 14px 6px; }
+.wb-cited-heading:first-child { margin-top: 0; }
+.wb-cited-heading > :is(h1, h2, h3, h4, h5, h6) { margin: 0; }
+.wb-citation-content { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; user-select: text; }
+.wb-citation-content table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.wb-citation-content :is(th, td) { padding: 8px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); }
+.wb-citation-content th { position: sticky; top: 0; background: var(--surface); }
+.wb-citation-content tbody tr { cursor: pointer; }
+.wb-citation-content tbody tr:is(:hover, :focus-within) { background: var(--wb-hover); }
+.wb-citation-content blockquote { margin: 8px 0; padding-inline-start: 8px; border-inline-start: 2px solid var(--line); white-space: pre-wrap; }
+.wb-citation-status:empty { display: none; }
+.wb-research-activity { margin-block: 10px; font-size: 12px; overflow-wrap: anywhere; }
+.wb-research-activity > summary { width: fit-content; padding-block: 4px; cursor: pointer; font-weight: 600; }
+.wb-research-activity > summary span { color: var(--muted); margin-inline-start: 4px; }
+.wb-activity-entries { list-style: none; padding: 0; margin: 4px 0 0; border: 1px solid var(--line); border-radius: 6px; }
+.wb-activity-entry { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; padding: 9px; }
+.wb-activity-entry > svg { color: var(--muted); }
+.wb-activity-entry + .wb-activity-entry { border-top: 1px solid var(--line); }
+.wb-activity-entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.wb-activity-entry p { margin: 4px 0 0; white-space: pre-wrap; }
+.wb-activity-url, .wb-activity-hits { color: var(--muted); }
+.wb-activity-hits { margin-top: 4px; }
+.wb-activity-hits summary { cursor: pointer; }
+.wb-activity-hits ul { padding-inline-start: 16px; margin-block: 4px 0; }
+.wb-inline-edit { margin-block: 10px; }
+.wb-inline-edit h4 { margin: 0; font-size: 13px; }
+.wb-inline-edit-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.wb-inline-edit-diff > :is(del, ins) {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 4px 8px;
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+}
+.wb-inline-edit-diff del { background: var(--wb-warning-bg); color: var(--wb-warning-ink); }
+.wb-inline-edit-diff ins { background: var(--wb-selected); }

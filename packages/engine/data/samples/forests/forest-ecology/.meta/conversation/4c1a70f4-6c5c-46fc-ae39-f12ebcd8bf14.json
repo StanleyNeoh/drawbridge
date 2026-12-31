@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "id": "4c1a70f4-6c5c-46fc-ae39-f12ebcd8bf14",
+  "label": "Mycorrhizae",
+  "treeId": "5c984592-33a6-4a2f-a368-7976ddb9255a",
+  "reference": {
+    "parent": {
+      "kind": "pdf",
+      "id": "debf9bbd-2e3f-4e60-8df7-c15cf0464ab3"
+    },
+    "anchor": {
+      "version": 1,
+      "kind": "pdf-text",
+      "source": {
+        "kind": "pdf",
+        "relativePath": "Forest networks.pdf",
+        "resourceId": "debf9bbd-2e3f-4e60-8df7-c15cf0464ab3"
+      },
+      "revision": "sha256:48c684468dfa98baa2a02dedb714ac354a204eb110ed87bb38e02f2597773e56",
+      "pageIndex": 0,
+      "extractionVersion": "pdfjs-textlayer-v1",
+      "text": {
+        "from": 54,
+        "to": 106,
+        "quote": "A single fungus can link the roots of several trees.",
+        "prefix": " Forest ecologyThe Wood Wide Web",
+        "suffix": "These connections form a common "
+      }
+    }
+  },
+  "turns": [
+    {
+      "question": {
+        "id": "83d378dc-601b-4d30-ac89-4e7797fe7e68",
+        "text": "What does this connection tell us?",
+        "revision": "sha256:4901ff0dcd133c070a7767473e78cc4d829dd6a8ad245f1f00b4c4c32f67299d",
+        "createdAt": "2026-12-01T12:00:00.000Z"
+      },
+      "attempt": {
+        "id": "c16846bd-bc57-4dce-8c90-b3e427f66177",
+        "startedAt": "2026-12-01T12:00:00.000Z",
+        "finishedAt": "2026-12-01T12:00:00.000Z",
+        "status": "completed",
+        "answer": {
+          "id": "9d8686c9-7684-45be-a8ba-fb4e543f2aab",
+          "text": "The fungus gives the trees a possible route between their roots. The diagram alone can’t tell us what travels along it, or in which direction.",
+          "revision": "sha256:f09ba86c555ffd60c0c20f10646b5d261238104c2cdeba4e1ad1193f41066a35",
+          "createdAt": "2026-12-01T12:00:00.000Z"
+        }
+      }
+    }
+  ],
+  "childFolder": "_Mycorrhizae_childrens"
+}

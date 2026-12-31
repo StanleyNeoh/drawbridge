@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "kind": "image",
+  "storage": "user",
+  "id": "e8421d98-b140-48e6-8d62-12a292ce0581",
+  "relativePath": "Root systems.png",
+  "mediaType": "image/png",
+  "revision": "sha256:3be2b19a0e04dc46760a49a6033ec993f9bd59af86ad92211814552e793ef01e",
+  "available": true,
+  "parent": {
+    "kind": "pdf",
+    "id": "debf9bbd-2e3f-4e60-8df7-c15cf0464ab3"
+  },
+  "childFolder": "_Root systems.png_childrens"
+}

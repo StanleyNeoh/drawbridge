@@ -1,0 +1,19 @@
+.db-loading-indicator {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: db-loading-circle 900ms linear infinite;
+}
+.db-loading-indicator[data-failed] {
+  border-color: currentColor;
+  background: currentColor;
+  animation: none;
+}
+@keyframes db-loading-circle { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .db-loading-indicator { animation: none; }
+}

@@ -1,0 +1,17 @@
+.wb-context-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  min-width: min(150px, calc(100vw - 8px));
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 3px 14px #0003;
+}
+
+.wb-context-menu [role="menuitem"] { overflow-wrap: anywhere; }

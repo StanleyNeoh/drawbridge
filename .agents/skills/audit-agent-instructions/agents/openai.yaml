@@ -1,0 +1,4 @@
+interface:
+  display_name: "Audit Agent Instructions"
+  short_description: "Compare project rules and explicitly named skills"
+  default_prompt: "Use $audit-agent-instructions to trace AGENTS.md and referenced docs, review the contents of explicitly named skills, and suggest how to resolve conflicts and prune repeated guidance."

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "30000000-0000-4000-8000-000000000004",
+  "treeId": "20000000-0000-4000-8000-000000000001",
+  "parent": {
+    "kind": "source",
+    "anchor": {
+      "version": 1,
+      "kind": "markdown-text",
+      "source": {
+        "kind": "markdown",
+        "resourceId": "10000000-0000-4000-8000-000000000001",
+        "relativePath": "readings/growth-strategy.md"
+      },
+      "revision": "sha256:589ad3bc9f866f239a4813407b6311ec1a19279c8a13d488835149e4fd640cc1",
+      "text": {
+        "from": 95,
+        "to": 133,
+        "quote": "An allocation can lose the full stake.",
+        "prefix": "s outcomes.\n\n## Limits\n\n",
+        "suffix": "\n"
+      }
+    }
+  },
+  "turns": [
+    {
+      "question": {
+        "id": "40000000-0000-4000-8000-00000000000b",
+        "text": "What is the worst outcome?",
+        "revision": "sha256:38b4177161e51c077cc57e830f62f91bbbe94b90ab6d593adf0663468f6e2519",
+        "createdAt": "2026-12-02T00:00:00.000Z"
+      },
+      "attempt": {
+        "id": "50000000-0000-4000-8000-000000000006",
+        "startedAt": "2026-12-02T00:00:00.000Z",
+        "finishedAt": "2026-12-02T00:00:00.000Z",
+        "status": "completed",
+        "answer": {
+          "id": "40000000-0000-4000-8000-00000000000c",
+          "text": "An allocation can lose the full stake.",
+          "revision": "sha256:0406d96ce0dbdd0af788ab520db954a1aa3ab22b10ef0073cdc9e6cd2ba360c6",
+          "createdAt": "2026-12-02T00:00:00.000Z"
+        }
+      }
+    }
+  ]
+}

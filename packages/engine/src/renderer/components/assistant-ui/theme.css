@@ -1,0 +1,70 @@
+@layer theme, base, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "tw-shimmer";
+@import "tw-animate-css";
+@source "..";
+
+@theme inline static {
+  --color-background: var(--surface);
+  --color-foreground: var(--ink);
+  --color-muted: var(--canvas);
+  --color-muted-foreground: var(--muted);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--surface);
+  --color-secondary: var(--canvas);
+  --color-secondary-foreground: var(--ink);
+  --color-accent: color-mix(in srgb, var(--ink) 9%, var(--surface));
+  --color-accent-foreground: var(--ink);
+  --color-ring: var(--focus);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-destructive: light-dark(#933c32, #ffc9bd);
+
+  @keyframes collapsible-down {
+    from { height: 0; }
+    to { height: var(--radix-collapsible-content-height, var(--collapsible-panel-height, auto)); }
+  }
+  @keyframes collapsible-up {
+    from { height: var(--radix-collapsible-content-height, var(--collapsible-panel-height, auto)); }
+    to { height: 0; }
+  }
+}
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
+@custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+@layer base {
+  .aui-root :where(button, textarea) {
+    border: 0 solid var(--line);
+    background: transparent;
+  }
+
+  .aui-root button:enabled { cursor: pointer; }
+}
+
+.aui-thread-root {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.aui-thread-root [data-slot="aui_thread-viewport"] {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.aui-thread-root [data-slot="aui_composer-shell"]:focus-within {
+  border-color: var(--focus);
+}
+
+.aui-thread-root .aui-composer-input:focus-visible { outline: 0; }
+
+@container (max-width: 340px) {
+  .aui-thread-root [data-slot="aui_user-message-root"] {
+    grid-template-columns: minmax(24px, 1fr) minmax(0, auto);
+  }
+}
