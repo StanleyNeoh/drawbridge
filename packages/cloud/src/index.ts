@@ -82,8 +82,12 @@ export interface Connection {
   label: string;
   kind: "hosted" | "s3" | "drive";
 }
+export type RemoteLocation = { kind: "remote"; provider: Connection["kind"]; connectionId: string };
+export type WorkspaceLocation = { kind: "local" } | RemoteLocation;
 export interface Project {
   id: string;
+  location: RemoteLocation;
+  // Retained for clients released before workspace locations.
   connection: string;
   title: string;
   revision: number;

@@ -1,7 +1,14 @@
 import { disk, mounted } from "./runtime";
-import { reload } from "./volume";
+import { reload, remotePath } from "./volume";
+import { remoteForest } from "./remote-forest";
 
 export async function acquireForestLock(root: string): Promise<{ close(): void }> {
+  if (remotePath(root)) {
+    // Each remote edit session is isolated. The service checks If-Match on every write.
+    const remote = remoteForest(root);
+    if (!remote) throw new Error("Reopen this remote Forest from Drawbridge Cloud.");
+    return { close: () => remote.close() };
+  }
   if (mounted(root)) {
     await disk("lock", root);
     return { close: () => { void disk("unlock", root).catch(console.error); } };

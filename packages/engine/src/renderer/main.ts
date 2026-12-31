@@ -37,6 +37,7 @@ const example = document.querySelector<HTMLButtonElement>("#example")!;
 const readingGuide = document.querySelector<HTMLButtonElement>("#reading-guide")!;
 interface MountedForest {
   id: string;
+  remote: boolean;
   name: string;
   workbench: ReturnType<typeof mountForestWorkbench>;
 }
@@ -122,7 +123,8 @@ window.addEventListener("beforeunload", event => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) void mountedForest?.workbench.flush().catch(() => notify("Save pending. Check your document.", "error"));
+  // The remote lifecycle flushes the editor first, then saves the remote revision.
+  if (document.hidden && !mountedForest?.remote) void mountedForest?.workbench.flush().catch(() => notify("Save pending. Check your document.", "error"));
 });
 host.onFlush(async retry => {
   let saved = true;
@@ -147,7 +149,7 @@ async function openWorkspace(action: "restore" | "choose" | "example" | "guide")
     resume.textContent = session.name;
     recent.hidden = false;
     workbenchPanel.hidden = false;
-    mountedForest = { id: session.sessionId, name: session.name,
+    mountedForest = { id: session.sessionId, name: session.name, remote: session.location.kind === "remote",
       workbench: mountForestWorkbench(workbenchPanel, session, forestHost(host, session.sessionId), { overview: action === "example" }) };
     views.refresh();
     document.title = session.name + " · Drawbridge";
@@ -169,7 +171,7 @@ function startWorkspace(action: Parameters<typeof openWorkspace>[0]) {
   void opening.finally(() => { if (workspaceOpening === opening) workspaceOpening = undefined; });
   return opening;
 }
-home.addEventListener("click", () => {
+function showHome() {
   const workspace = workbenchPanel.querySelector<HTMLElement>(".db-workbench");
   if (workspace) {
     closeDocumentation(workspace);
@@ -184,6 +186,15 @@ home.addEventListener("click", () => {
   views.refresh();
   document.title = "Drawbridge";
   chooseFolder.focus();
+}
+home.addEventListener("click", showHome);
+window.addEventListener("drawbridge:forest-closed", () => {
+  showHome();
+  mountedForest?.workbench.dispose();
+  mountedForest = undefined;
+  workbenchPanel.replaceChildren();
+  recent.hidden = true;
+  refreshRecent();
 });
 resume.addEventListener("click", () => {
   if (!mountedForest) { startWorkspace("restore"); return; }
@@ -200,9 +211,12 @@ chooseFolder.addEventListener("click", () => startWorkspace("choose"));
 openForest.addEventListener("click", () => startWorkspace("choose"));
 example.addEventListener("click", () => startWorkspace("example"));
 readingGuide.addEventListener("click", () => startWorkspace("guide"));
-void host.recentForest().then(name => {
-  if (name && !mountedForest) { resume.textContent = name; recent.hidden = false; }
-}).catch(() => notify("Could not load the recent forest. Choose a folder to open.", "error"));
+function refreshRecent() {
+  void host.recentForest().then(name => {
+    if (name && !mountedForest) { resume.textContent = name; recent.hidden = false; }
+  }).catch(() => notify("Could not load the recent forest. Choose a folder to open.", "error"));
+}
+refreshRecent();
 
 mountGuidedTutorial({
   async openForest(choice) {

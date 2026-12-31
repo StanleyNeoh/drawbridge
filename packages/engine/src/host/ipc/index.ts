@@ -15,7 +15,7 @@ export function registerForestHandlers(profile: string, ports: WorkspacePorts) {
   let media: ReturnType<typeof registerProviderMediaHandlers>;
   let uploads: ReturnType<typeof registerProviderHandlers>;
   const session = services.createForestSession({ profile, model, history, ForestStore, ConversationJobs, ForestDiscovery, WebResearchJobs, WebResearchRecords,
-    initializeForest: ports.initializeForest,
+    initializeForest: ports.initializeForest, workspaceLocation: ports.workspaceLocation,
     onSwitch: active => { media.cancelSession(active); uploads.releaseSession(active); } });
   const { handle, bound, attributed, verify } = services.registerForestOperations({ ipcMain: registry, trusted, session, inputs: operationInputs });
   registerForestSessionHandlers({ handle, bound, session, dialog, getWindow, profile, packaged: true, beforeSwitch, appRoot: "/samples" });
@@ -37,6 +37,7 @@ export function registerForestHandlers(profile: string, ports: WorkspacePorts) {
   services.registerForestLayoutHandlers({ bound });
   verify();
   return {
+    closeRemote: session.closeRemote,
     hasActiveJobs: () => history.activeCount > 0 || media.activeCount > 0 || session.hasActiveJobs(),
     async cancelAll() {
       media.cancelAll();

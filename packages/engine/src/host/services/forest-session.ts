@@ -36,6 +36,7 @@ export interface ActiveForest extends Pick<OpenForest, "store" | "jobs" | "disco
 interface ForestDependencies {
   acquireLock?: typeof acquireForestLock;
   initializeForest?: WorkspacePorts["initializeForest"];
+  workspaceLocation?: WorkspacePorts["workspaceLocation"];
   profile: string;
   model: Pick<ReturnType<typeof modelSettings>, "provider" | "filesAccount" | "media" | "webResearch">;
   history: Pick<ModelCallHistory, "recover"> & Partial<Pick<ModelCallHistory, "binaryCapture">>;
@@ -50,7 +51,7 @@ interface ForestDependencies {
 export type ForestSessionOwner = ReturnType<typeof createForestSession>;
 
 export function createForestSession({ profile, model, history, ForestStore, ConversationJobs, ForestDiscovery, acquireLock = acquireForestLock,
-  WebResearchJobs, WebResearchRecords, onSwitch, initializeForest = (_root, action) => action() }: ForestDependencies) {
+  WebResearchJobs, WebResearchRecords, onSwitch, workspaceLocation = () => ({ kind: "local" }), initializeForest = (_root, action) => action() }: ForestDependencies) {
   const recentFile = path.join(profile, "recent-forest.json");
   const forests = new Map<string, OpenForest>();
   let active: ActiveForest | undefined;
@@ -67,7 +68,7 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
   async function describe(current: ActiveForest) {
     return {
       ...await current.store.explorerSnapshot(), sessionId: current.sessionId,
-      name: path.basename(current.root) || current.root, directory: current.root,
+      name: path.basename(current.root) || current.root, directory: current.root, location: workspaceLocation(current.root),
     };
   }
 
@@ -101,8 +102,9 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
     // Reuse an open Store and attach its new session without yielding to retirement.
     const entry = forests.get(root) ?? await acquire(root, prepare);
     const layoutKey = createHash("sha256").update(root).digest("hex");
+    const local = workspaceLocation(root).kind === "local";
     const next: ActiveForest = {
-      root, sessionId: randomUUID(), layout: path.join(profile, layoutKey + ".layout.json"), entry,
+      root, sessionId: randomUUID(), layout: path.join(local ? profile : path.dirname(root), layoutKey + ".layout.json"), entry,
       store: entry.store, jobs: entry.jobs, discovery: entry.discovery, webResearchRecords: entry.webResearchRecords,
       webResearchJobs: new WebResearchJobs(entry.webResearchRecords, model.webResearch(root), () => model.filesAccount().revision),
       writingRequests: new Map(), operations: new Set(),
@@ -110,8 +112,11 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
     entry.sessions.add(next);
     try {
       const result = await describe(next);
-      await fs.writeFile(recentFile + ".tmp", JSON.stringify(root), "utf8");
-      await fs.rename(recentFile + ".tmp", recentFile);
+      // Only a device-owned Forest can be restored from a local path.
+      if (local) {
+        await fs.writeFile(recentFile + ".tmp", JSON.stringify(root), "utf8");
+        await fs.rename(recentFile + ".tmp", recentFile);
+      }
       const previous = active;
       active = next;
       if (previous) {
@@ -214,6 +219,15 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
       if (active) return describe(active);
       const folder = await lastFolder();
       return folder ? activate(folder) : null;
+    }),
+    closeRemote: (root: string) => serialize(async () => {
+      if (!active || active.root !== root || workspaceLocation(root).kind !== "remote") {
+        throw new Error("The remote Forest is no longer active.");
+      }
+      const previous = active;
+      active = undefined;
+      history.binaryCapture?.(previous.root, false);
+      await retire(previous);
     }),
     describe, lastFolder, current, assertCurrent, perform,
     isOpen: (root: string) => forests.has(root),

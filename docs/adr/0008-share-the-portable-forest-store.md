@@ -16,6 +16,8 @@ Drawbridge AI is a text Conversation adapter under [ADR 0004](0004-route-provide
 
 ## Save revisions explicitly
 
+[ADR 0010](0010-give-each-forest-one-workspace-location.md) supersedes the linked-copy workflow below.
+
 A signed-in user chooses a storage connection and saves a Cloud Forest. New uploads use immutable object keys. Ownership, revision and hosted quota are checked again when changing the database pointer. A stale update fails, leaving the local Forest available for export or a new copy. Opening a cloud revision creates a new local copy. This avoids merging independently edited graphs and makes offline work predictable. Old objects are queued for deletion. Expired paid access stops hosted writes while preserving download and deletion.
 
 Usage sharing starts disabled. A separate, user-reviewed report can include diagnostic action history. Neither mechanism needs an account.

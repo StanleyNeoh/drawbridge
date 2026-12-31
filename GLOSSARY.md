@@ -1,6 +1,6 @@
 # Drawbridge
 
-Drawbridge organizes source material and the research tied to it in a local workspace.
+Drawbridge organizes source material and the research tied to it in a Forest.
 
 ## Language
 
@@ -17,19 +17,31 @@ A named capability offered by a **Provider** that processes input to produce out
 A named choice of **Provider** and **Model** managed by the operator for use through Drawbridge AI. Several choices can use the same **Provider**.
 
 **Subscription tier**:
-A level of account access that determines the allowed **Drawbridge AI providers**, the default choice, the daily request allowance and the **Hosted workspace** allowance.
+A level of account access that determines the allowed **Drawbridge AI providers**, the default choice, the daily request allowance and the **Hosted storage** allowance.
 
 **Forest**:
-A folder opened in Drawbridge as a portable workspace containing **Forest Nodes** and the relationships between them.
+A portable workspace containing **Forest Nodes** and the relationships between them. Each Forest has a unique identity and exactly one **Workspace location**.
 
-**Cloud Forest**:
-A saved copy of a **Forest** on a storage connection. Each save creates a new revision. Opening a revision creates a local Forest that can be edited offline.
+**Workspace location**:
+Where a Forest lives and where edits are saved. A location is either **Local** or **Remote**. A Remote location identifies one storage connection on Drawbridge Cloud, personal S3 or personal Google Drive. A Forest never spans locations.
+
+**Local Forest**:
+A Forest stored in a folder on disk or in the app's library on this device or browser. It can be edited offline. Signing in does not move or upload it.
+
+**Remote Forest**:
+A Forest stored on one **Storage connection**. Opening it starts a temporary editing session. Saved edits become new revisions of that same Remote Forest. Opening it never adds a Forest to the local library.
+
+**Clone**:
+A one-time copy that creates a Forest with a new identity in the destination location. You can clone a Local Forest to a remote connection or a Remote Forest to this device. The source and clone keep their own edits and revisions. Neither synchronizes with the other.
+
+**Revision**:
+One saved state of a Remote Forest. Saving checks the revision that was opened to prevent overwriting newer work. A revision number does not imply a browsable version history.
 
 **Storage connection**:
-An account's destination for Cloud Forest archives. A user can connect S3-compatible storage or Google Drive. A hosted workspace uses storage provided by the Drawbridge operator. This is separate from the **Provider Store** used for Model attachments.
+An account's remote storage destination. It uses **Hosted storage**, a personal S3-compatible bucket or personal Google Drive. The **Provider Store** handles Model attachments separately.
 
-**Hosted workspace**:
-Storage allocated to an account by subscription or administrator grant. Its quota covers the account's current Cloud Forest archives on the operator's storage connection.
+**Hosted storage**:
+Storage provided by Drawbridge Cloud through a subscription tier or administrator grant. Its quota covers the account's current Remote Forest archives on the operator's storage connection. Personal S3 and Google Drive use their own storage.
 
 **Forest Node**:
 A **Conversation**, **Markdown Document**, **PDF Document**, or **Image** in a **Forest**. Each is either a **Root Node** or a **Branch Node**.

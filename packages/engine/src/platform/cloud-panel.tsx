@@ -3,7 +3,12 @@ import { createRoot } from "react-dom/client";
 import { appOrigin, type Connection, type Profile, type Project, type S3Settings } from "../../../cloud/src/index";
 import { S3Form } from "../../../cloud/src/S3Form";
 import { CloudError, cloudJSON, profile, signIn, signOut } from "./cloud";
-import { cloudLibrary, removeCloudCopy, restore, size, upload, type CloudLibrary } from "./cloud-library";
+import { cloneToLocal, cloneToRemote, cloudLibrary, createRemote, openRemote, removeRemote, type CloudLibrary } from "./cloud-library";
+import { remoteForest, onRemoteChange, size } from "./remote-forest";
+import { storageLabel } from "../shared/workspace-location";
+import { activeRoot } from "./library";
+import { closeRemoteForest } from "./client";
+import { save } from "../host/ipc/workspace-flush";
 import { element, sheet } from "./dialogs";
 import { native } from "./runtime";
 import { record } from "./diagnostics";
@@ -46,6 +51,10 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
   const [adding, toggle] = useState(false);
   const [activeAI, setAI] = useState(false);
   const [target, choose] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [, rerender] = useState(0);
+  useEffect(() => onRemoteChange(() => rerender(n => n + 1)), []);
+  const remote = remoteForest(activeRoot());
   const last = useRef(0);
   const status = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -72,7 +81,7 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
     setLibrary(value);
     setAI((await window.drawbridge.getModel()).model === "drawbridge-cloud");
     choose(old => value.connections.some(c => c.id === old) ? old :
-      value.current?.project?.connection ?? value.connections.find(c => c.kind !== "hosted" || value.profile.hosted.entitled)?.id ?? "");
+      remote?.project.connection ?? value.connections.find(c => c.kind !== "hosted" || value.profile.hosted.entitled)?.id ?? "");
   }
   useEffect(() => {
     void run("Checking account…", async () => {
@@ -90,6 +99,7 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
   }
   function logout() {
     void run("Signing out…", async () => {
+      if (remote && !await closeRemoteForest(remote.root)) return;
       if ((await window.drawbridge.getModel()).model === "drawbridge-cloud") await selectAI(false);
       await signOut();
       setLibrary(undefined);
@@ -121,26 +131,44 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
     });
   }
 
-  function save(connection: Connection, updating: boolean) {
-    void run("Saving Forest…", async () => {
-      const saved = await upload(library!, connection, updating);
-      if (saved) {
+  function cloneRemote(connection: Connection) {
+    void run("Cloning to remote storage…", async () => {
+      const project = await cloneToRemote(library!, connection);
+      if (project) {
         await update();
-        inform("Saved revision " + saved.revision + " of “" + saved.title + "”.");
+        inform("Cloned “" + project.title + "” to " + storageLabel(connection) + ". The local Forest stays open.");
       }
     }, true);
   }
-  function open(project: Project) {
-    void run("Downloading a local copy…", async () => {
-      await restore(library!.profile, project);
-      dismiss();
+  function cloneLocal(project: Project) {
+    void run("Cloning to this device…", async () => {
+      const name = await cloneToLocal(remote?.project.id === project.id ? remote.profile : library!.profile, project);
+      inform("Cloned “" + name + "” to this device. Choose Open forest to edit the independent local Forest.");
     }, true);
+  }
+  function open(project: Project) {
+    void run("Opening remote Forest…", async () => {
+      if (await openRemote(library!, project)) dismiss();
+    }, true);
+  }
+  function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const title = String(new FormData(event.currentTarget).get("title"));
+    void run("Creating remote Forest…", async () => {
+      if (await createRemote(library!.profile, destination!, title)) dismiss();
+      else await update();
+    }, true);
+  }
+  function closeRemote() {
+    void run("Closing remote Forest…", async () => {
+      if (remote && await closeRemoteForest(remote.root)) dismiss();
+    });
   }
   const { current, profile: user, connections = [], projects = [] } = library ?? {};
   const writable = connections.filter(c => c.kind !== "hosted" || user?.hosted.entitled);
   const destination = writable.find(c => c.id === target) ?? writable[0];
-  const bound = writable.find(c => c.id === current?.project?.connection);
-  const conflict = current?.project && current.revision !== current.project.revision;
+  const latest = projects.find(p => p.id === remote?.project.id);
+  const conflict = remote && latest && latest.revision > remote.project.revision;
   const refresh = () => void run("Refreshing…", () => update());
 
   return <>
@@ -151,12 +179,82 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
         {" · "}Refresh here when finished.</p>}
     </div>
     <fieldset disabled={!!busy} className="db-cloud-content">
+      {remote && <section className="db-save">
+        <h3>{remote.project.title}</h3>
+        <p>Remote · {storageLabel(remote.connection)} · Revision {remote.project.revision} · {remote.status}</p>
+        {conflict && <p role="alert">A newer revision is available. Clone your edits to this device before reopening.</p>}
+        {remote.error && <p role="alert" className="db-alert">{remote.error}</p>}
+        <div className="db-row">
+          {!conflict && <button className="primary" disabled={remote.saving} onClick={() => void run("Saving remote Forest…", async () => {
+            if (!await save()) throw new Error("Finish saving the current document first.");
+            await remote.flush();
+            inform("Saved revision " + remote.project.revision + ".");
+          }, true)}>{remote.error ? "Retry save" : "Save now"}</button>}
+          {conflict && <button onClick={() => open(latest)}>Open latest revision</button>}
+          <button onClick={() => cloneLocal(remote.project)}>Clone to local</button>
+          <button onClick={closeRemote}>Close remote Forest</button>
+        </div>
+      </section>}
       {!user && !busy && <Credentials onSubmit={(action, email, password) =>
         void run(action === "login" ? "Signing in…" : "Creating account…", async () => update(await signIn(action, email, password)))} />}
       {user && <>
         <section className="db-row">
           <strong className="db-flex">{user.account.email}{user.account.tier && " · " + user.account.tier}</strong>
           <button onClick={refresh}>Refresh</button><button onClick={logout}>Sign out</button>
+        </section>
+        <section>
+          <h3>Remote Forests</h3>
+          <p>Edits save to the remote location. Cloning creates an independent Forest with no further connection to the original.</p>
+          {destination && <div className="db-save">
+            <label>{remote ? "Location for new Forests" : "Remote location"}
+              <select value={destination.id} onChange={e => choose(e.currentTarget.value)}>
+                {writable.map(c => <option key={c.id} value={c.id}>{storageLabel(c)}</option>)}
+              </select>
+            </label>
+            {current?.location.kind === "local" && <div className="db-row">
+              <div className="db-flex"><strong>{current.title}</strong><small>Local · On this device</small></div>
+              <button onClick={() => cloneRemote(destination)}>Clone to remote</button>
+            </div>}
+            {creating ? <form onSubmit={create}>
+              <label>Remote Forest name<input name="title" maxLength={160} required autoFocus /></label>
+              <div className="db-row">
+                <button type="submit" className="primary">Create remote Forest</button>
+                <button type="button" onClick={() => setCreating(false)}>Cancel</button>
+              </div>
+            </form> : <div className="db-row"><button className="primary" onClick={() => setCreating(true)}>New remote Forest</button></div>}
+          </div>}
+          {!destination && <p>Connect storage below to create a remote Forest or clone a local one.</p>}
+          {!projects.length && <p>No remote Forests yet.</p>}
+          {projects.filter(p => p.id !== remote?.project.id).map(p => {
+            const connection = connections.find(c => c.id === p.connection)!;
+            return <div key={p.id} className="db-row db-forest-row">
+              <div className="db-flex"><strong>{p.title}</strong>
+                <small>{storageLabel(connection)} · Revision {p.revision} · {size(p.bytes)}</small>
+                <small>{new Date(p.updatedAt).toLocaleString()}</small>
+              </div>
+              {writable.includes(connection) && <button onClick={() => open(p)}>Open remote</button>}
+              <button onClick={() => cloneLocal(p)}>Clone to local</button>
+              <button aria-label={"Delete remote Forest " + p.title} onClick={() => void run("Deleting…", async () => {
+                await removeRemote(user, p); await update();
+              })}>Delete</button>
+            </div>;
+          })}
+        </section>
+        <section>
+          <h3>Connected storage</h3>
+          <p>Use your own storage for free. Each upload can be up to {size(user.uploadLimit)}.</p>
+          {connections.filter(c => c.kind !== "hosted").map(c => <div key={c.id} className="db-row db-forest-row">
+            <span className="db-flex">{storageLabel(c)}</span>
+            <button title="Remove remote Forests before disconnecting." disabled={projects.some(p => p.connection === c.id)}
+              onClick={() => void run("Disconnecting…", async () => {
+                await cloudJSON("connections/" + c.id, "DELETE"); await update();
+              })}>Disconnect</button>
+          </div>)}
+          <div className="db-row">
+            <button onClick={() => toggle(!adding)}>{adding ? "Cancel" : "Connect S3"}</button>
+            {user.drive && <button onClick={() => visit("drive")}>Connect Google Drive</button>}
+          </div>
+          {adding && <S3Form endpoints={user.s3Endpoints} busy={!!busy} save={addS3} />}
         </section>
         <section>
           <h3>Drawbridge AI</h3>
@@ -183,12 +281,12 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
           </> : <p>Drawbridge AI is unavailable for this account.</p>}
         </section>
         {user.hosted.available && <section>
-          <h3>Hosted workspace</h3>
+          <h3>Hosted storage</h3>
           <p>{size(user.account.usedBytes)} used · {size(user.hosted.quotaBytes)} plan
             {user.account.subscription && " · " + user.account.subscription}
             {user.account.hostedGrant && " · Granted by administrator"}</p>
           {user.hosted.entitled && <progress aria-label="Hosted storage used" value={user.account.usedBytes} max={user.hosted.quotaBytes} />}
-          {!user.hosted.entitled && <p>A subscription or administrator grant enables saves. You can still open and delete existing copies.</p>}
+          {!user.hosted.entitled && <p>A subscription or administrator grant enables saves. You can still clone existing Forests to this device or delete them.</p>}
         </section>}
         {(user.checkout || user.portal || !!user.offers?.length) && <section>
           <h3>Subscription</h3>
@@ -201,52 +299,6 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
             {user.portal && <button onClick={() => visit("portal")}>Manage billing</button>}
           </div>
         </section>}
-        <section>
-          <h3>Cloud Forests</h3>
-          <p>Save a revision after editing. Opening a cloud revision creates a separate local copy. Changes stay local until you save again.</p>
-          {current && <div className="db-save">
-            <strong>{current.title}</strong>
-            {current.project && <p>Linked to revision {current.revision} of “{current.project.title}”.</p>}
-            {conflict && <p role="alert">A newer revision is available. Open it below or save a new copy.</p>}
-            {bound && !conflict && <button className="primary" onClick={() => save(bound, true)}>Update cloud copy</button>}
-            {destination && <div className="db-row">
-              <select aria-label="Storage destination" className="db-flex" value={destination.id} onChange={e => choose(e.currentTarget.value)}>
-                {writable.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
-              </select>
-              <button className={bound && !conflict ? "" : "primary"} onClick={() => save(destination, false)}>
-                {current.project ? "Save a new copy" : "Save cloud copy"}
-              </button>
-            </div>}
-            {!destination && <p>Connect storage below to save this Forest.</p>}
-          </div>}
-          {!projects.length && <p>No saved cloud Forests yet.</p>}
-          {projects.map(p => <div key={p.id} className="db-row db-forest-row">
-            <div className="db-flex"><strong>{p.title}</strong>
-              <small>{connections.find(c => c.id === p.connection)?.label} · Revision {p.revision} · {size(p.bytes)}</small>
-              <small>{new Date(p.updatedAt).toLocaleString()}</small>
-            </div>
-            <button onClick={() => open(p)}>Open copy</button>
-            <button aria-label={"Delete cloud copy of " + p.title} onClick={() => void run("Deleting…", async () => {
-              await removeCloudCopy(p); await update();
-            })}>Delete</button>
-          </div>)}
-        </section>
-        <section>
-          <h3>Connected storage</h3>
-          <p>Use your own storage for free. Each upload can be up to {size(user.uploadLimit)}.</p>
-          {connections.filter(c => c.kind !== "hosted").map(c => <div key={c.id} className="db-row db-forest-row">
-            <span className="db-flex">{c.label}</span>
-            <button title="Remove cloud copies before disconnecting." disabled={projects.some(p => p.connection === c.id)}
-              onClick={() => void run("Disconnecting…", async () => {
-                await cloudJSON("connections/" + c.id, "DELETE"); await update();
-              })}>Disconnect</button>
-          </div>)}
-          <div className="db-row">
-            <button onClick={() => toggle(!adding)}>{adding ? "Cancel" : "Connect S3"}</button>
-            {user.drive && <button onClick={() => visit("drive")}>Connect Google Drive</button>}
-          </div>
-          {adding && <S3Form endpoints={user.s3Endpoints} busy={!!busy} save={addS3} />}
-        </section>
       </>}
     </fieldset>
   </>;
@@ -263,6 +315,21 @@ function show(reason?: string) {
   modal.showModal();
 }
 export function installCloud() {
+  const badge = document.getElementById("workspace-location")!;
+  const render = () => {
+    const root = activeRoot();
+    const remote = remoteForest(root);
+    badge.hidden = !root;
+    badge.textContent = !root ? "" : remote ? remote.label + " · " + remote.status : "Local";
+    badge.dataset.location = remote ? "remote" : "local";
+    badge.toggleAttribute("data-error", !!remote?.error);
+    badge.title = remote?.error || (remote ? "Remote · " + storageLabel(remote.connection) : "Local · On this device");
+  };
+  onRemoteChange(render);
+  window.addEventListener("drawbridge:forest-opened", render);
+  window.addEventListener("drawbridge:forest-closed", render);
+  render();
+  badge.onclick = () => show();
   document.getElementById("cloud")!.onclick = () => show();
   window.addEventListener("drawbridge:cloud", () => show());
   const url = new URL(location.href);

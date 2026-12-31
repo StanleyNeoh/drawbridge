@@ -13,18 +13,43 @@ let storage: Pick<ForestStorage, "load" | "exportFile">;
 let currentRoot: string | undefined;
 
 export function activeRoot() { return currentRoot; }
-export function activateRoot(path: string) {
+export function activateRoot(path?: string) {
   currentRoot = path;
   const button = document.querySelector<HTMLButtonElement>("#export-forest");
-  if (button) button.hidden = false;
-  window.dispatchEvent(new CustomEvent("drawbridge:forest-opened"));
+  if (button) button.hidden = !path;
+  window.dispatchEvent(new Event(path ? "drawbridge:forest-opened" : "drawbridge:forest-closed"));
 }
 
-export async function createLibrary(title: string, files: Tree) {
+export function forestName(title: string) {
   const name = title.trim();
   if (!name || name.length > 160 || /[\\/:<>"|?*\x00-\x1f]/.test(name) || name === "." || name === "..") {
     throw new Error("Enter a Forest name without slashes or reserved characters.");
   }
+  return name;
+}
+
+// Different IDs protect the data. Distinct names also let people tell their
+// clones apart in the destination's Forest picker.
+export function cloneName(title: string, names: string[]) {
+  const key = (name: string) => name.normalize("NFC").toLowerCase();
+  const used = new Set(names.map(key));
+  let candidate = title;
+  for (let n = 2; used.has(key(candidate)); n++) {
+    const suffix = " (" + n + ")";
+    const stem = title.slice(0, 160 - suffix.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+    candidate = stem + suffix;
+  }
+  return candidate;
+}
+
+export async function createLocalClone(title: string, files: Tree) {
+  const name = cloneName(title, (await listLibraries()).map(path => basename(path)));
+  await createLibrary(name, files);
+  return name;
+}
+
+async function createLibrary(title: string, files: Tree) {
+  const name = forestName(title);
   const parent = "/libraries/" + crypto.randomUUID();
   await mkdir(parent);
   const root = parent + "/" + name;
@@ -85,7 +110,7 @@ export async function ensureSample(sample?: "reading-research") {
   await install(root, await unpackLibrary(await response.blob()));
 }
 
-export async function forestArchive(root: string, options: { cloud?: boolean } = {}) {
+export async function forestFiles(root: string, options: { cloud?: boolean } = {}) {
   if (!await save()) throw new Error("Save changes before exporting the Forest.");
   const excluded = (path: string) => options.cloud && /^\.meta\/provider-traffic(\/|$)/i.test(path);
   if (mounted(root)) {
@@ -110,15 +135,15 @@ export async function forestArchive(root: string, options: { cloud?: boolean } =
       }
     }
     await visit("");
-    return packLibrary(files);
+    return files;
   }
   const files = await snapshot(root);
   if (options.cloud) for (const name of files.keys()) if (excluded(name)) files.delete(name);
-  return packLibrary(files);
+  return files;
 }
 
 export async function exportLibrary(root: string) {
-  const blob = await forestArchive(root);
+  const blob = await packLibrary(await forestFiles(root));
   await storage.exportFile(new Uint8Array(await blob.arrayBuffer()), basename(root) + ".zip");
 }
 
@@ -154,9 +179,20 @@ async function listLibraries() {
 }
 
 let requestedRoot: string | undefined;
+let opening: ReturnType<typeof Promise.withResolvers<boolean>> | undefined;
 export function openLibrary(root: string) {
+  const button = document.querySelector<HTMLButtonElement>("#choose-folder");
+  if (opening || !button || button.disabled) throw new Error("Wait for the current Forest to finish opening.");
   requestedRoot = root;
-  document.querySelector<HTMLButtonElement>("#choose-folder")?.click();
+  const request = opening = Promise.withResolvers<boolean>();
+  button.click();
+  return request.promise;
+}
+
+export function finishOpening(opened: boolean) {
+  opening?.resolve(opened);
+  opening = undefined;
+  requestedRoot = undefined;
 }
 
 export async function chooseLibrary() {
@@ -193,7 +229,14 @@ export async function chooseLibrary() {
   if (desktop) action("Open folder on disk", openFolder).className = "primary";
   action("Import Forest ZIP", importZip);
   action("Import folder copy", importFolder);
-  modal.append(element("p", "Imports stay on this device. Use ZIP to include hidden .meta files with conversations, notes and links."));
+  const openRemote = element("button", "Open remote Forests");
+  openRemote.onclick = () => {
+    if (busy) return;
+    modal.close();
+    window.dispatchEvent(new Event("drawbridge:cloud"));
+  };
+  actions.append(openRemote);
+  modal.append(element("p", "New and imported Forests stay on this device. Use ZIP to include hidden .meta files with conversations, notes and links."));
   const create = element("form");
   const input = element("input");
   input.placeholder = "New Forest name";
@@ -207,7 +250,7 @@ export async function chooseLibrary() {
   const list = element("section", "", "db-library-list");
   const roots = await listLibraries();
   if (roots.length) {
-    modal.append(element("h3", "On this device"), list);
+    modal.append(element("h3", "Local Forests on this device"), list);
     for (const path of roots) {
       const button = action(basename(path), async () => {
         if (path !== currentRoot) await reload(path);

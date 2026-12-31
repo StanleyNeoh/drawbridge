@@ -60,13 +60,20 @@ To extract a section, place the cursor at its end in Edit mode, choose **Edit wi
 
 ## Drawbridge Cloud
 
-Use the cloud button in the title bar or **Settings → Cloud & privacy → Open Drawbridge Cloud**. Sign in or create an account. You can close this panel and keep working locally at any time.
+Use the cloud button in the title bar or **Settings → Cloud & privacy → Open Drawbridge Cloud**. Sign in or create an account. Signing in leaves your current Forest in its existing location.
 
 - Choose **Use Drawbridge AI** for hosted text Conversations without a personal API key. The Cloud panel shows the current Provider, Model and daily allowance. Drawbridge sends your question, branch history and permitted text evidence through its server to the Provider chosen by the operator. **Switch to Local mock** returns to offline answers.
 - Use **Connect S3** for a private bucket or an approved compatible service. Use **Connect Google Drive** to authorize the files Drawbridge creates. On a native device, finish the Drive connection in a browser with the same Drawbridge account, then refresh Cloud.
-- If available, **Subscribe with Stripe** enables a hosted workspace. **Manage billing** opens the billing portal. You can still download and delete existing copies after your subscription ends.
-- Open a Forest, choose a storage destination, then **Save cloud copy**. Check the entire folder before confirming. Uploads go through Drawbridge and include hidden files, Conversations, attachments saved in the Forest and research records. The local Provider traffic directory is excluded. Local ZIP exports include it.
-- On another device, sign in and choose **Open copy**. This creates a new local Forest. Changes stay local until you choose **Update cloud copy**. If someone has saved a newer revision, open it or **Save a new copy**. Keep backups for older versions. Deleting a cloud copy leaves your local copies intact.
+- A subscription or administrator grant can enable Drawbridge Cloud storage. **Manage billing** opens the billing portal. You can still clone existing hosted Forests to your device or delete them after your subscription ends.
+
+### Workspace location
+
+A Forest has one [workspace location](../../GLOSSARY.md). The title bar shows **Local** for a Forest on this device, or the storage provider and save status for a Remote Forest.
+
+- To work across devices, choose **New remote Forest** on Drawbridge Cloud, personal S3 or Google Drive. On another device, choose **Open remote**. Each session edits that same Forest in memory. Edits save automatically to the selected location. Choose **Save now** to finish a save immediately and check for **Saved** before leaving.
+- To start from a Local Forest, choose **Clone to remote**. Review the entire folder first. Remote saves send a complete archive through Drawbridge, including hidden files, Conversations, attachments in the Forest and research records. The Provider traffic directory is excluded. Local ZIP exports include it.
+- For independent offline work, choose **Clone to local** and open the new Forest from **Local Forests on this device**. Cloning in either direction gives the new Forest its own identity. The source stays open. Changes never sync between them. Previously downloaded copies stay local.
+- If a save fails, keep the Forest open and choose **Retry save** or **Clone to local** to keep your work. If another session has saved a newer revision, rescue your edits with **Clone to local** before opening the latest revision. Deleting a remote Forest leaves its clones intact.
 
 ## Privacy and diagnostics
 

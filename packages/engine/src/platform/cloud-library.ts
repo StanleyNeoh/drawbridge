@@ -1,79 +1,114 @@
 import { basename } from "node:path";
 import type { Connection, Library, Profile, Project } from "../../../cloud/src/index";
-import { unpackLibrary } from "./archives";
+import { defaultSettings } from "../store/records";
+import { storageVersion } from "../store/resource-metadata";
+import { storageLabel } from "../shared/workspace-location";
+import { unpackLibrary, type Tree } from "./archives";
 import { checked, cloudJSON, cloudRequest } from "./cloud";
-import { database } from "./database";
 import { messageBox } from "./dialogs";
-import { activeRoot, createLibrary, forestArchive, openLibrary } from "./library";
+import { activeRoot, cloneName, createLocalClone, forestFiles, forestName, openLibrary } from "./library";
+import { located, match, remoteForest, RemoteForest, workspaceLocation, writeRemote } from "./remote-forest";
 
-interface Binding { id: string; revision: number }
-const bindingKey = (owner: string, root: string) => "cloud:" + owner + ":" + root;
-const match = (revision: number) => ({ "If-Match": '"' + revision + '"' });
-
-export function size(bytes: number) {
-  if (bytes < 1024) return bytes + " B";
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KiB";
-  return (bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " MiB";
-}
 export async function cloudLibrary(profile: Profile) {
+  const { projects, connections } = await cloudJSON<Library>("library");
   const root = activeRoot();
-  const library = await cloudJSON<Library>("library");
-  const binding = root && await (await database()).get("settings", bindingKey(profile.account.id, root)) as Binding | undefined;
-  const project = binding ? library.projects.find(p => p.id === binding.id) : undefined;
-  const current = root ? { root, title: basename(root), project, revision: binding ? binding.revision : undefined } : undefined;
-  return { ...library, current, profile };
+  const remote = remoteForest(root);
+  if (remote && remote.profile.account.id !== profile.account.id) {
+    throw new Error("This Forest belongs to another account. Close it before changing accounts.");
+  }
+  return {
+    profile, connections, projects: projects.map(project => located(project, connections.find(c => c.id === project.connection))),
+    current: root ? { root, title: basename(root), location: workspaceLocation(root) } : undefined,
+  };
 }
 export type CloudLibrary = Awaited<ReturnType<typeof cloudLibrary>>;
 
-async function bind(owner: string, root: string, project: Project) {
-  await (await database()).put("settings", { id: project.id, revision: project.revision }, bindingKey(owner, root));
+const manifest = ".meta/forest.json";
+const json = (value: unknown) => new Blob([JSON.stringify(value, null, 2)]);
+
+// A Forest ID identifies a workspace. Node IDs and relative paths identify
+// content inside it and must survive a clone so that references still resolve.
+export async function cloneFiles(source: Tree): Promise<Tree> {
+  const files = new Map(source);
+  const original = files.get(manifest);
+  if (!original) throw new Error("This Forest is missing its manifest.");
+  if (files.has(".meta/write-forest.pending.json")) throw new Error("Finish saving this Forest before cloning it.");
+  const data = JSON.parse(await original.text());
+  if (typeof data?.id !== "string") throw new Error("This Forest has an invalid manifest.");
+  const copy = json({ ...data, id: crypto.randomUUID() });
+  files.set(manifest, copy);
+  files.set(".meta/forest.bak", copy);
+  return files;
 }
 
-export async function upload(library: CloudLibrary, target: Connection, update: boolean) {
+async function download(profile: Profile, project: Project) {
+  const response = await checked(await cloudRequest("projects/" + project.id, {
+    headers: match(profile.account.id, project.revision),
+  }));
+  const files = await unpackLibrary(await response.blob());
+  if (!files.get(manifest)) throw new Error("This remote Forest is missing its manifest.");
+  return files;
+}
+
+export async function cloneToRemote(library: CloudLibrary, target: Connection) {
   const { current, profile } = library;
-  if (!current || current.root !== activeRoot()) throw new Error("Refresh Cloud to save the active Forest.");
-  const { root, title, revision } = current;
-  const previous = update ? current.project : undefined;
-  if (update && (!previous || revision !== previous.revision)) throw new Error("Open the latest revision or save a new copy.");
-  const action = previous ? "Update cloud copy" : "Save cloud copy";
+  if (!current || current.root !== activeRoot() || current.location.kind !== "local") {
+    throw new Error("Open a local Forest to clone it to remote storage.");
+  }
+  const { root, title } = current;
+  const name = cloneName(title, library.projects.filter(p => p.connection === target.id).map(p => p.title));
   const { response } = await messageBox({
-    title: action, message: "Upload “" + title + "” to " + target.label + "?",
-    detail: "Drawbridge will send all files in this Forest, including hidden files, notes, Conversations and research metadata, through its server. The local Provider traffic folder stays on this device." +
-      (previous ? "\nThis replaces cloud revision " + revision + "." : ""),
-    buttons: [action, "Cancel"], cancelId: 1, defaultId: 1,
+    title: "Clone to remote", message: "Clone “" + title + "” to " + storageLabel(target) + "?",
+    detail: "The new Forest “" + name + "” will be independent. Changes to either Forest stay separate. Drawbridge sends the entire folder, including hidden files and research records, through its server. Provider traffic stays on this device.",
+    buttons: ["Clone to remote", "Cancel"], cancelId: 1, defaultId: 1,
   });
   if (response !== 0) return;
   if (root !== activeRoot()) throw new Error("The active Forest changed. Refresh and try again.");
-  const data = await forestArchive(root, { cloud: true });
-  if (data.size > profile.uploadLimit) throw new Error("This Forest exceeds the " + size(profile.uploadLimit) + " upload limit.");
-  const path = previous ? "projects/" + previous.id :
-    "connections/" + target.id + "/projects?title=" + encodeURIComponent(title);
-  const result = await checked(await cloudRequest(path, {
-    method: previous ? "PUT" : "POST",
-    headers: { "Content-Type": "application/zip", ...(previous && match(previous.revision)), "X-Drawbridge-Account": profile.account.id },
-    body: data,
-  }));
-  const project = await result.json() as Project;
-  await bind(profile.account.id, root, project);
-  return project;
+  const files = await cloneFiles(await forestFiles(root, { cloud: true }));
+  return writeRemote(profile, target, name, files);
 }
 
-export async function restore(profile: Profile, project: Project) {
-  const response = await checked(await cloudRequest("projects/" + project.id, {
-    headers: { ...match(project.revision), "X-Drawbridge-Account": profile.account.id },
-  }));
-  const files = await unpackLibrary(await response.blob());
-  if (!files.has(".meta/forest.json")) throw new Error("The cloud copy is missing Forest metadata.");
-  const root = await createLibrary(project.title, files);
-  await bind(profile.account.id, root, project);
-  openLibrary(root);
+export async function cloneToLocal(profile: Profile, project: Project) {
+  const remote = remoteForest(activeRoot());
+  const source = remote?.project.id === project.id && remote.profile.account.id === profile.account.id
+    ? await forestFiles(remote.root, { cloud: true }) : await download(profile, project);
+  return createLocalClone(project.title, await cloneFiles(source));
 }
 
-export async function removeCloudCopy(project: Project) {
+async function edit(profile: Profile, target: Connection, project: Project, files: Tree) {
+  forestName(project.title);
+  const remote = new RemoteForest(profile, target, project, files);
+  try {
+    if (await openLibrary(remote.root)) return true;
+    remote.close();
+    return false;
+  } catch (error) {
+    remote.close();
+    throw error;
+  }
+}
+
+export async function openRemote(library: CloudLibrary, project: Project) {
+  const target = library.connections.find(c => c.id === project.connection);
+  if (!target) throw new Error("Refresh Drawbridge Cloud to find this storage connection.");
+  return edit(library.profile, target, project, await download(library.profile, project));
+}
+
+export async function createRemote(profile: Profile, target: Connection, name: string) {
+  const title = forestName(name);
+  const files: Tree = new Map([[manifest, json({
+    version: storageVersion, id: crypto.randomUUID(), settings: defaultSettings(), resources: [], trees: [], children: [],
+  })]]);
+  const project = await writeRemote(profile, target, title, files);
+  return edit(profile, target, project, files);
+}
+
+export async function removeRemote(profile: Profile, project: Project) {
+  if (remoteForest(activeRoot())?.project.id === project.id) throw new Error("Close the Forest before deleting it.");
   const answer = await messageBox({
-    title: "Delete cloud copy", message: "Permanently delete “" + project.title + "” from cloud storage?",
-    detail: "Local copies will remain on your devices.", buttons: ["Delete cloud copy", "Cancel"], defaultId: 1, cancelId: 1,
+    title: "Delete remote Forest", message: "Permanently delete “" + project.title + "” from remote storage?",
+    detail: "Independent clones will remain available.", buttons: ["Delete remote Forest", "Cancel"], defaultId: 1, cancelId: 1,
   });
   if (answer.response !== 0) return;
-  await checked(await cloudRequest("projects/" + project.id, { method: "DELETE", headers: match(project.revision) }));
+  await checked(await cloudRequest("projects/" + project.id, { method: "DELETE", headers: match(profile.account.id, project.revision) }));
 }
