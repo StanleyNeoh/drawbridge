@@ -17,8 +17,11 @@ COPY LICENSE tsconfig.json ./
 COPY scripts ./scripts
 COPY packages ./packages
 COPY apps/app ./apps/app
-RUN bun run build:app
+RUN bun build scripts/nginx.ts --target=browser --outfile=/origins.js
+RUN PUBLIC_APP_URL=https://app.drawbridge.invalid PUBLIC_CLOUD_URL=https://cloud.drawbridge.invalid bun run build:app
 
 FROM nginx:alpine AS production
+COPY --from=build /origins.js /opt/origins.js
 COPY --from=build /app/apps/app/out /usr/share/nginx/html
+COPY --chmod=755 scripts/origins.sh /docker-entrypoint.d/40-drawbridge.sh
 EXPOSE 80

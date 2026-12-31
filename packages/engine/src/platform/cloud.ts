@@ -1,4 +1,5 @@
 import { cloudOrigin, type Profile } from "../../../cloud/src/index";
+import { defaultCloudOrigin } from "../../../cloud/src/origins";
 import { native } from "./runtime";
 import { database } from "./database";
 import { wrappingKey } from "./vault";
@@ -7,7 +8,8 @@ export class CloudError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
-const sessionKey = "drawbridge-cloud-session";
+// Preserve existing official sessions without forwarding them to another deployment.
+const sessionKey = "drawbridge-cloud-session" + (cloudOrigin === defaultCloudOrigin ? "" : ":" + cloudOrigin);
 const binding = new TextEncoder().encode(sessionKey);
 let token: string | null | undefined;
 let account: string | undefined;
@@ -35,10 +37,8 @@ async function session() {
 }
 
 export async function cloudRequest(path: string, init: RequestInit = {}, anonymous = false) {
-  const origin = !native && typeof location !== "undefined" && location.protocol === "http:" &&
-    ["localhost", "127.0.0.1"].includes(location.hostname) ? "http://" + location.hostname + ":3001" : cloudOrigin;
-  const url = new URL("/api/" + path, origin);
-  if (url.origin !== origin || !url.pathname.startsWith("/api/")) throw new Error("Invalid cloud destination.");
+  const url = new URL("/api/" + path, cloudOrigin);
+  if (url.origin !== cloudOrigin || !url.pathname.startsWith("/api/")) throw new Error("Invalid cloud destination.");
   const headers = new Headers(init.headers);
   headers.set("X-Drawbridge-Client", native ? "native" : "web");
   headers.delete("Authorization");

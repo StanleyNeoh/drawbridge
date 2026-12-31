@@ -1,7 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { clientOrigins, cloudCapability } from "../packages/cloud/src/origins";
 import { cloudRequest } from "../packages/engine/src/platform/cloud";
 import { providerTransport } from "../packages/engine/src/platform/transport";
+
+test("explicit origins override loopback and scope native HTTP to the configured API", () => {
+  assert.deepEqual(clientOrigins({}, "127.0.0.1"), {
+    appOrigin: "http://127.0.0.1:3000", cloudOrigin: "http://127.0.0.1:3001",
+  });
+  const origins = clientOrigins({
+    PUBLIC_APP_URL: "HTTPS://APP.EXAMPLE.ORG:443/", PUBLIC_CLOUD_URL: "https://cloud.example.org:8443/",
+  }, "localhost");
+  assert.deepEqual(origins, { appOrigin: "https://app.example.org", cloudOrigin: "https://cloud.example.org:8443" });
+  assert.equal(clientOrigins({ PUBLIC_CLOUD_URL: "http://[::1]:3001" }).cloudOrigin, "http://[::1]:3001");
+  assert.deepEqual(cloudCapability(origins.cloudOrigin).permissions, [
+    { identifier: "http:default", allow: [{ url: "https://cloud.example.org:8443/api/*" }] },
+  ]);
+});
+
+test("origin validation rejects unsafe destinations without echoing credentials", () => {
+  for (const value of ["https://*.example.org", "http://example.org", "https://example.org:65536",
+    "https://example.org:0", "https://bad.org/a/..", "https:app.example.com", "https://bad..example.org",
+    "https://user:private@example.org", "https://example.org/api", "https://example.org?private", "https://example.org/#private"]) {
+    for (const setting of ["PUBLIC_APP_URL", "PUBLIC_CLOUD_URL"]) {
+      assert.throws(() => clientOrigins({ [setting]: value }), (error: Error) =>
+        error.message.includes(setting) && !error.message.includes("private"));
+    }
+  }
+});
 
 test("personal keys stay with their Provider while hosted chat and anonymous telemetry use Cloud", async () => {
   const original = globalThis.fetch;

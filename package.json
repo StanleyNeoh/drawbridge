@@ -13,12 +13,12 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "bun run --cwd apps/app dev",
-    "tauri": "bun run --cwd apps/native tauri",
+    "dev": "bun run --cwd apps/app --env-file=../../.env --env-file=../../.env.local dev",
+    "tauri": "bun run --cwd apps/native --env-file=../../.env --env-file=../../.env.local tauri",
     "check": "bun --bun tsc --noEmit && bun --bun tsc --noEmit -p packages/engine",
     "build": "bun run build:app && bun run build:native",
-    "build:app": "bun run --cwd apps/app build",
-    "build:native": "bun run --cwd apps/native build",
+    "build:app": "bun run --cwd apps/app --env-file=../../.env --env-file=../../.env.local build",
+    "build:native": "bun run --cwd apps/native --env-file=../../.env --env-file=../../.env.local build",
     "test": "bun test ./tests",
     "test:ui": "playwright test",
     "test:engine": "bun run --cwd packages/engine test:engine"

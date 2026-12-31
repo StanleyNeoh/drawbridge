@@ -29,6 +29,24 @@ const test = base.extend({
 });
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+test("the Workbench contacts the Cloud origin supplied by its web host", async ({ page }) => {
+  const cloud = "https://cloud.example.org:9443";
+  await page.route("https://drawbridge.test/?cloud=drive", route => {
+    const html = readFileSync(resolve(out, "index.html"), "utf8");
+    return route.fulfill({ contentType: "text/html", body: html.replace("<head>",
+      `<head><meta name="drawbridge-cloud" content="${cloud}">`) });
+  });
+  await page.route(cloud + "/api/me", route => route.fulfill({
+    status: 401, json: { error: "Sign in" }, headers: {
+      "Access-Control-Allow-Origin": "https://drawbridge.test", "Access-Control-Allow-Credentials": "true",
+    },
+  }));
+  const profile = page.waitForResponse(cloud + "/api/me");
+  await page.goto("/?cloud=drive");
+  expect((await profile).status()).toBe(401);
+  await expect(page.locator(".db-cloud input[type=email]")).toBeVisible();
+});
+
 const tree = (page: Page, label: string) => page.locator(".wb-tree-item").filter({ hasText: label }).first();
 const documentPage = (page: Page) => page.locator(".wb-reader-page canvas").first();
 async function home(page: Page) {

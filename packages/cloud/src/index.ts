@@ -1,5 +1,14 @@
-export const appOrigin = "https://app-drawbridge.ankvale.com";
-export const cloudOrigin = "https://cloud-drawbridge.ankvale.com";
+import { clientOrigins } from "./origins";
+
+// Read the shell's public settings once, before any Provider or Cloud request.
+const meta = (name: string) => typeof document === "undefined" ? undefined :
+  document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content;
+const loopback = typeof location !== "undefined" && location.protocol === "http:" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? location.hostname : undefined;
+export const { appOrigin, cloudOrigin } = clientOrigins({
+  PUBLIC_APP_URL: meta("drawbridge-app"), PUBLIC_CLOUD_URL: meta("drawbridge-cloud"),
+}, loopback);
+
 export const features = [
   "launch", "forest", "documents", "pdf", "markdown", "conversation", "research",
   "notes", "mindmap", "settings", "provider", "import", "export", "storage", "cloud-ai",

@@ -68,9 +68,25 @@ See the [Tauri CLI reference](https://v2.tauri.app/reference/cli/) for device se
 
 ## Deployment and request routing
 
-Build the root Dockerfile with `docker build -t drawbridge-app .` and route `https://app-drawbridge.ankvale.com` to port 80. Alternatively run `bun run build:app` and serve `apps/app/out/` at the root of an HTTPS origin, including `_next/` and `runtime/`. The image serves static files only.
+The web image serves static files on port 80. In Coolify, build the root `Dockerfile` with the repository root as context and route the web domain to port 80. The official deployment needs no client variables.
 
-Personal keys go directly to the selected Provider. Drawbridge AI requires sign-in and uses the account’s allowed Models and daily allowance. Both clients send Cloud requests, opt-in usage and user-submitted reports to `https://cloud-drawbridge.ankvale.com/api/`. Browser sessions use credentialed requests between the two HTTPS origins. Native sessions use the scoped HTTP plugin. Operator keys, the console and the landing site live in the private Drawbridge Cloud repository.
+For other domains, set these **runtime** variables from [`.env.example`](.env.example) and recreate the container with the new environment. The same image works across environments. Route the domain separately in DNS and your reverse proxy.
+
+| Optional public setting | Production default | Used for |
+| --- | --- | --- |
+| `PUBLIC_APP_URL` | `https://app-drawbridge.ankvale.com` | Workbench links and native browser handoff |
+| `PUBLIC_CLOUD_URL` | `https://cloud-drawbridge.ankvale.com` | Accounts, Drawbridge AI, Cloud storage, opt-in usage and submitted reports |
+
+```sh
+docker build -t drawbridge-app .
+docker run --rm -p 8080:80 --env-file .env.example drawbridge-app
+```
+
+Use HTTPS origins without paths or credentials. Set both values on Cloud as well. The web and Cloud hosts must share a site for session cookies. Over HTTP on localhost or 127.0.0.1, unset values select the same loopback host on ports 3000 and 3001. The Cloud API must allow the exact browser origin, including its port.
+
+For a static host, set the variables before `bun run build:app` and serve `apps/app/out/` at the site root, including `_next/` and `runtime/`. For native releases, set them before `bun run tauri build`. Vite generates the matching Tauri HTTP permission for the Cloud API. Changing either address requires a fresh static export or native build. For local overrides, copy `.env.example` to `.env` at the repository root and edit it before running the root Bun scripts.
+
+All client settings are public. Keep operator keys in the private Drawbridge Cloud service. Personal keys go directly to the selected Provider. Drawbridge AI requires sign-in and uses the account’s allowed Models and daily allowance.
 
 ## Verify
 

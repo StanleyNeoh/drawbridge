@@ -21,9 +21,6 @@
       "identifier": "http:default",
       "allow": [
         {
-          "url": "https://cloud-drawbridge.ankvale.com/api/*"
-        },
-        {
           "url": "https://api.deepseek.com/*"
         },
         {
