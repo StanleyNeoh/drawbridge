@@ -12,5 +12,11 @@ export function workspaceLabel(location: WorkspaceLocation) {
 
 export function storageLabel(connection: Connection) {
   const provider = providers[connection.kind];
-  return connection.kind === "s3" ? provider + " · " + connection.label : provider;
+  return connection.kind === "s3" || (connection.kind === "hosted" && connection.label !== "Drawbridge workspace")
+    ? provider + " · " + connection.label : provider;
+}
+
+// Older services expose the original hosted grant at the account level.
+export function canWrite(connection: Connection, entitled: boolean) {
+  return connection.kind !== "hosted" || (connection.writable ?? entitled);
 }

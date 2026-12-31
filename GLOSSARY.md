@@ -14,10 +14,25 @@ The files stored with a **Provider** and available to the user in Drawbridge. A 
 A named capability offered by a **Provider** that processes input to produce output.
 
 **Drawbridge AI provider**:
-A named choice of **Provider** and **Model** managed by the operator for use through Drawbridge AI. Several choices can use the same **Provider**.
+A named choice of **Provider** and **Model** managed by the operator for use through Drawbridge AI. Several choices can share a Provider connection and its credentials. A group grants each choice separately.
 
-**Subscription tier**:
-A level of account access that determines the allowed **Drawbridge AI providers**, the default choice, the daily request allowance and the **Hosted storage** allowance.
+**Usage group**:
+A set of account permissions. It specifies allowed **Drawbridge AI providers**, one default choice when applicable, daily and per-minute request limits, optional Model caps, and permitted **Hosted storage** destinations with a shared quota. It has no price.
+
+**Offer**:
+A way of providing a **Usage group**. Several Offers can grant the same group. A paid Offer defines either recurring billing or one payment for a fixed number of days. Publication and availability for purchase are independent.
+
+**Subscription**:
+A recurring agreement for an **Offer**. Each eligible billing period can grant a **Group assignment**.
+
+**Pass**:
+A purchase that grants a **Group assignment** for a fixed duration from confirmed payment, with no automatic renewal.
+
+**Group assignment**:
+A record of why an account has a **Usage group** and for how long. A manual assignment takes priority over a Subscription or Pass, which takes priority over the default group. A manual assignment leaves the billing period unchanged.
+
+**Account exception**:
+A temporary or ongoing override of an account’s daily AI allowance or hosted quota, or a separate grant for the original hosted destination. A quota override alone grants no storage access.
 
 **Forest**:
 A portable workspace containing **Forest Nodes** and the relationships between them. Each Forest has a unique identity and exactly one **Workspace location**.
@@ -41,7 +56,7 @@ One saved state of a Remote Forest. Saving checks the revision that was opened t
 An account's remote storage destination. It uses **Hosted storage**, a personal S3-compatible bucket or personal Google Drive. The **Provider Store** handles Model attachments separately.
 
 **Hosted storage**:
-Storage provided by Drawbridge Cloud through a subscription tier or administrator grant. Its quota covers the account's current Remote Forest archives on the operator's storage connection. Personal S3 and Google Drive use their own storage.
+Storage operated by Drawbridge Cloud on a server filesystem, S3 or Google Drive. Each destination is a distinct **Storage connection**. The account’s pooled allowance covers all current hosted Remote Forest archives, including read-only ones. Personal S3 and Google Drive use their own storage.
 
 **Forest Node**:
 A **Conversation**, **Markdown Document**, **PDF Document**, or **Image** in a **Forest**. Each is either a **Root Node** or a **Branch Node**.

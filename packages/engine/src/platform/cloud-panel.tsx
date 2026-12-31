@@ -5,7 +5,7 @@ import { S3Form } from "../../../cloud/src/S3Form";
 import { CloudError, cloudJSON, profile, signIn, signOut } from "./cloud";
 import { cloneToLocal, cloneToRemote, cloudLibrary, createRemote, openRemote, removeRemote, type CloudLibrary } from "./cloud-library";
 import { remoteForest, onRemoteChange, size } from "./remote-forest";
-import { storageLabel } from "../shared/workspace-location";
+import { canWrite, storageLabel } from "../shared/workspace-location";
 import { activeRoot } from "./library";
 import { closeRemoteForest } from "./client";
 import { save } from "../host/ipc/workspace-flush";
@@ -36,8 +36,8 @@ function Credentials({ onSubmit }: { onSubmit(mode: "login" | "register", email:
 }
 
 const returnMessages: Record<string, string> = {
-  checkout: "Checkout complete. Refresh after Stripe confirms your subscription.",
-  canceled: "Checkout canceled.", billing: "Refresh to see your current subscription.",
+  checkout: "Checkout complete. Refresh after Stripe confirms your payment.",
+  canceled: "Checkout canceled.", billing: "Refresh to see your current access.",
   connected: "Google Drive connected.", declined: "Google Drive authorization canceled.",
   drive: "Connect Google Drive here, then refresh Cloud on your device.",
 };
@@ -81,7 +81,7 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
     setLibrary(value);
     setAI((await window.drawbridge.getModel()).model === "drawbridge-cloud");
     choose(old => value.connections.some(c => c.id === old) ? old :
-      remote?.project.connection ?? value.connections.find(c => c.kind !== "hosted" || value.profile.hosted.entitled)?.id ?? "");
+      remote?.project.connection ?? value.connections.find(c => canWrite(c, value.profile.hosted.entitled))?.id ?? "");
   }
   useEffect(() => {
     void run("Checking account…", async () => {
@@ -108,11 +108,11 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
     });
   }
 
-  function visit(type: "drive" | "checkout" | "portal", tier?: string) {
+  function visit(type: "drive" | "checkout" | "portal", offer?: string) {
     void run("Preparing secure link…", async () => {
       const url = type === "drive" && native ? appOrigin + "/?cloud=drive" :
         (await cloudJSON<{ url: string }>(type === "drive" ? "drive" : "billing/" + type +
-          (tier ? "?tier=" + encodeURIComponent(tier) : ""), "POST")).url;
+          (offer ? (library?.profile.pricing ? "?offer=" : "?tier=") + encodeURIComponent(offer) : ""), "POST")).url;
       const trusted = [appOrigin, "https://accounts.google.com", "https://checkout.stripe.com", "https://billing.stripe.com"];
       if (!trusted.includes(new URL(url).origin)) throw new Error("Unexpected link destination.");
       if (native) {
@@ -165,7 +165,10 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
     });
   }
   const { current, profile: user, connections = [], projects = [] } = library ?? {};
-  const writable = connections.filter(c => c.kind !== "hosted" || user?.hosted.entitled);
+  const writable = connections.filter(c => canWrite(c, !!user?.hosted.entitled));
+  const readOnly = remote && library && !writable.some(c => c.id === remote.project.connection);
+  const access = user?.account.access;
+  const group = access?.groupName ?? user?.account.tier;
   const destination = writable.find(c => c.id === target) ?? writable[0];
   const latest = projects.find(p => p.id === remote?.project.id);
   const conflict = remote && latest && latest.revision > remote.project.revision;
@@ -184,13 +187,14 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
         <p>Remote · {storageLabel(remote.connection)} · Revision {remote.project.revision} · {remote.status}</p>
         {conflict && <p role="alert">A newer revision is available. Clone your edits to this device before reopening.</p>}
         {remote.error && <p role="alert" className="db-alert">{remote.error}</p>}
+        {readOnly && <p role="alert">This destination is now read-only. Clone your edits to this device to keep them.</p>}
         <div className="db-row">
-          {!conflict && <button className="primary" disabled={remote.saving} onClick={() => void run("Saving remote Forest…", async () => {
+          {!conflict && <button className="primary" disabled={remote.saving || !!readOnly} onClick={() => void run("Saving remote Forest…", async () => {
             if (!await save()) throw new Error("Finish saving the current document first.");
             await remote.flush();
             inform("Saved revision " + remote.project.revision + ".");
           }, true)}>{remote.error ? "Retry save" : "Save now"}</button>}
-          {conflict && <button onClick={() => open(latest)}>Open latest revision</button>}
+          {conflict && !readOnly && <button onClick={() => open(latest)}>Open latest revision</button>}
           <button onClick={() => cloneLocal(remote.project)}>Clone to local</button>
           <button onClick={closeRemote}>Close remote Forest</button>
         </div>
@@ -199,7 +203,14 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
         void run(action === "login" ? "Signing in…" : "Creating account…", async () => update(await signIn(action, email, password)))} />}
       {user && <>
         <section className="db-row">
-          <strong className="db-flex">{user.account.email}{user.account.tier && " · " + user.account.tier}</strong>
+          <div className="db-flex"><strong>{user.account.email}{group && " · " + group}</strong>
+            {access && <small>{({ manual: "Administrator assignment", pass: "Fixed-term pass", subscription: "Subscription",
+              legacy: "Hosted subscription", default: "Default group" })[access.source]}
+              {access.endsAt && " until " + new Date(access.endsAt).toLocaleString()}
+              {access.nextGroup && " · Then " + access.nextGroup + (access.source === "subscription" || access.source === "legacy" ? " unless renewed" : "")}</small>}
+            {access?.source === "manual" && access.commercial && <small>{access.commercial.name} {access.commercial.kind === "pass" ? "pass" : "billing period"} ends {" "}
+              {new Date(access.commercial.endsAt).toLocaleString()}. The assignment does not pause it.</small>}
+          </div>
           <button onClick={refresh}>Refresh</button><button onClick={logout}>Sign out</button>
         </section>
         <section>
@@ -229,7 +240,7 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
             const connection = connections.find(c => c.id === p.connection)!;
             return <div key={p.id} className="db-row db-forest-row">
               <div className="db-flex"><strong>{p.title}</strong>
-                <small>{storageLabel(connection)} · Revision {p.revision} · {size(p.bytes)}</small>
+                <small>{storageLabel(connection)} · Revision {p.revision} · {size(p.bytes)}{!writable.includes(connection) && " · Read-only"}</small>
                 <small>{new Date(p.updatedAt).toLocaleString()}</small>
               </div>
               {writable.includes(connection) && <button onClick={() => open(p)}>Open remote</button>}
@@ -268,12 +279,16 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
                 inform("AI provider updated for this account.");
               });
             }}>
-              <option value="">Tier default · {user.ai.choices.find(p => p.id === user.ai.defaultProviderId)?.name ?? "Unavailable"}</option>
+              <option value="">Group default · {user.ai.choices.find(p => p.id === user.ai.defaultProviderId)?.name ?? "Unavailable"}</option>
               {user.ai.choices.map(p => <option key={p.id} value={p.id}>{p.name} · {p.model} · {p.destination}</option>)}
             </select>
           </label>}
           {user.ai.available ? <>
             <p>{user.ai.model} · {user.account.requestsToday} of {user.ai.limit} requests used today · Resets at midnight UTC</p>
+            {access && <small>Up to {access.requestsPerMinute} requests per minute across all Models</small>}
+            {user.ai.choices?.filter(p => p.dailyCap).map(p => <small key={p.id}>
+              {p.name} · {p.requestsToday ?? 0} of {p.dailyCap} Model requests used today
+            </small>)}
             <p>Drawbridge sends your question, branch history and permitted text evidence to {user.ai.provider ?? "OpenAI"} through its server.</p>
             <button onClick={() => void run("Switching Model…", () => selectAI(!activeAI))}>
               {activeAI ? "Switch to Local mock" : "Use Drawbridge AI"}
@@ -282,15 +297,29 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
         </section>
         {user.hosted.available && <section>
           <h3>Hosted storage</h3>
-          <p>{size(user.account.usedBytes)} used · {size(user.hosted.quotaBytes)} plan
+          <p>{size(user.account.usedBytes)} used{user.hosted.entitled && " · " + size(user.hosted.quotaBytes) + " shared quota"}
             {user.account.subscription && " · " + user.account.subscription}
             {user.account.hostedGrant && " · Granted by administrator"}</p>
           {user.hosted.entitled && <progress aria-label="Hosted storage used" value={user.account.usedBytes} max={user.hosted.quotaBytes} />}
-          {!user.hosted.entitled && <p>A subscription or administrator grant enables saves. You can still clone existing Forests to this device or delete them.</p>}
+          {connections.filter(c => c.kind === "hosted").map(c => <small key={c.id}>
+            {c.label} · {size(c.usedBytes ?? user.account.usedBytes)}{c.limitBytes ? " of " + size(c.limitBytes) : ""}
+            {c.writable === false && " · Read-only"}
+          </small>)}
+          {!user.hosted.entitled && <p>Hosted access enables saves. You can still clone existing Forests to this device or delete them.</p>}
         </section>}
-        {(user.checkout || user.portal || !!user.offers?.length) && <section>
-          <h3>Subscription</h3>
-          {user.offers?.map(t => <div key={t.id} className="db-row">
+        {(user.checkout || user.portal || !!user.pricing?.length || !!user.offers?.length) && <section>
+          <h3>Plans and billing</h3>
+          {access?.source === "manual" && !!user.pricing?.length && <p>
+            The paid period starts on confirmation. Your administrator assignment takes priority until it ends.
+          </p>}
+          {user.pricing?.map(o => <div key={o.id} className="db-row db-forest-row">
+            <div className="db-flex"><strong>{o.name} · {o.price}</strong>
+              <small>{o.dailyLimit} AI requests/day · {o.hostedMiB} MiB hosted</small>
+              {o.kind === "pass" && <small>One payment · No automatic renewal</small>}
+            </div>
+            <button onClick={() => visit("checkout", o.id)}>{o.kind === "pass" ? "Buy " : "Subscribe to "}{o.name}</button>
+          </div>)}
+          {!user.pricing && user.offers?.map(t => <div key={t.id} className="db-row">
             <div className="db-flex"><strong>{t.name}</strong><p>{t.dailyLimit} AI requests/day · {t.hostedMiB} MiB hosted</p></div>
             <button onClick={() => visit("checkout", t.id)}>Subscribe to {t.name}</button>
           </div>)}

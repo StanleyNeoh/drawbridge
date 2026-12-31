@@ -40,6 +40,8 @@ export interface ProviderChoice {
   name: string;
   model: string;
   destination: string;
+  dailyCap?: number;
+  requestsToday?: number;
 }
 export interface Account {
   id: string;
@@ -52,6 +54,18 @@ export interface Account {
   subscription: string | null;
   assignedTier: string | null;
   tier: string;
+  access?: {
+    groupId: string;
+    groupName: string;
+    revision: number;
+    source: "default" | "manual" | "subscription" | "pass" | "legacy";
+    endsAt: number | null;
+    nextGroup: string | null;
+    dailyLimit: number;
+    requestsPerMinute: number;
+    quotaMiB: number;
+    commercial: { name: string; endsAt: number; kind: string } | null;
+  };
   usedBytes: number;
   requestsToday: number;
   createdAt: number;
@@ -65,6 +79,8 @@ export interface Profile {
   s3Endpoints: string[];
   checkout: boolean;
   offers: Array<{ id: string; name: string; dailyLimit: number | null; hostedMiB: number }>;
+  pricing?: Array<{ id: string; name: string; kind: "subscription" | "pass"; price: string;
+    durationDays: number | null; dailyLimit: number; hostedMiB: number }>;
   portal: boolean;
   uploadLimit: number;
 }
@@ -81,6 +97,9 @@ export interface Connection {
   id: string;
   label: string;
   kind: "hosted" | "s3" | "drive";
+  writable?: boolean;
+  usedBytes?: number;
+  limitBytes?: number | null;
 }
 export type RemoteLocation = { kind: "remote"; provider: Connection["kind"]; connectionId: string };
 export type WorkspaceLocation = { kind: "local" } | RemoteLocation;

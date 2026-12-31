@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { expect, spyOn, test } from "bun:test";
 import type { Connection, Profile, Project } from "../../../cloud/src/index";
-import { workspaceLabel } from "../shared/workspace-location";
+import { canWrite, storageLabel, workspaceLabel } from "../shared/workspace-location";
 import { unpackLibrary, type Tree } from "./archives";
 import { cloneFiles } from "./cloud-library";
 import { database } from "./database";
@@ -37,6 +37,19 @@ test("location belongs to the session, including projects saved by older Cloud v
   expect(() => located(project, undefined)).toThrow("storage connection");
   expect(() => located(project, { ...connection, kind: "hosted" })).toThrow("storage connection");
   expect(() => located({ ...project, location: { ...location, connectionId: "other" } }, connection)).toThrow("storage connection");
+});
+
+test("each hosted destination has an independent write flag and a recognizable label", () => {
+  const original: Connection = { id: "hosted", label: "Drawbridge workspace", kind: "hosted" };
+  const lab: Connection = { id: "lab", label: "Lab", kind: "hosted", writable: false };
+  expect(canWrite(original, true)).toBe(true);
+  expect(canWrite(original, false)).toBe(false);
+  expect(canWrite(lab, true)).toBe(false);
+  expect(canWrite({ ...lab, writable: true }, false)).toBe(true);
+  expect(canWrite(connection, false)).toBe(true);
+  expect(storageLabel(original)).toBe("Drawbridge Cloud");
+  expect(storageLabel(lab)).toBe("Drawbridge Cloud · Lab");
+  expect(storageLabel(connection)).toBe("Personal S3 · Research");
 });
 
 test("clone names are distinct in their destination and respect the Forest title limit", () => {

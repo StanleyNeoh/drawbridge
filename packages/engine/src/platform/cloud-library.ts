@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import type { Connection, Library, Profile, Project } from "../../../cloud/src/index";
 import { defaultSettings } from "../store/records";
 import { storageVersion } from "../store/resource-metadata";
-import { storageLabel } from "../shared/workspace-location";
+import { canWrite, storageLabel } from "../shared/workspace-location";
 import { unpackLibrary, type Tree } from "./archives";
 import { checked, cloudJSON, cloudRequest } from "./cloud";
 import { messageBox } from "./dialogs";
@@ -10,7 +10,7 @@ import { activeRoot, cloneName, createLocalClone, forestFiles, forestName, openL
 import { located, match, remoteForest, RemoteForest, workspaceLocation, writeRemote } from "./remote-forest";
 
 export async function cloudLibrary(profile: Profile) {
-  const { projects, connections } = await cloudJSON<Library>("library");
+  const { projects, connections } = await cloudJSON<Library>("library?destinations=all");
   const root = activeRoot();
   const remote = remoteForest(root);
   if (remote && remote.profile.account.id !== profile.account.id) {
@@ -91,6 +91,7 @@ async function edit(profile: Profile, target: Connection, project: Project, file
 export async function openRemote(library: CloudLibrary, project: Project) {
   const target = library.connections.find(c => c.id === project.connection);
   if (!target) throw new Error("Refresh Drawbridge Cloud to find this storage connection.");
+  if (!canWrite(target, library.profile.hosted.entitled)) throw new Error("This Forest is read-only. Clone it to this device to edit it.");
   return edit(library.profile, target, project, await download(library.profile, project));
 }
 

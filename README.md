@@ -91,7 +91,11 @@ Use HTTPS origins without paths or credentials. Set both values on Cloud as well
 
 For a static host, set the variables before `bun run build:app` and serve `apps/app/out/` at the site root, including `_next/` and `runtime/`. For native releases, set them before `bun run tauri build`. Vite generates the matching Tauri HTTP permission for the Cloud API. Changing either address requires a fresh static export or native build. For local overrides, copy `.env.example` to `.env` at the repository root and edit it before running the root Bun scripts.
 
-All client settings are public. Keep operator keys in the private Drawbridge Cloud service. Personal keys go directly to the selected Provider. Drawbridge AI requires sign-in and uses the account’s allowed Models and daily allowance.
+All client settings are public. Keep operator keys in the private Drawbridge Cloud service. Personal keys go directly to the selected Provider. Drawbridge AI requires sign-in and follows the account’s [Usage group](GLOSSARY.md), including daily, per-minute and Model limits.
+
+In **Drawbridge Cloud**, check the effective group, its expiry and any available Offers. A Subscription renews until canceled. A Pass lasts for the stated number of days from payment. An administrator assignment takes priority without pausing the paid period.
+
+Choose a named hosted destination when creating or cloning a Remote Forest. The quota covers all current hosted archives together. After write access ends, clone existing work to this device or delete the remote copy. Personal S3 and Google Drive connections stay independent. See [the Cloud access decision](docs/adr/0011-separate-group-access-from-purchases.md).
 
 ### Test the web image locally
 
