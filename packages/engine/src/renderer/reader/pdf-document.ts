@@ -1,4 +1,4 @@
-const workerAsset = "/runtime/pdf.worker.min.mjs";
+import { loadPdfJs } from "../../nodes/pdf/pdfjs";
 import type { PDFDocumentLoadingTask, PDFPageProxy, PDFWorker } from "pdfjs-dist/types/src/display/api";
 import type { ResourceRecord } from "../../shared/forest-contracts";
 
@@ -12,12 +12,12 @@ export function openPdfDocument(read: ReadPdf, baseUrl: string) {
   const stopped = Promise.withResolvers<undefined>();
 
   async function open() {
-    const [pdfjs, data] = await Promise.all([import("pdfjs-dist"), read()]);
+    const [pdfjs, data] = await Promise.all([loadPdfJs(), read()]);
     if (disposed) return;
     if (typeof data.content === "string") throw new Error("Expected PDF bytes");
-    port = new Worker(new URL(workerAsset, baseUrl), { type: "module" });
+    port = new Worker(new URL(pdfjs.GlobalWorkerOptions.workerSrc, baseUrl), { type: "module" });
     const failed = new Promise<never>((_, reject) => port!.addEventListener("error",
-      () => reject(new Error("The PDF worker failed to load.")), { once: true }));
+      () => reject(new Error("The PDF worker failed to load. Save your changes and reload Drawbridge to try again.")), { once: true }));
     worker = pdfjs.PDFWorker.create({ port });
     task = pdfjs.getDocument({ data: new Uint8Array(data.content), worker, useSystemFonts: true, useWasm: false,
       standardFontDataUrl: new URL("/runtime/standard_fonts/", baseUrl).href });

@@ -50,7 +50,7 @@ jobs:
           for invalid in 'http://bad.test' 'https://example.test:0' 'https://*.example.test' 'https://example.test/a/..'; do
             if docker compose run --rm -e "PUBLIC_CLOUD_URL=$invalid" app nginx -t; then exit 1; fi
           done
-          docker compose exec -T app curl -fsS -o /dev/null "$url/runtime/main.js"
+          docker compose exec -T app sh -s < scripts/check-runtime.sh
           for path in /admin /admin.html /api/admin; do
             test "$(docker compose exec -T app curl -sS -o /dev/null -w '%{http_code}' "$url$path")" = 404
           done

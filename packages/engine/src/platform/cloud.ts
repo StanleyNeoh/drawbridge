@@ -58,7 +58,7 @@ export async function cloudRequest(path: string, init: RequestInit = {}, anonymo
     return await fetch(url, request);
   } catch (error) {
     if (request.signal?.aborted) throw error;
-    throw new CloudError(0, "Drawbridge Cloud is unreachable. Local work is still available.");
+    throw new CloudError(0, `Drawbridge Cloud is unreachable at ${cloudOrigin}. Local work is still available.`);
   }
 }
 

@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zipSync } from "fflate";
 
@@ -24,17 +24,19 @@ async function sample(directory, prefix = "", files = Object.create(null)) {
 
 // Renderer regression fixtures must use the same web platform bindings as
 // the shipped Workbench. Keep their bundles out of the public assets.
-export async function bundleEntry(entry, outdir) {
+export async function bundleEntry(entry, outdir, entryNames = "[name]") {
   const aliases = {
     "node:fs": "files", "node:fs/promises": "files", "node:crypto": "crypto",
     "node:buffer": "builtins", "node:util": "builtins", "node:timers/promises": "builtins",
     "node:url": "url", "@napi-rs/canvas": "canvas",
   };
-  await build({
+  return build({
     external: ["/runtime/*"],
     absWorkingDir: engine,
-    entryPoints: { main: join(engine, entry) },
-    outdir, format: "esm", platform: "browser", bundle: true, splitting: true,
+    entryPoints: { main: join(engine, entry) }, entryNames, metafile: true,
+    // Keep deferred imports in the entry. An open tab must still be able to
+    // open a Forest, PDF or Provider traffic after a new deployment.
+    outdir, format: "esm", platform: "browser", bundle: true, splitting: false,
     target: ["es2022", "safari17"], jsx: "automatic", charset: "utf8",
     minify: !process.env.DRAWBRIDGE_UNMINIFIED,
     sourcemap: process.env.DRAWBRIDGE_UNMINIFIED ? "linked" : false,
@@ -56,7 +58,11 @@ export async function bundleEntry(entry, outdir) {
 
 export async function bundleEngine() {
   await mkdir(out, { recursive: true });
-  await bundleEntry("src/boot.ts", out);
+  // Both shells embed the content-addressed entry and stylesheet in the HTML.
+  const { metafile } = await bundleEntry("src/boot.ts", out, "workbench-[hash]");
+  const [entry, info] = Object.entries(metafile.outputs).find(([, file]) => file.entryPoint && file.cssBundle);
+  const css = basename(info.cssBundle);
+  await writeFile(join(out, "entry.json"), JSON.stringify({ script: basename(entry), css }));
   execFileSync(process.execPath, [join(root, "node_modules/@tailwindcss/cli/dist/index.mjs"), "--input",
     join(source, "renderer/components/assistant-ui/theme.css"), "--output", join(out, "assistant-ui.css"), "--minify"],
     { cwd: engine, stdio: "inherit" });
@@ -64,7 +70,8 @@ export async function bundleEngine() {
   await cp(join(math, "katex.min.css"), join(out, "katex.min.css"));
   await cp(join(math, "fonts"), join(out, "fonts"), { recursive: true });
   await cp(join(root, "node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2"), join(out, "fonts/geist.woff2"));
-  await cp(join(source, "renderer/popout.html"), join(out, "popout.html"));
+  const popout = await readFile(join(source, "renderer/popout.html"), "utf8");
+  await writeFile(join(out, "popout.html"), popout.replace("./workbench.css", "./" + css));
   const locations = JSON.parse(await readFile(join(engine, "configs/workspace-locations.json"), "utf8"));
   for (const [name, location] of Object.entries(locations.examples)) {
     const tree = await sample(join(engine, location.source));

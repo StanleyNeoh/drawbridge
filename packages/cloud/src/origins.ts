@@ -41,10 +41,16 @@ export function clientOrigins(env: PublicEnvironment, localHost?: string) {
   };
 }
 
-export function cloudCapability(cloudOrigin: string) {
+// The WebView runs on localhost in `tauri dev`, even when Cloud is hosted.
+// Both modes must compile the same API origin into the page and HTTP scope.
+export function nativeClient(env: PublicEnvironment) {
+  const { appOrigin, cloudOrigin } = clientOrigins(env);
   return {
-    identifier: "cloud",
-    windows: ["main"],
-    permissions: [{ identifier: "http:default", allow: [{ url: cloudOrigin + "/api/*" }] }],
+    metadata: { "drawbridge-app": appOrigin, "drawbridge-cloud": cloudOrigin },
+    capability: {
+      identifier: "cloud",
+      windows: ["main"],
+      permissions: [{ identifier: "http:default", allow: [{ url: cloudOrigin + "/api/*" }] }],
+    },
   };
 }

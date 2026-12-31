@@ -81,6 +81,86 @@ function portable(fixture: string, prefix = "") {
   return Buffer.from(zipSync(files));
 }
 
+test("an open tab can import a Forest, read PDFs and open Provider traffic after a deployment", async ({ page }) => {
+  await home(page);
+  await expect(page.locator('script[src^="/runtime/workbench-"]')).toHaveCount(1);
+  const laterScripts: string[] = [];
+  // The next deployment can remove every old script except the PDF.js worker
+  // for the installed library version. Never depend on a cached lazy chunk.
+  await page.route("**/runtime/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (!/\.m?js$/.test(path)) return route.fallback();
+    laterScripts.push(path);
+    if (/^\/runtime\/pdf\.worker-\d+\.\d+\.\d+\.js$/.test(path)) return route.fallback();
+    return route.fulfill({ status: 404, body: "Missing from this deployment" });
+  });
+  const pdf = readFileSync("packages/engine/data/fixtures/forests/windows/forest/papers/two-columns.pdf");
+  await importLibrary(page, "My Forest", Buffer.from(zipSync({ "My paper.pdf": pdf })));
+  await expect(page).toHaveTitle("My Forest · Drawbridge");
+  await tree(page, "My paper.pdf").click();
+  await expect(documentPage(page)).toBeVisible();
+  await expect(page.locator(".wb-text-layer").first()).toContainText("Keep the source passage in view.");
+  await button(page, "Debug").click();
+  await page.getByRole("menuitem", { name: "Provider traffic", exact: true }).click();
+  await expect(page.getByText("Current Forest and app-wide requests", { exact: true })).toBeVisible();
+  await expect(button(page, "Clear Forest history")).toBeVisible();
+  expect(laterScripts.every(path => path.startsWith("/runtime/pdf.worker-"))).toBe(true);
+});
+
+test("Provider traffic and request details work with browser popups blocked", async ({ page }) => {
+  await page.addInitScript(() => { window.open = () => null; });
+  await home(page);
+  const openTraffic = async (menu: string) => {
+    await page.locator(menu).click();
+    await page.getByRole("menuitem", { name: "Provider traffic", exact: true }).click();
+  };
+  await openTraffic("#debug");
+  await expect(page.getByText("App-wide requests", { exact: true })).toBeVisible();
+  await button(page, "Clear App-wide history").focus();
+  await page.keyboard.press("Escape");
+  await page.locator("#example").click();
+  await explainSamplePassage(page, "Imagine following one seedling");
+  await page.getByLabel("Markdown content or question").fill("Which seedling?");
+  await button(page, "Explain this").click();
+  await expect(tree(page, "Which seedling?")).toBeVisible();
+  await openTraffic("#views");
+  const inspect = page.getByTitle("Open request details").first();
+  await expect(inspect).toBeVisible();
+  const id = await inspect.getAttribute("data-call-id");
+  await inspect.click();
+  await expect(page.getByTestId("traffic-request-id")).toHaveText(id!);
+  await button(page, "Response").click();
+  await button(page, "Show all traffic").click();
+  await expect(inspect).toBeVisible();
+  expect(page.context().pages()).toHaveLength(1);
+});
+
+test("Inspect element picks a control without activating it or opening Diagnostics", async ({ page }) => {
+  await home(page);
+  const debug = async (name: string) => {
+    await button(page, "Debug").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await debug("Inspect element");
+  await expect(page.getByText("Select an element to inspect")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".db-inspector")).toHaveCount(0);
+  await debug("Inspect element");
+  await button(page, "Cancel element selection").click();
+  await expect(page.locator(".db-inspector")).toHaveCount(0);
+  await debug("Inspect element");
+  const target = await page.locator("#choose-folder").boundingBox();
+  if (!target) throw new Error("Missing Open forest button");
+  await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+  const details = page.getByRole("dialog", { name: "Element details" });
+  await expect(details).toContainText("button#choose-folder");
+  await expect(page.getByRole("dialog", { name: "Open forest" })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Diagnostics" })).toHaveCount(0);
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await debug("Diagnostics");
+  await expect(page.getByRole("dialog", { name: "Diagnostics" })).toBeVisible();
+});
+
 test("a PDF passage becomes a durable conversation that jumps back to the same text", async ({ page }) => {
   await sample(page);
   await expect(page.getByText("45 nodes · 44 links", { exact: true })).toBeAttached();

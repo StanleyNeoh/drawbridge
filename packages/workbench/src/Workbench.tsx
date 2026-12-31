@@ -19,14 +19,20 @@ export function Workbench({ exportFile }: Props) {
     if (!root.current || window.drawbridgeStartup) return;
     const failed = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
     window.drawbridgeStartup = { root: root.current, exportFile, failed };
-    for (const name of ["katex.min", "assistant-ui", "main"]) {
+    const entry = document.querySelector<HTMLMetaElement>('meta[name="drawbridge-script"]')?.content;
+    const css = document.querySelector<HTMLMetaElement>('meta[name="drawbridge-style"]')?.content;
+    if (!entry || !css) {
+      failed(new Error("The Workbench assets are missing. Reload to try again."));
+      return;
+    }
+    for (const name of ["katex.min.css", "assistant-ui.css", css]) {
       const style = document.createElement("link");
       style.rel = "stylesheet";
-      style.href = "/runtime/" + name + ".css";
+      style.href = "/runtime/" + name;
       document.head.append(style);
     }
     const script = document.createElement("script");
-    script.src = "/runtime/main.js";
+    script.src = "/runtime/" + entry;
     script.type = "module";
     script.onerror = () => failed(new Error("Could not load the workbench. Reload to try again."));
     document.head.append(script);

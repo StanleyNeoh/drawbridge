@@ -1,10 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { clientOrigins, cloudCapability } from "../packages/cloud/src/origins";
+import { clientOrigins, nativeClient } from "../packages/cloud/src/origins";
 import { cloudRequest } from "../packages/engine/src/platform/cloud";
 import { providerTransport } from "../packages/engine/src/platform/transport";
 
-test("explicit origins override loopback and scope native HTTP to the configured API", () => {
+test("native development and packaged builds select the same Cloud endpoint and HTTP permission", () => {
+  for (const [configured, expected] of [
+    [undefined, "https://cloud-drawbridge.ankvale.com"],
+    ["http://localhost:3001", "http://localhost:3001"],
+    ["HTTPS://CLOUD.EXAMPLE.ORG:8443/", "https://cloud.example.org:8443"],
+  ] as const) {
+    const { metadata, capability } = nativeClient({ PUBLIC_CLOUD_URL: configured });
+    assert.equal(metadata["drawbridge-cloud"], expected);
+    assert.deepEqual(capability.permissions, [
+      { identifier: "http:default", allow: [{ url: expected + "/api/*" }] },
+    ]);
+  }
+});
+
+test("a browser on loopback uses local services unless origins are configured", () => {
   assert.deepEqual(clientOrigins({}, "127.0.0.1"), {
     appOrigin: "http://127.0.0.1:3000", cloudOrigin: "http://127.0.0.1:3001",
   });
@@ -13,9 +27,6 @@ test("explicit origins override loopback and scope native HTTP to the configured
   }, "localhost");
   assert.deepEqual(origins, { appOrigin: "https://app.example.org", cloudOrigin: "https://cloud.example.org:8443" });
   assert.equal(clientOrigins({ PUBLIC_CLOUD_URL: "http://[::1]:3001" }).cloudOrigin, "http://[::1]:3001");
-  assert.deepEqual(cloudCapability(origins.cloudOrigin).permissions, [
-    { identifier: "http:default", allow: [{ url: "https://cloud.example.org:8443/api/*" }] },
-  ]);
 });
 
 test("origin validation rejects unsafe destinations without echoing credentials", () => {

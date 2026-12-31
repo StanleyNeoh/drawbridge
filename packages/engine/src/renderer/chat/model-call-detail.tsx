@@ -201,7 +201,7 @@ export function openTrafficDetail(source: HTMLElement, initial: ModelCallSummary
   let loading = true;
   let error = "";
   const panel = workbenchPanel(source, {
-    title: "Provider traffic details",
+    title: "Provider traffic details", tabInBrowser: true,
     onShow() { surface.refresh(); },
     onClose() {
       closed = true;

@@ -4,7 +4,7 @@ import { entryWindowControls, entryWindowUrl, expandDetachedGroup, mountEntryWin
 import { notify } from "../components/fluent/toasts";
 import { contextKey, contextMenu, contextPoint } from "./context-menu";
 import { eventElement } from "./selection";
-import { mobile } from "../../platform/runtime";
+import { mobile, native } from "../../platform/runtime";
 
 export const toolPanelComponent = "workbench-tool";
 export const inlineTools = () => mobile || window.matchMedia("(max-width: 640px)").matches;
@@ -198,13 +198,17 @@ export function focusWorkbenchPanel(panel: IDockviewPanel, content: HTMLElement,
   if (!preserveFocus || !content.contains(content.ownerDocument.activeElement)) content.focus({ preventScroll: true });
 }
 
-type PanelOptions = { title: string; className?: string; docked?: boolean; dockTo?(): HTMLElement; onShow?(): void; onClose?(): void };
+type PanelOptions = { title: string; className?: string; docked?: boolean; tabInBrowser?: boolean;
+  dockTo?(): HTMLElement; onShow?(): void; onClose?(): void };
 
 function controllerFor(origin: HTMLElement) {
   return workbenches.get(origin.closest(".db-workbench")!)!;
 }
 
-export function workbenchPanel(trigger: HTMLElement, { title, className, docked, dockTo, onShow, onClose }: PanelOptions) {
+export function workbenchPanel(trigger: HTMLElement, { title, className, docked, tabInBrowser, dockTo, onShow, onClose }: PanelOptions) {
+  // Some actions await data before showing a panel. A browser may have
+  // already consumed the user gesture needed to open a new window.
+  const tabbed = tabInBrowser && !native;
   let controller = controllerFor(trigger);
   const content = element("div", "wb-tool-panel" + (className ? " " + className : ""));
   content.tabIndex = -1;
@@ -255,7 +259,7 @@ export function workbenchPanel(trigger: HTMLElement, { title, className, docked,
     const panel = dock.addPanel({
       id, component: toolPanelComponent, title, minimumWidth: 120, minimumHeight: 80,
       initialWidth: detached && reference ? undefined : 360, inactive: detached && !!reference,
-      position: (detached || inlineTools()) && reference ? { referencePanel: reference.id }
+      position: (detached || tabbed || inlineTools()) && reference ? { referencePanel: reference.id }
         : reference ? { direction: "right", referencePanel: reference.id } : { direction: "right" },
     });
     if (!detached) {
@@ -304,7 +308,7 @@ export function workbenchPanel(trigger: HTMLElement, { title, className, docked,
         onShow?.();
         return;
       }
-      add(owner, !docked && !inlineTools());
+      add(owner, !docked && !tabbed && !inlineTools());
     },
   };
 }

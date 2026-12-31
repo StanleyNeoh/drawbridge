@@ -25,7 +25,7 @@ function showDetail(workspace: HTMLElement, source: HTMLElement, call: ModelCall
 
 function modelCallsPanel(workspace: HTMLElement, source: HTMLElement, sessionId?: string) {
   const host = window.drawbridge;
-  const panel = workbenchPanel(source, { title: "Provider traffic", className: "wb-model-calls",
+  const panel = workbenchPanel(source, { title: "Provider traffic", tabInBrowser: true, className: "wb-model-calls",
     onShow() { surface.refresh(); },
     onClose() {
       closed = true;

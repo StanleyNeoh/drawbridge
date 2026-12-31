@@ -1,21 +1,20 @@
 import react from "@vitejs/plugin-react";
 import { writeFileSync } from "node:fs";
 import { defineConfig } from "vite";
-import { clientOrigins, cloudCapability } from "../../packages/cloud/src/origins.ts";
+import { runtimeMetadata } from "../../scripts/runtime.ts";
+import { nativeClient } from "../../packages/cloud/src/origins.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
-export default defineConfig(({ command }) => {
-  const { appOrigin, cloudOrigin } = clientOrigins(process.env, command === "serve" ? "localhost" : undefined);
+export default defineConfig(() => {
+  const { metadata, capability } = nativeClient(process.env);
   // Tauri compiles this scope alongside the fixed personal Provider permissions.
-  writeFileSync(new URL("./src-tauri/capabilities/cloud.json", import.meta.url), JSON.stringify(cloudCapability(cloudOrigin)));
+  writeFileSync(new URL("./src-tauri/capabilities/cloud.json", import.meta.url), JSON.stringify(capability));
   return {
     plugins: [react(), {
       name: "drawbridge-origins",
-      transformIndexHtml: () => [
-        { tag: "meta", attrs: { name: "drawbridge-app", content: appOrigin } },
-        { tag: "meta", attrs: { name: "drawbridge-cloud", content: cloudOrigin } },
-      ],
+      transformIndexHtml: () => Object.entries({ ...metadata, ...runtimeMetadata() })
+        .map(([name, content]) => ({ tag: "meta", attrs: { name, content } })),
     }],
     clearScreen: false,
     server: {

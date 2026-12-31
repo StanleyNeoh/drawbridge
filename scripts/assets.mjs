@@ -9,13 +9,16 @@ import { fileURLToPath } from "node:url";
 // even for a native build with no network connection.
 const workbench = fileURLToPath(new URL("../packages/workbench/", import.meta.url));
 const root = fileURLToPath(new URL("../", import.meta.url));
-const require = createRequire(join(workbench, "package.json"));
+const require = createRequire(join(root, "packages/engine/package.json"));
 const pdf = dirname(require.resolve("pdfjs-dist/package.json"));
 const out = resolve("public/runtime");
 await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 await cp(join(workbench, "assets"), out, { recursive: true });
-await cp(join(pdf, "build/pdf.worker.min.mjs"), join(out, "pdf.worker.min.mjs"));
+// A module worker needs a JavaScript MIME type. Static hosts including the
+// production Nginx image can serve .mjs as application/octet-stream.
+const { version } = JSON.parse(await readFile(join(pdf, "package.json"), "utf8"));
+await cp(join(pdf, "build/pdf.worker.min.mjs"), join(out, `pdf.worker-${version}.js`));
 await cp(join(pdf, "standard_fonts"), join(out, "standard_fonts"), { recursive: true });
 await cp(join(root, "LICENSE"), join(out, "Drawbridge-LICENSE.txt"));
 

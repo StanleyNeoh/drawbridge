@@ -1,3 +1,4 @@
+import { loadPdfJs } from "./pdfjs";
 import type { EffectiveSourceContext } from "../types";
 import type { RequestedPdfPages } from "../../shared/tool-contracts/request-anchor-context";
 import { createCanvas } from "@napi-rs/canvas";
@@ -140,10 +141,9 @@ export class PdfResearchNode extends DocumentResearchNode {
 
 async function withPdf<T>(content: Uint8Array, read: (pdf: PDFDocumentProxy) => T | Promise<T>) {
   const browser = typeof document !== "undefined";
-  const pdfjs = await import("pdfjs-dist");
+  const pdfjs = await loadPdfJs();
   const standardFontDataUrl = browser ? new URL("/runtime/standard_fonts/", document.baseURI).href
     : require.resolve("pdfjs-dist/package.json").replace(/package\.json$/, "standard_fonts/");
-  if (browser) pdfjs.GlobalWorkerOptions.workerSrc = "/runtime/pdf.worker.min.mjs";
   const task = pdfjs.getDocument({ data: new Uint8Array(content), useSystemFonts: false, useWasm: false, useWorkerFetch: false, standardFontDataUrl });
   try {
     return await read(await task.promise);

@@ -7,6 +7,7 @@ import { credentials } from "./vault";
 import { dialogs, messageBox, pickFiles, releaseFiles, stageFiles } from "./dialogs";
 import { providerTransport } from "./transport";
 import { desktop } from "./runtime";
+import { inspectElement } from "./inspector";
 import { activateRoot, activeRoot, ensureSample, finishOpening } from "./library";
 import { remoteForest, workspaceLocation } from "./remote-forest";
 import { initializeForest } from "./volume";
@@ -157,9 +158,9 @@ export async function client() {
   async function openDevTools() {
     if (desktop) {
       try { await command("open_devtools"); return; }
-      catch { /* Release builds use the local diagnostics viewer. */ }
+      catch { /* Packaged WebViews may have developer tools disabled. */ }
     }
-    window.dispatchEvent(new Event("drawbridge:diagnostics"));
+    inspectElement();
   }
   return { invoke, on, importFiles, openDevTools };
 }

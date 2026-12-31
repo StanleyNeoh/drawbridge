@@ -19,7 +19,7 @@ function preview(value: string) {
 }
 
 function openViewer(trigger: HTMLElement, title: string, render: React.ReactNode) {
-  const panel = workbenchPanel(trigger, { title, onClose: () => viewer.unmount() });
+  const panel = workbenchPanel(trigger, { title, tabInBrowser: true, onClose: () => viewer.unmount() });
   const content = element("div");
   const viewer = createRoot(content);
   panel.content.append(content);

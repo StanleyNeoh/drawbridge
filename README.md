@@ -37,6 +37,8 @@ bun run tauri build --debug --no-bundle
 
 The first command runs the development app. The second builds an executable with bundled frontend assets. Use `bun run tauri build` for a release build and configure signing for distribution.
 
+Development and release builds both use hosted Drawbridge Cloud by default. To use a local Cloud API, start it separately and run `PUBLIC_CLOUD_URL=http://localhost:3001 bun run tauri dev`. Restart Tauri after changing this address so its HTTP permission matches. The WebView runs at `http://localhost:1420` during development.
+
 ## Run on mobile
 
 For Android, configure the JDK, Android SDK and NDK with `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`. Start an emulator or connect a development device, then run
@@ -88,9 +90,11 @@ The container reads these values at startup. Redeploy after changing them. The s
 | `PUBLIC_APP_URL` | `https://app-drawbridge.ankvale.com` | Workbench links and native browser handoff |
 | `PUBLIC_CLOUD_URL` | `https://cloud-drawbridge.ankvale.com` | Accounts, Drawbridge AI, Cloud storage, opt-in usage and submitted reports |
 
-Use HTTPS origins without paths or credentials. Set both values on Cloud as well. The web and Cloud hosts must share a site for session cookies. Over HTTP on localhost or 127.0.0.1, unset values select the same loopback host on ports 3000 and 3001. The Cloud API must allow the exact browser origin, including its port.
+Use HTTPS origins without paths or credentials. Set both values on Cloud as well. The web and Cloud hosts must share a site for session cookies. In a browser served over HTTP on localhost or 127.0.0.1, unset values select the same loopback host on ports 3000 and 3001. The Cloud API must allow the exact browser origin, including its port.
 
 For a static host, set the variables before `bun run build:app` and serve `apps/app/out/` at the site root, including `_next/` and `runtime/`. For native releases, set them before `bun run tauri build`. Vite generates the matching Tauri HTTP permission for the Cloud API. Changing either address requires a fresh static export or native build. For local overrides, copy `.env.example` to `.env` at the repository root and edit it before running the root Bun scripts.
+
+Deploy the full export together. The supplied Nginx image revalidates HTML and stable filenames, caches successful versioned assets, and prevents caching of error responses. Use the same [cache rules](scripts/cache.conf) on a custom host or CDN. Serve the PDF worker as JavaScript. To update a tab from an older deployment, save your work and reload. Clearing site data can delete Local Forests.
 
 All client settings are public. Keep operator keys in the private Drawbridge Cloud service. Personal keys go directly to the selected Provider. Drawbridge AI requires sign-in and follows the account’s [Usage group](GLOSSARY.md), including daily, per-minute and Model limits.
 
