@@ -32,27 +32,27 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t drawbridge-app:test .
+      - run: docker compose build app
       - name: Verify the public image
         run: |
-          docker run -d --name app -p 127.0.0.1:34567:80 \
-            -e PUBLIC_APP_URL=https://app.example.test/ -e PUBLIC_CLOUD_URL=https://cloud.example.test:8443 drawbridge-app:test
-          trap 'docker rm -f app' EXIT
-          url=http://127.0.0.1:34567
-          curl --retry 5 --retry-all-errors -fsS "$url/" > /dev/null
+          trap 'docker compose down' EXIT
+          docker compose run --rm app nginx -t
+          PUBLIC_APP_URL=https://app.example.test/ PUBLIC_CLOUD_URL=https://cloud.example.test:8443 \
+            docker compose up --wait --wait-timeout 60
+          url=http://127.0.0.1
           for path in / /index.txt; do
-            page=$(curl -fsS "$url$path")
+            page=$(docker compose exec -T app curl -fsS "$url$path")
             grep -Fq 'https://app.example.test' <<<"$page"
             grep -Fq 'https://cloud.example.test:8443' <<<"$page"
             if grep -Fq '.drawbridge.invalid' <<<"$page"; then exit 1; fi
           done
-          docker run --rm -e 'PUBLIC_CLOUD_URL=http://[::1]:3001' -e PUBLIC_APP_URL=HTTPS://APP.EXAMPLE.TEST:443/ drawbridge-app:test nginx -t
+          docker compose run --rm -e 'PUBLIC_CLOUD_URL=http://[::1]:3001' -e PUBLIC_APP_URL=HTTPS://APP.EXAMPLE.TEST:443/ app nginx -t
           for invalid in 'http://bad.test' 'https://example.test:0' 'https://*.example.test' 'https://example.test/a/..'; do
-            if docker run --rm -e "PUBLIC_CLOUD_URL=$invalid" drawbridge-app:test nginx -t; then exit 1; fi
+            if docker compose run --rm -e "PUBLIC_CLOUD_URL=$invalid" app nginx -t; then exit 1; fi
           done
-          curl -fsS "$url/runtime/main.js" > /dev/null
+          docker compose exec -T app curl -fsS -o /dev/null "$url/runtime/main.js"
           for path in /admin /admin.html /api/admin; do
-            test "$(curl -sS -o /dev/null -w '%{http_code}' "$url$path")" = 404
+            test "$(docker compose exec -T app curl -sS -o /dev/null -w '%{http_code}' "$url$path")" = 404
           done
 
   desktop:
