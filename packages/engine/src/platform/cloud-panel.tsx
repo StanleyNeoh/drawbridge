@@ -13,7 +13,10 @@ import { element, sheet } from "./dialogs";
 import { native } from "./runtime";
 import { record } from "./diagnostics";
 
-function Credentials({ onSubmit }: { onSubmit(mode: "login" | "register", email: string, password: string): void }) {
+function Credentials({ draftName, onSubmit }: {
+  draftName?: string;
+  onSubmit(mode: "login" | "register", email: string, password: string): void;
+}) {
   const [register, setRegister] = useState(false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -21,7 +24,8 @@ function Credentials({ onSubmit }: { onSubmit(mode: "login" | "register", email:
     onSubmit(register ? "register" : "login", String(fields.get("email")).trim(), String(fields.get("password")));
   };
   return <>
-    <p>Use Drawbridge AI and open your Forests on other devices. You can keep working locally without signing in.</p>
+    <p>{draftName ? <>Sign in to choose where to save “{draftName}”.</>
+      : "Use Drawbridge AI and open your Forests on other devices. You can keep working locally without signing in."}</p>
     <form className="db-login" onSubmit={submit}>
       <label>Email<input type="email" required name="email" autoComplete="email" maxLength={254} /></label>
       <label>Password<input type="password" required name="password" minLength={12} maxLength={256}
@@ -53,7 +57,9 @@ function AccessDescription({ access }: { access: Profile["account"]["access"] })
   </>;
 }
 
-function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
+type CloudOptions = { reason?: string; newForest?: string };
+
+function Panel({ dismiss, reason, newForest }: CloudOptions & { dismiss(): void }) {
   const [library, setLibrary] = useState<CloudLibrary>();
   const [busy, progress] = useState("Checking account…");
   const [error, fail] = useState("");
@@ -62,7 +68,7 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
   const [adding, toggle] = useState(false);
   const [activeAI, setAI] = useState(false);
   const [target, choose] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [draftName, setDraftName] = useState(newForest);
   const [, rerender] = useState(0);
   useEffect(() => onRemoteChange(() => rerender(n => n + 1)), []);
   const remote = remoteForest(activeRoot());
@@ -114,6 +120,7 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
       if ((await window.drawbridge.getModel()).model === "drawbridge-cloud") await selectAI(false);
       await signOut();
       setLibrary(undefined);
+      setDraftName(undefined);
       toggle(false);
       inform("Signed out. Your local files remain on this device.");
     });
@@ -164,9 +171,9 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
   }
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const title = String(new FormData(event.currentTarget).get("title"));
+    if (!library || !destination || draftName === undefined) return;
     void run("Creating remote Forest…", async () => {
-      if (await createRemote(library!.profile, destination!, title)) dismiss();
+      if (await createRemote(library.profile, destination, draftName)) dismiss();
       else await update();
     }, true);
   }
@@ -208,7 +215,7 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
           <button onClick={closeRemote}>Close remote Forest</button>
         </div>
       </section>}
-      {!user && !busy && <Credentials onSubmit={(action, email, password) =>
+      {!user && !busy && <Credentials draftName={draftName} onSubmit={(action, email, password) =>
         void run(action === "login" ? "Signing in…" : "Creating account…", async () => update(await signIn(action, email, password)))} />}
       {user && <>
         <section className="db-row">
@@ -226,19 +233,21 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
                 {writable.map(c => <option key={c.id} value={c.id}>{storageLabel(c)}</option>)}
               </select>
             </label>
-            {current?.location.kind === "local" && <div className="db-row">
+            {draftName === undefined && current?.location.kind === "local" && <div className="db-row">
               <div className="db-flex"><strong>{current.title}</strong><small>Local · On this device</small></div>
               <button onClick={() => cloneRemote(destination)}>Clone to remote</button>
             </div>}
-            {creating ? <form onSubmit={create}>
-              <label>Remote Forest name<input name="title" maxLength={160} required autoFocus /></label>
+            {draftName !== undefined ? <form onSubmit={create}>
+              <label>Remote Forest name<input name="title" maxLength={160} required autoFocus
+                value={draftName} onChange={event => setDraftName(event.currentTarget.value)} /></label>
               <div className="db-row">
                 <button type="submit" className="primary">Create remote Forest</button>
-                <button type="button" onClick={() => setCreating(false)}>Cancel</button>
+                <button type="button" onClick={() => setDraftName(undefined)}>Cancel</button>
               </div>
-            </form> : <div className="db-row"><button className="primary" onClick={() => setCreating(true)}>New remote Forest</button></div>}
+            </form> : <div className="db-row"><button className="primary" onClick={() => setDraftName("")}>New remote Forest</button></div>}
           </div>}
-          {!destination && <p>Connect storage below to create a remote Forest or clone a local one.</p>}
+          {!destination && <p>{draftName ? <>Connect storage below to create “{draftName}”.</>
+            : "Connect storage below to create a remote Forest or clone a local one."}</p>}
           {!projects.length && <p>No remote Forests yet.</p>}
           {projects.filter(p => p.id !== remote?.project.id).map(p => {
             const connection = connections.find(c => c.id === p.location.connectionId)!;
@@ -331,13 +340,13 @@ function Panel({ dismiss, reason }: { dismiss(): void; reason?: string }) {
   </>;
 }
 
-function show(reason?: string) {
+function show({ reason, newForest }: CloudOptions = {}) {
   if (document.querySelector(".db-cloud")) return;
   const modal = sheet("Drawbridge Cloud", "db-cloud");
   const holder = element("div");
   modal.append(holder);
   const root = createRoot(holder);
-  root.render(<Panel reason={reason} dismiss={() => modal.close()} />);
+  root.render(<Panel reason={reason} newForest={newForest} dismiss={() => modal.close()} />);
   modal.addEventListener("close", () => root.unmount(), { once: true });
   modal.showModal();
 }
@@ -358,12 +367,12 @@ export function installCloud() {
   render();
   badge.onclick = () => show();
   document.getElementById("cloud")!.onclick = () => show();
-  window.addEventListener("drawbridge:cloud", () => show());
+  window.addEventListener("drawbridge:cloud", event => show(event instanceof CustomEvent ? event.detail : undefined));
   const url = new URL(location.href);
   const reason = url.searchParams.get("cloud");
   if (reason && Object.hasOwn(returnMessages, reason)) {
     url.searchParams.delete("cloud");
     history.replaceState(history.state, "", url);
-    show(reason);
+    show({ reason });
   }
 }

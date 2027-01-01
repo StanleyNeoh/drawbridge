@@ -155,6 +155,40 @@ export function finishOpening(opened: boolean) {
   requestedRoot = undefined;
 }
 
+function newForestForm(submit: (name: string, location: "local" | "remote") => void) {
+  const form = element("form");
+  const locations = element("fieldset", "", "db-forest-location");
+  locations.append(element("legend", "New Forest"));
+  function option(value: "local" | "remote", title: string, detail: string) {
+    const label = element("label");
+    const radio = element("input");
+    radio.type = "radio";
+    radio.name = "location";
+    radio.value = value;
+    radio.checked = value === "local";
+    const text = element("span", title);
+    text.append(element("small", detail));
+    label.append(radio, text);
+    locations.append(label);
+    return radio;
+  }
+  option("local", "Local", "On this device");
+  const remote = option("remote", "Cloud", "Sign-in required");
+  const input = element("input");
+  input.placeholder = "New Forest name";
+  input.setAttribute("aria-label", input.placeholder);
+  input.maxLength = 160;
+  input.required = true;
+  const button = element("button", "Create Forest", "primary");
+  locations.onchange = () => { button.textContent = remote.checked ? "Continue to Cloud" : "Create Forest"; };
+  form.onsubmit = event => {
+    event.preventDefault();
+    submit(input.value, remote.checked ? "remote" : "local");
+  };
+  form.append(locations, input, button);
+  return form;
+}
+
 export async function chooseLibrary() {
   if (requestedRoot) {
     const root = requestedRoot;
@@ -189,24 +223,16 @@ export async function chooseLibrary() {
   if (desktop) action("Open folder on disk", openFolder).className = "primary";
   action("Import Forest ZIP", importZip);
   action("Import folder copy", importFolder);
-  const openRemote = element("button", "Open remote Forests");
-  openRemote.onclick = () => {
-    if (busy) return;
+  function openCloud(newForest?: string) {
     modal.close();
-    window.dispatchEvent(new Event("drawbridge:cloud"));
-  };
-  actions.append(openRemote);
-  modal.append(element("p", "New and imported Forests stay on this device. Use ZIP to include hidden .meta files with conversations, notes and links."));
-  const create = element("form");
-  const input = element("input");
-  input.placeholder = "New Forest name";
-  input.setAttribute("aria-label", input.placeholder);
-  input.maxLength = 160;
-  input.required = true;
-  const submit = element("button", "Create Forest", "primary");
-  create.append(input, submit);
-  create.onsubmit = event => { event.preventDefault(); void choose(() => createLibrary(input.value, new Map())); };
-  modal.append(create, alert);
+    window.dispatchEvent(new CustomEvent("drawbridge:cloud", { detail: { newForest } }));
+    return undefined;
+  }
+  action("Open remote Forests", async () => openCloud());
+  modal.append(element("p", "Imports stay on this device. Use ZIP to include hidden .meta files with conversations, notes and links."));
+  modal.append(newForestForm((name, location) => {
+    void choose(async () => location === "remote" ? openCloud(forestName(name)) : createLibrary(name, new Map()));
+  }), alert);
   const list = element("section", "", "db-library-list");
   const roots = await listLibraries();
   if (roots.length) {

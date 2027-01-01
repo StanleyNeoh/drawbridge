@@ -346,12 +346,51 @@ test("Explorer paste supports keep both, cancel and replacement across a restart
   expect(new TextDecoder().decode(restored["Seedlings (2).md"])).toBe("# Incoming");
 });
 
+test("choosing Cloud requires sign-in and canceling leaves no local Forest", async ({ page }) => {
+  await home(page);
+  await page.setViewportSize({ width: 360, height: 700 });
+  const requests: string[] = [];
+  await page.route("**/api/**", route => {
+    requests.push(new URL(route.request().url()).pathname);
+    return route.fulfill({
+      status: 401, json: { error: "Sign in" }, headers: {
+        "Access-Control-Allow-Origin": "https://drawbridge.test", "Access-Control-Allow-Credentials": "true",
+      },
+    });
+  });
+  await page.locator("#choose-folder").click();
+  const library = page.getByRole("dialog", { name: "Open forest" });
+  await expect(library.getByRole("radio", { name: /^Local/ })).toBeChecked();
+  await library.getByRole("radio", { name: /^Cloud/ }).check();
+  await page.getByLabel("New Forest name").fill("Invalid/name");
+  await button(page, "Continue to Cloud").click();
+  await expect(library.getByRole("alert")).toContainText("reserved characters");
+  await page.getByLabel("New Forest name").fill("Expedition");
+  expect(requests).toEqual([]);
+  await button(page, "Continue to Cloud").click();
+  const cloud = page.getByRole("dialog", { name: "Drawbridge Cloud" });
+  await expect(cloud.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(cloud).toContainText("Expedition");
+  await expect(button(page, "Create remote Forest")).toHaveCount(0);
+  await cloud.getByRole("button", { name: "Close" }).click();
+  await page.locator("#choose-folder").click();
+  await expect(library.getByRole("radio", { name: /^Local/ })).toBeChecked();
+  await expect(button(page, "Expedition")).toHaveCount(0);
+  await expect(page.locator("#workspace-location")).toBeHidden();
+  expect(requests).toEqual(["/api/me"]);
+});
+
 test("a new Forest saves edits, rejects stale writes and keeps file identity across moves", async ({ page }) => {
   await home(page);
+  await page.context().setOffline(true);
   await page.locator("#choose-folder").click();
+  await expect(page.getByRole("radio", { name: /^Local/ })).toBeChecked();
   await page.getByLabel("New Forest name").fill("Research");
+  await page.getByRole("radio", { name: /^Cloud/ }).check();
+  await page.getByRole("radio", { name: /^Local/ }).check();
   await button(page, "Create Forest").click();
   await expect(page).toHaveTitle("Research · Drawbridge");
+  await expect(page.locator("#workspace-location")).toHaveText("Local");
   const result = await page.evaluate(async () => {
     const host = window.drawbridge;
     const session = (await host.restoreForest())!.sessionId;

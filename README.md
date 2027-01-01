@@ -15,6 +15,13 @@ Open the local Next.js URL. Choose **Use sample Forest** in the tutorial or **Op
 
 The browser starts at `http://localhost:3000`. Local use and personal Provider keys work with just this checkout. To test accounts, opt-in telemetry, hosted AI or storage locally, run Drawbridge Cloud separately on `http://localhost:3001`. Use the same loopback hostname for both.
 
+## Create a Forest
+
+Choose **Open forest** and enter a name under **New Forest**.
+
+- **Local** is selected by default, even when signed in. Choose **Create Forest** to save on this device. No account or internet connection is required.
+- **Cloud** requires sign-in. Choose **Continue to Cloud**, sign in if prompted, and select a writable storage destination. Check the name and location before choosing **Create remote Forest**. Signing in leaves existing Local Forests on this device.
+
 ## Open an existing Forest
 
 This release reads the [current Forest format](docs/adr/0012-require-current-contracts.md) only. A Forest uses a version 2 manifest and version 1 Node records. For other formats, keep an untouched backup and use the matching application release to access the data. There is no automatic conversion. A folder of source documents without Forest metadata can start a new Forest.
@@ -37,7 +44,7 @@ bun run tauri build --debug --no-bundle
 
 The first command runs the development app. The second builds an executable with bundled frontend assets. Use `bun run tauri build` for a release build and configure signing for distribution.
 
-Development and release builds both use hosted Drawbridge Cloud by default. To use a local Cloud API, start it separately and run `PUBLIC_CLOUD_URL=http://localhost:3001 bun run tauri dev`. Restart Tauri after changing this address so its HTTP permission matches. The WebView runs at `http://localhost:1420` during development.
+For Cloud features, development and release builds contact `https://cloud-drawbridge.ankvale.com` by default. The server address is independent of where each Forest is saved. To use a local Cloud API, start it separately and run `PUBLIC_CLOUD_URL=http://localhost:3001 bun run tauri dev`. Restart Tauri after changing this address so its HTTP permission matches. The WebView runs at `http://localhost:1420` during development.
 
 ## Run on mobile
 

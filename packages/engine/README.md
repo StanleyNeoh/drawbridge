@@ -6,7 +6,9 @@ Use Drawbridge locally without signing in. The same workbench runs in the browse
 
 ## Open or move a forest
 
-Choose **Open forest** to create a local Forest, import a ZIP or copy a folder into this device. On desktop, choose **Open folder on disk** to work in place. A browser folder import can omit hidden files. Use a ZIP that includes the hidden .meta directory to transfer saved work and links. Click the Drawbridge logo in the title bar to return to Home and resume the most recent Forest.
+Choose **Open forest** and enter a name under **New Forest**. Keep **Local** selected and choose **Create Forest** to work offline on this device. For a Remote Forest, select **Cloud** and **Continue to Cloud**. Sign in if prompted, select a writable location and choose **Create remote Forest**. Signing in never moves a Local Forest.
+
+To import a Forest, choose **Import Forest ZIP** or **Import folder copy**. Imports stay on this device. On desktop, choose **Open folder on disk** to work in place. A browser folder import can omit hidden files. Use a ZIP that includes the hidden .meta directory to transfer saved work and links. Click the Drawbridge logo in the title bar to return to Home and resume the most recent Forest.
 
 For the [interactive tour](https://drawbridge.ankvale.com/), choose **Use sample Forest** in the tutorial or **Open example paper** on Home. The **Forest ecology** example opens *The Wood Wide Web* in `Forest networks.pdf`. Choose **Mycorrhizae** to read the saved example answer, or **Field notes.md** to edit the attached notes. Both have a **Jump to anchor** control for the highlighted sentence. The example works offline and keeps your changes.
 
