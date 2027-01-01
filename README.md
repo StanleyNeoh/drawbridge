@@ -1,4 +1,4 @@
-# Drawbridge v1.0.0
+# Drawbridge v1.0.1
 
 Open a local folder as a Forest and connect Conversations, PDFs, images and Markdown documents. Tauri 2 on desktop and mobile and the [web client](https://app-drawbridge.ankvale.com/) run the same Workbench. See the [tour](https://drawbridge.ankvale.com/), [guide](packages/engine/README.md), [glossary](GLOSSARY.md) and [repository split](docs/adr/0009-deploy-clients-and-cloud-separately.md).
 
