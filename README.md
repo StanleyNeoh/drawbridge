@@ -124,7 +124,7 @@ Deploy the full export together. The supplied Nginx image revalidates HTML and s
 
 All client settings are public. Keep operator keys in the private Drawbridge Cloud service. Personal keys go directly to the selected Provider. The Free group can include Drawbridge AI without a personal API key. Hosted access requires sign-in and follows the account’s [Usage group](GLOSSARY.md), including daily, per-minute and Model limits.
 
-In **Drawbridge Cloud**, check the effective group, its expiry and any available pricing plans. A Subscription renews until canceled. A Pass lasts for the stated number of days from payment. An administrator assignment takes priority without pausing the paid period.
+New members enter the six-digit code emailed to them in **Drawbridge Cloud**. If the service requires administrator approval, choose **Refresh** after approval. The panel then shows the effective group, its expiry and any available pricing plans. A Subscription renews until canceled. A Pass lasts for the stated number of days from payment. An administrator assignment takes priority without pausing the paid period.
 
 [Cloud access](docs/adr/0011-separate-group-access-from-purchases.md) controls Drawbridge AI. Working with local files or Git requires no Drawbridge account.
 

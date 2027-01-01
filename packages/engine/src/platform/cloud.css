@@ -6,6 +6,7 @@
 .db-sheet .db-flex { flex: 1 1 180px; min-width: 0; }
 .db-sheet .db-link { color: var(--accent); }
 .db-cloud-content { padding: 0; margin: 0; min-width: 0; border: 0; }
+.db-cloud-content .db-flex { overflow-wrap: anywhere; }
 .db-cloud-content > section + section { border-top: 1px solid var(--line); margin-top: 18px; }
 .db-cloud h3 { font-size: 16px; }
 .db-cloud :is(p, small) { margin: 6px 0 10px; }
@@ -19,6 +20,7 @@
 .db-cloud :is(input,select,textarea) { box-sizing: border-box; }
 .db-cloud form label, .db-sheet .db-description { display: grid; gap: 4px; font-weight: 500; }
 .db-cloud form label > :is(input,select) { width: 100%; min-width: 0; font-weight: 400; }
+.db-cloud input[autocomplete="one-time-code"] { font-variant-numeric: tabular-nums; letter-spacing: .2em; }
 .db-notice > :not(:empty) { margin-bottom: 12px; }
 .db-log {
   margin-block: 12px; max-height: min(330px, 42dvh); overflow: auto; user-select: text;

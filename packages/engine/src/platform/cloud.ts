@@ -5,7 +5,7 @@ import { wrappingKey } from "./vault";
 
 export class CloudError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  constructor(status: number, message: string, readonly retryAfter = 0) { super(message); this.status = status; }
 }
 const sessionKey = "drawbridge-cloud-session:" + cloudOrigin;
 const binding = new TextEncoder().encode(sessionKey);
@@ -66,7 +66,7 @@ export async function checked(response: Response) {
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
   const message = typeof data.error === "string" ? data.error : "Drawbridge Cloud is unavailable on this server.";
-  throw new CloudError(response.status, message);
+  throw new CloudError(response.status, message, Number(response.headers.get("Retry-After")) || 0);
 }
 export async function cloudJSON<T>(path: string, method = "GET", data?: unknown, anonymous = false): Promise<T> {
   const response = await checked(await cloudRequest(path, { method, ...(data !== undefined ? {
@@ -78,10 +78,19 @@ export async function cloudJSON<T>(path: string, method = "GET", data?: unknown,
   return response.json();
 }
 function requireProfile(value: Profile) {
-  if (!value?.account?.id || !value.account.access?.groupId || !Array.isArray(value.pricing) || !Array.isArray(value.ai?.choices)) {
+  if (!value?.account?.id || !value.account.access?.groupId || !Array.isArray(value.pricing) || !Array.isArray(value.ai?.choices) ||
+      !["pending", "verified", "exempt"].includes(value.account.emailStatus) ||
+      !["not_required", "pending", "approved"].includes(value.account.approval) ||
+      (value.account.emailStatus === "pending" ? typeof value.confirmation?.codeSent !== "boolean" ||
+        !Number.isInteger(value.confirmation.retryAfter) : value.confirmation !== null)) {
     throw new CloudError(0, "This Cloud service returned an unsupported account profile. Use a matching Workbench and Cloud release.");
   }
   return value;
+}
+
+export function pendingAccess({ account }: Profile) {
+  if (account.emailStatus === "pending") return "Confirm your email in Drawbridge Cloud to use Drawbridge AI.";
+  if (account.approval === "pending") return "An administrator must approve your account before you can use Drawbridge AI.";
 }
 
 export async function profile() {
@@ -111,6 +120,7 @@ export async function cloudChat(init: RequestInit) {
   // Authenticate outside Provider traffic recording. A request snapshot never sees a session token.
   try {
     const current = await profile();
+    if (pendingAccess(current)) return new Response(null, { status: 403 });
     if (!current.ai.available) return new Response(null, { status: 503 });
   } catch (error) {
     if (error instanceof CloudError && error.status === 401) return new Response(null, { status: 401 });

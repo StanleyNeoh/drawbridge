@@ -64,6 +64,7 @@ To extract a section, place the cursor at its end in Edit mode, choose **Edit wi
 
 Use the cloud button in the title bar or **Settings → Cloud & privacy → Open Drawbridge Cloud**. Sign in or create an account. Signing in leaves your current Forest in its existing location.
 
+- After registration, enter the six-digit code from your email and choose **Confirm email**. Codes expire after 10 minutes. Use **Resend code** if needed. If the panel shows **Awaiting approval**, an administrator must approve your account. Choose **Refresh** to check again.
 - Choose **Use Drawbridge AI** for hosted text Conversations without a personal API key. The Cloud panel shows the current Provider, Model and daily allowance. Drawbridge sends your question, branch history and permitted text evidence through its server to the Provider chosen by the operator. **Switch to Local mock** returns to offline answers.
 - **Manage billing** opens the billing portal. A Pass or Subscription can change which Models and request limits are available. Your Forests and Git access are independent of your Drawbridge account.
 

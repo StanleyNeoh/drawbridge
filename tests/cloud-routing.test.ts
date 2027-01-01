@@ -44,12 +44,16 @@ test("personal keys stay with their Provider while hosted chat and anonymous tel
   const original = globalThis.fetch;
   const sent: { url: string; headers: Headers; credentials?: RequestCredentials; redirect?: RequestRedirect }[] = [];
   const api = "https://cloud-drawbridge.ankvale.com/api/";
-  let signedIn = false, complete = false;
+  let signedIn = false, complete = false, pending = "";
   globalThis.fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
     const request = { url: String(url), headers: new Headers(init?.headers), credentials: init?.credentials, redirect: init?.redirect };
     sent.push(request);
     if (request.url === api + "me") return signedIn
-      ? Response.json({ account: { id: "member", access: complete ? { groupId: "default" } : undefined }, pricing: [], ai: { available: true, choices: [] } })
+      ? Response.json({ account: { id: "member", access: { groupId: "default" },
+          emailStatus: complete ? (pending === "email" ? "pending" : "verified") : undefined,
+          approval: pending === "approval" ? "pending" : "not_required" },
+        confirmation: pending === "email" ? { codeSent: true, retryAfter: 10 } : null,
+        pricing: [], ai: { available: true, choices: [] } })
       : Response.json({ error: "Sign in" }, { status: 401 });
     return Response.json({});
   }, { preconnect: original.preconnect });
@@ -72,6 +76,11 @@ test("personal keys stay with their Provider while hosted chat and anonymous tel
     await assert.rejects(providerTransport(chat, init), /unsupported account profile/);
     assert.equal(sent.pop()?.url, api + "me");
     complete = true;
+    for (pending of ["email", "approval"]) {
+      assert.equal((await providerTransport(chat, init)).status, 403);
+      assert.equal(sent.pop()?.url, api + "me");
+    }
+    pending = "";
     await providerTransport(chat, init);
     assert.deepEqual(sent.map(r => r.url), [api + "me", api + "me", chat]);
     assert.equal(sent.at(-1)!.credentials, "include");

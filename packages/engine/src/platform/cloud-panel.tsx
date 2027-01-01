@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { Profile } from "../../../cloud/src/index";
-import { CloudError, cloudJSON, profile, signIn, signOut } from "./cloud";
+import { CloudError, cloudJSON, pendingAccess, profile, signIn, signOut } from "./cloud";
 import { element, sheet } from "./dialogs";
 import { native } from "./runtime";
 
@@ -20,13 +20,54 @@ function Credentials({ onSubmit }: {
       <label>Email<input type="email" required name="email" autoComplete="email" maxLength={254} /></label>
       <label>Password<input type="password" required name="password" minLength={12} maxLength={256}
         autoComplete={register ? "new-password" : "current-password"} /></label>
-      {register && <small>Use at least 12 characters.</small>}
+      {register && <small>Use at least 12 characters. We’ll email you a code to confirm your address.</small>}
       <div className="db-row">
         <button className="primary" type="submit">{register ? "Create account" : "Sign in"}</button>
         <button type="button" onClick={() => setRegister(!register)}>{register ? "Back to sign in" : "Register"}</button>
       </div>
     </form>
   </>;
+}
+
+function ConfirmEmail({ confirmation, review, verify, resend }: {
+  confirmation: NonNullable<Profile["confirmation"]>;
+  review: boolean;
+  verify(code: string): void;
+  resend(): void;
+}) {
+  const [wait, setWait] = useState(confirmation.retryAfter);
+  useEffect(() => {
+    setWait(confirmation.retryAfter);
+    if (!confirmation.retryAfter) return;
+    const until = Date.now() + confirmation.retryAfter * 1000;
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      setWait(remaining);
+      if (!remaining) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [confirmation]);
+  return <section>
+    <h3>Confirm your email</h3>
+    <p>{confirmation.codeSent
+      ? "Enter the six-digit code from your latest Drawbridge email. It expires in 10 minutes."
+      : "Request a new code to confirm your email and continue."}</p>
+    {review && <p>After confirmation, an administrator must approve your account before you can use Drawbridge AI.</p>}
+    <form onSubmit={event => {
+      event.preventDefault();
+      verify(String(new FormData(event.currentTarget).get("code")));
+    }}>
+      {confirmation.codeSent && <label>Confirmation code
+        <input name="code" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6} />
+      </label>}
+      <div className="db-row">
+        {confirmation.codeSent && <button type="submit" className="primary">Confirm email</button>}
+        <button type="button" disabled={wait > 0} onClick={event => { event.currentTarget.form?.reset(); resend(); }}>
+          {wait > 0 ? "Resend code in " + (wait > 60 ? Math.ceil(wait / 60) + " min" : wait + "s") : "Resend code"}
+        </button>
+      </div>
+    </form>
+  </section>;
 }
 
 const returnMessages: Record<string, string> = {
@@ -112,6 +153,30 @@ function Panel({ reason }: { reason?: string }) {
     });
   }
   const refresh = () => void run("Refreshing…", () => update());
+  function verify(code: string) {
+    void run("Confirming email…", async () => {
+      try { await cloudJSON("me/verify-email", "POST", { code }); }
+      catch (error) {
+        if (error instanceof CloudError && error.status === 410) await update();
+        throw error;
+      }
+      await update();
+      inform("Email confirmed.");
+    });
+  }
+  function resend() {
+    void run("Sending a new code…", async () => {
+      try { await cloudJSON("me/resend-verification", "POST"); }
+      catch (error) {
+        if (error instanceof CloudError && error.retryAfter && user?.confirmation) {
+          setUser({ ...user, confirmation: { ...user.confirmation, retryAfter: error.retryAfter } });
+        }
+        throw error;
+      }
+      await update();
+      inform("A new confirmation code is on its way. Use the latest email.");
+    });
+  }
 
   return <>
     <div ref={status} className="db-notice">
@@ -122,15 +187,29 @@ function Panel({ reason }: { reason?: string }) {
     </div>
     <fieldset disabled={!!busy} className="db-cloud-content">
       {!user && !busy && <Credentials onSubmit={(action, email, password) =>
-        void run(action === "login" ? "Signing in…" : "Creating account…", async () => update(await signIn(action, email, password)))} />}
+        void run(action === "login" ? "Signing in…" : "Creating account…", async () => {
+          const current = await signIn(action, email, password);
+          await update(current);
+          if (action === "register" && current.confirmation && !current.confirmation.codeSent) {
+            fail("Your account was created, but we couldn’t send your code. Try again in a minute.");
+          }
+        })} />}
       {user && <>
         <section className="db-row">
           <div className="db-flex"><strong>{user.account.email} · {user.account.access.groupName}</strong>
             <AccessDescription access={user.account.access} />
           </div>
-          <button onClick={refresh}>Refresh</button><button onClick={logout}>Sign out</button>
+          <div className="db-row">
+            <button onClick={refresh}>Refresh</button>
+            <button onClick={logout}>Sign out</button>
+          </div>
         </section>
-        <section>
+        {user.confirmation ? <ConfirmEmail key={user.account.id} confirmation={user.confirmation}
+          review={user.account.approval === "pending"} verify={verify} resend={resend} /> :
+        user.account.approval === "pending" ? <section>
+          <h3>Awaiting approval</h3>
+          <p>{pendingAccess(user)} Choose <strong>Refresh</strong> to check again.</p>
+        </section> : <section>
           <h3>Drawbridge AI</h3>
           {!!user.ai.choices.length && (user.ai.choices.length > 1 || !defaultChoice) &&
           <label>Drawbridge AI model
@@ -159,7 +238,7 @@ function Panel({ reason }: { reason?: string }) {
               {activeAI ? "Switch to Local mock" : "Use Drawbridge AI"}
             </button>
           </> : <p>Drawbridge AI is unavailable for this account.</p>}
-        </section>
+        </section>}
         {(user.portal || !!user.pricing.length) && <section>
           <h3>Plans and billing</h3>
           {user.account.access.source === "manual" && !!user.pricing.length && <p>

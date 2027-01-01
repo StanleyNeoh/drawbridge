@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "rea
 import { modelCatalog, providerForModel, type ModelId, type ModelProviderId, type ModelStatus } from "../../shared/model-catalog";
 import { FormActions, FormStatus, TaskForm, type FormFeedback } from "../components/fluent/form";
 import { ipcErrorMessage } from "../ipc-error";
-import { profile } from "../../platform/cloud";
+import { pendingAccess, profile } from "../../platform/cloud";
 
 const providers = Object.entries(modelCatalog) as Array<[ModelProviderId, typeof modelCatalog[ModelProviderId]]>;
 
@@ -83,8 +83,9 @@ export function ModelSettings({ host, visible }: { host: ModelSettingsHost; visi
     setPending("save");
     showFeedback(undefined);
     try {
-      if (providerId === "drawbridge" && !(await profile()).ai.available) {
-        throw new Error("Drawbridge AI is unavailable on this server.");
+      if (providerId === "drawbridge") {
+        const current = await profile();
+        if (!current.ai.available) throw new Error(pendingAccess(current) ?? "Drawbridge AI is unavailable on this server.");
       }
       const settings = await host.setModel(modelId, provider.requiresKey ? key : "");
       display(settings);

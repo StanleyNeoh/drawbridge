@@ -47,6 +47,8 @@ export interface ProviderChoice {
 export interface Account {
   id: string;
   email: string;
+  emailStatus: "pending" | "verified" | "exempt";
+  approval: "not_required" | "pending" | "approved";
   role: "member" | "admin";
   disabled: boolean;
   dailyLimit: number | null;
@@ -66,6 +68,7 @@ export interface Account {
 }
 export interface Profile {
   account: Account;
+  confirmation: { codeSent: boolean; retryAfter: number } | null;
   ai: { available: boolean; limit: number; provider: string; model: string;
     choices: ProviderChoice[]; preferred: string | null; defaultModelId: string | null };
   pricing: Array<{ id: string; name: string; description: string; billing: "recurring" | "one_time"; price: string;
