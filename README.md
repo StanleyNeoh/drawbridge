@@ -122,9 +122,9 @@ For a static host, set the variables before `bun run build:app` and serve `apps/
 
 Deploy the full export together. The supplied Nginx image revalidates HTML and stable filenames, caches successful versioned assets, and prevents caching of error responses. Use the same [cache rules](scripts/cache.conf) on a custom host or CDN. Serve the PDF worker as JavaScript. To update a tab from an older deployment, save your work and reload. Clearing site data can delete Local Forests.
 
-All client settings are public. Keep operator keys in the private Drawbridge Cloud service. Personal keys go directly to the selected Provider. Drawbridge AI requires sign-in and follows the account’s [Usage group](GLOSSARY.md), including daily, per-minute and Model limits.
+All client settings are public. Keep operator keys in the private Drawbridge Cloud service. Personal keys go directly to the selected Provider. The Free group can include Drawbridge AI without a personal API key. Hosted access requires sign-in and follows the account’s [Usage group](GLOSSARY.md), including daily, per-minute and Model limits.
 
-In **Drawbridge Cloud**, check the effective group, its expiry and any available Offers. A Subscription renews until canceled. A Pass lasts for the stated number of days from payment. An administrator assignment takes priority without pausing the paid period.
+In **Drawbridge Cloud**, check the effective group, its expiry and any available pricing plans. A Subscription renews until canceled. A Pass lasts for the stated number of days from payment. An administrator assignment takes priority without pausing the paid period.
 
 [Cloud access](docs/adr/0011-separate-group-access-from-purchases.md) controls Drawbridge AI. Working with local files or Git requires no Drawbridge account.
 

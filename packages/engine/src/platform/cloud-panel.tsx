@@ -47,6 +47,7 @@ function AccessDescription({ access }: { access: Profile["account"]["access"] })
 
 function Panel({ reason }: { reason?: string }) {
   const [user, setUser] = useState<Profile>();
+  const defaultChoice = user?.ai.choices.find(choice => choice.id === user.ai.defaultModelId);
   const [busy, progress] = useState("Checking account…");
   const [error, fail] = useState("");
   const [message, inform] = useState(reason && returnMessages[reason] || "");
@@ -98,10 +99,10 @@ function Panel({ reason }: { reason?: string }) {
     });
   }
 
-  function visit(...[type, offer]: ["portal"] | ["checkout", string]) {
+  function visit(...[type, plan]: ["portal"] | ["checkout", string]) {
     void run("Preparing secure link…", async () => {
       const url = (await cloudJSON<{ url: string }>("billing/" + type +
-          (type === "checkout" ? "?offer=" + encodeURIComponent(offer) : ""), "POST")).url;
+          (type === "checkout" ? "?plan=" + encodeURIComponent(plan) : ""), "POST")).url;
       const trusted = ["https://checkout.stripe.com", "https://billing.stripe.com"];
       if (!trusted.includes(new URL(url).origin)) throw new Error("Unexpected link destination.");
       if (native) {
@@ -131,25 +132,27 @@ function Panel({ reason }: { reason?: string }) {
         </section>
         <section>
           <h3>Drawbridge AI</h3>
-          {!!user.ai.choices.length && (user.ai.choices.length > 1 || !user.ai.choices.some(p => p.id === user.ai.defaultProviderId)) &&
-          <label>Drawbridge AI provider
+          {!!user.ai.choices.length && (user.ai.choices.length > 1 || !defaultChoice) &&
+          <label>Drawbridge AI model
             <select value={user.ai.preferred ?? ""} onChange={event => {
               const id = event.target.value || null;
-              void run("Changing provider…", async () => {
-                await cloudJSON("me/provider", "PUT", { id });
+              void run("Changing model…", async () => {
+                await cloudJSON("me/model", "PUT", { id });
                 await update();
-                inform("AI provider updated for this account.");
+                inform("Drawbridge AI model updated for this account.");
               });
             }}>
-              <option value="">Group default · {user.ai.choices.find(p => p.id === user.ai.defaultProviderId)?.name ?? "Unavailable"}</option>
+              <option value="">Group default · {defaultChoice ? defaultChoice.name + " · " + defaultChoice.model : "Unavailable"}</option>
               {user.ai.choices.map(p => <option key={p.id} value={p.id}>{p.name} · {p.model} · {p.destination}</option>)}
             </select>
           </label>}
           {user.ai.available ? <>
             <p>{user.ai.model} · {user.account.requestsToday} of {user.ai.limit} requests used today · Resets at midnight UTC</p>
-            <small>Up to {user.account.access.requestsPerMinute} requests per minute across all Models</small>
-            {user.ai.choices.filter(p => p.dailyCap).map(p => <small key={p.id}>
-              {p.name} · {p.requestsToday ?? 0} of {p.dailyCap} Model requests used today
+            <small>Up to {user.account.access.requestsPerMinute} requests per minute across all models</small>
+            {user.ai.choices.filter(p => p.dailyCap || p.requestsPerMinute).map(p => <small key={p.id}>
+              {p.name} · {p.model}
+              {p.dailyCap && <> · {p.requestsToday ?? 0} of {p.dailyCap} used today</>}
+              {p.requestsPerMinute && <> · {p.requestsPerMinute} per minute</>}
             </small>)}
             <p>Drawbridge sends your question, branch history and permitted text evidence to {user.ai.provider} through its server.</p>
             <button onClick={() => void run("Switching Model…", () => selectAI(!activeAI))}>
@@ -164,10 +167,11 @@ function Panel({ reason }: { reason?: string }) {
           </p>}
           {user.pricing.map(o => <div key={o.id} className="db-row db-offer">
             <div className="db-flex"><strong>{o.name} · {o.price}</strong>
+              {o.description && <small>{o.description}</small>}
               <small>{o.dailyLimit} AI requests/day</small>
-              {o.kind === "pass" && <small>One payment · No automatic renewal</small>}
+              {o.billing === "one_time" && <small>One payment · No automatic renewal</small>}
             </div>
-            <button onClick={() => visit("checkout", o.id)}>{o.kind === "pass" ? "Buy " : "Subscribe to "}{o.name}</button>
+            <button onClick={() => visit("checkout", o.id)}>{o.billing === "one_time" ? "Buy " : "Subscribe to "}{o.name}</button>
           </div>)}
           <div className="db-row">
             {user.portal && <button onClick={() => visit("portal")}>Manage billing</button>}

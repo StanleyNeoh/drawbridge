@@ -41,6 +41,7 @@ export interface ProviderChoice {
   model: string;
   destination: string;
   dailyCap?: number;
+  requestsPerMinute?: number;
   requestsToday?: number;
 }
 export interface Account {
@@ -53,7 +54,6 @@ export interface Account {
   access: {
     groupId: string;
     groupName: string;
-    revision: number;
     source: "default" | "manual" | "subscription" | "pass";
     endsAt: number | null;
     nextGroup: string | null;
@@ -67,8 +67,8 @@ export interface Account {
 export interface Profile {
   account: Account;
   ai: { available: boolean; limit: number; provider: string; model: string;
-    choices: ProviderChoice[]; preferred: string | null; defaultProviderId: string | null };
-  pricing: Array<{ id: string; name: string; kind: "subscription" | "pass"; price: string;
+    choices: ProviderChoice[]; preferred: string | null; defaultModelId: string | null };
+  pricing: Array<{ id: string; name: string; description: string; billing: "recurring" | "one_time"; price: string;
     durationDays: number | null; dailyLimit: number }>;
   portal: boolean;
 }

@@ -13,6 +13,6 @@ This supersedes the format exceptions in [ADR 0005](0005-allow-breaking-changes-
 
 ## Cloud and releases
 
-Initialize schema version 2 in a fresh SQLite file or an empty dedicated PostgreSQL schema. Existing databases must carry the current schema marker. Never erase or convert a rejected installation. Keep the matching deployment, key, database and objects available for recovery. Reconcile external billing separately.
+Initialize schema version 3 in a fresh SQLite file or an empty dedicated PostgreSQL schema. Existing databases must carry the current schema marker. Never erase or convert a rejected installation. Keep the matching deployment, key, database and objects available for recovery. Reconcile external billing separately.
 
-Update the shared Cloud contract in both repositories together. Clients use effective AI access and Offer IDs. Local files and Git are independent of the Cloud contract. The public site reads Offers and GitHub release metadata. The release archive remains available for users who need a particular version. A past download does not imply support for that build on the current service.
+Update the shared Cloud contract in both repositories together. Clients use effective AI access and pricing plan IDs. Local files and Git are independent of the Cloud contract. The public site reads published pricing plans and GitHub release metadata. The release archive remains available for users who need a particular version. A past download does not imply support for that build on the current service.

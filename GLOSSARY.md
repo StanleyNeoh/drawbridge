@@ -13,17 +13,20 @@ The files stored with a **Provider** and available to the user in Drawbridge. A 
 **Model**:
 A named capability offered by a **Provider** that processes input to produce output.
 
-**Drawbridge AI provider**:
-A named choice of **Provider** and **Model** managed by the operator for use through Drawbridge AI. Several choices can share a Provider connection and its credentials. A group grants each choice separately.
+**Drawbridge provider**:
+A named service connection configured in Cloud’s private YAML catalog for Drawbridge AI. It has one endpoint, one Drawbridge API key and one or more supported **Models**. The same service can have several connections with different keys. Members manage their personal keys separately.
+
+**Model permission**:
+Access to a specific **Model** on a specific **Drawbridge provider** in a **Usage group**. It can set additional daily and per-minute request limits for each member. Adding a Model to a provider leaves existing permissions unchanged.
 
 **Usage group**:
-A set of account permissions. It specifies allowed **Drawbridge AI providers**, one default choice when applicable, daily and per-minute request limits and optional Model caps. It has no price.
+A named set of **Model permissions** in Cloud’s catalog. The first permission is the default choice. Its daily and per-minute limits apply per account across all allowed Models. A group has no price.
 
-**Offer**:
-A way of providing a **Usage group**. Several Offers can grant the same group. A paid Offer defines either recurring billing or one payment for a fixed number of days. Publication and availability for purchase are independent.
+**Pricing plan**:
+A named way of providing a **Usage group**. Several plans can grant the same group. A plan has a public description and a payment schedule. Free uses the default group. Paid access can recur or last a fixed number of days after one payment. Publication and availability for purchase are independent.
 
 **Subscription**:
-A recurring agreement for an **Offer**. Each eligible billing period can grant a **Group assignment**.
+A recurring agreement for a **Pricing plan**. Each eligible billing period can grant a **Group assignment**.
 
 **Pass**:
 A purchase that grants a **Group assignment** for a fixed duration from confirmed payment, with no automatic renewal.
@@ -32,7 +35,7 @@ A purchase that grants a **Group assignment** for a fixed duration from confirme
 A record of why an account has a **Usage group** and for how long. A manual assignment takes priority over a Subscription or Pass, which takes priority over the default group. A manual assignment leaves the billing period unchanged.
 
 **Account exception**:
-A temporary or ongoing override of an account’s daily AI allowance. **Usage groups** control which **Drawbridge AI providers** the account may use.
+A temporary or ongoing override of an account’s daily AI allowance. The **Usage group** still controls which Models an account may use.
 
 **Forest**
 A portable workspace containing **Forest Nodes** and their relationships. Each Forest has a unique identity in its manifest. The Workbench saves files on the current device, either in the app’s IndexedDB library or in a desktop folder selected by the user. Editing works offline and requires no account.
