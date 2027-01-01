@@ -52,28 +52,8 @@ export function children(path: string) {
     .sort((a, b) => basename(a.path).localeCompare(basename(b.path)));
 }
 
-// A remote editing session owns only memory. Its entries, including Store
-// initialization, must never reach the device library or survive closing the session.
-const remote = new Map<string, () => void>();
-export const remotePath = (path: string) => path.startsWith("/remote/");
-
-export function mountRemote(root: string, files: Map<string, Blob | undefined>, changed: () => void) {
-  if (!remotePath(root) || root.split("/").length !== 4 || entries.has(root)) {
-    throw fileError("EINVAL", "Invalid remote workspace path.");
-  }
-  const staged = stage(root, files);
-  const parent = dirname(root);
-  entries.set(parent, entry(parent));
-  for (const item of staged) entries.set(item.path, item);
-  remote.set(root, changed);
-  return () => {
-    remote.delete(root);
-    for (const item of subtree(parent)) entries.delete(item.path);
-  };
-}
-
 const opening = new Set<string>();
-const durable = ({ path }: Entry) => !remotePath(path) && !path.startsWith("/inbox/") && !path.startsWith("/samples/")
+const durable = ({ path }: Entry) => !path.startsWith("/inbox/") && !path.startsWith("/samples/")
   && !Array.from(opening).some(root => within(path, root));
 
 async function persist(puts: Entry[], deletes: Entry[]) {
@@ -90,11 +70,6 @@ async function apply(puts: Entry[], deletes: Entry[] = []) {
   await persist(puts.filter(durable), deletes.filter(durable));
   for (const item of deletes) entries.delete(item.path);
   for (const item of puts) entries.set(item.path, item);
-  for (const [root, changed] of remote) {
-    if (opening.has(root)) continue;
-    const touches = ({ path }: Entry) => within(path, root) && !within(path, root + "/.meta/provider-traffic");
-    if (puts.some(touches) || deletes.some(touches)) changed();
-  }
 }
 
 // Called after acquiring the Forest lock, before publishing a session. Stage
@@ -112,7 +87,7 @@ export async function initializeForest<T>(root: string, action: () => Promise<T>
     await queued(async () => {
       const changed = subtree(root).filter(item => original.get(item.path) !== item);
       const removed = Array.from(original.values()).filter(item => !entries.has(item.path));
-      if (!remotePath(root)) await persist(changed, removed);
+      await persist(changed, removed);
       opening.delete(root);
     });
     return result;
@@ -136,7 +111,7 @@ export function reload(root = "/") {
     if (top) entries.set(top.path, readEntry(top));
     for (const item of rows) entries.set(item.path, readEntry(item));
     if (root === "/") {
-      for (const path of ["/", "/profile", "/profile/examples", "/libraries", "/inbox", "/samples", "/remote"]) {
+      for (const path of ["/", "/profile", "/profile/examples", "/libraries", "/inbox", "/samples"]) {
         if (!entries.has(path)) entries.set(path, entry(path));
       }
     }
@@ -162,11 +137,27 @@ function stage(root: string, files: Map<string, Blob | undefined>) {
   return [...imported.values()];
 }
 
-export function install(root: string, files: Map<string, Blob | undefined>, replace = false) {
+// A Git operation can spend time on the network. Compare the actual Blob
+// identities under the write queue before publishing any part of its result.
+export function applySnapshot(root: string, before: Map<string, Blob | undefined>, after: Map<string, Blob | undefined>) {
+  return queued(async () => {
+    getEntry(root);
+    const previous = subtree(root).filter(item => item.path !== root);
+    const name = (item: Entry) => item.path.slice(root.length + 1);
+    if (previous.length !== before.size || previous.some(item => !before.has(name(item)) || item.data !== before.get(name(item)))) {
+      throw fileError("EBUSY", "The Forest changed during this command. Check git status and try again.");
+    }
+    const puts = stage(root, after).filter(item => item.path !== root &&
+      (!before.has(name(item)) || before.get(name(item)) !== item.data));
+    await apply(puts, previous.filter(item => !after.has(name(item))));
+  });
+}
+
+export function install(root: string, files: Map<string, Blob | undefined>) {
   return queued(async () => {
     validateParent(root);
     const previous = subtree(root);
-    if (!replace && previous.some(item => item.path !== root || item.data)) {
+    if (previous.some(item => item.path !== root || item.data)) {
       throw fileError("EEXIST", "This Forest already exists.");
     }
     await apply(stage(root, files), previous);

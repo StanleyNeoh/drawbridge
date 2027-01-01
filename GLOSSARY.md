@@ -17,7 +17,7 @@ A named capability offered by a **Provider** that processes input to produce out
 A named choice of **Provider** and **Model** managed by the operator for use through Drawbridge AI. Several choices can share a Provider connection and its credentials. A group grants each choice separately.
 
 **Usage group**:
-A set of account permissions. It specifies allowed **Drawbridge AI providers**, one default choice when applicable, daily and per-minute request limits, optional Model caps, and permitted **Hosted storage** destinations with a shared quota. It has no price.
+A set of account permissions. It specifies allowed **Drawbridge AI providers**, one default choice when applicable, daily and per-minute request limits and optional Model caps. It has no price.
 
 **Offer**:
 A way of providing a **Usage group**. Several Offers can grant the same group. A paid Offer defines either recurring billing or one payment for a fixed number of days. Publication and availability for purchase are independent.
@@ -32,31 +32,19 @@ A purchase that grants a **Group assignment** for a fixed duration from confirme
 A record of why an account has a **Usage group** and for how long. A manual assignment takes priority over a Subscription or Pass, which takes priority over the default group. A manual assignment leaves the billing period unchanged.
 
 **Account exception**:
-A temporary or ongoing override of an account’s daily AI allowance or shared hosted quota. Only a **Usage group** grants access to a hosted destination.
+A temporary or ongoing override of an account’s daily AI allowance. **Usage groups** control which **Drawbridge AI providers** the account may use.
 
-**Forest**:
-A portable workspace containing **Forest Nodes** and the relationships between them. Each Forest has a unique identity and exactly one **Workspace location**.
+**Forest**
+A portable workspace containing **Forest Nodes** and their relationships. Each Forest has a unique identity in its manifest. The Workbench saves files on the current device, either in the app’s IndexedDB library or in a desktop folder selected by the user. Editing works offline and requires no account.
 
-**Workspace location**:
-Where a Forest lives and where edits are saved. A location is either **Local** or **Remote**. A Remote location identifies one storage connection on Drawbridge Cloud, personal S3 or personal Google Drive. A Forest never spans locations.
+**Forest terminal**
+A command prompt scoped to the open **Forest**. It can browse files and operate on one Git repository. It cannot run programs or access other Forests or the app profile.
 
-**Local Forest**:
-A Forest stored in a folder on disk or in the app's library on this device or browser. It can be edited offline. Signing in does not move or upload it.
+**Git remote**
+A named HTTPS repository selected by the user. Commits stay local until the user pushes. A fetch downloads history, a pull advances a clean branch and a merge combines branches. The client communicates with the Git server directly.
 
-**Remote Forest**:
-A Forest stored on one **Storage connection**. Opening it starts a temporary editing session. Saved edits become new revisions of that same Remote Forest. Opening it never adds a Forest to the local library.
-
-**Clone**:
-A one-time copy that creates a Forest with a new identity in the destination location. You can clone a Local Forest to a remote connection or a Remote Forest to this device. The source and clone keep their own edits and revisions. Neither synchronizes with the other.
-
-**Revision**:
-One saved state of a Remote Forest. Saving checks the revision that was opened to prevent overwriting newer work. A revision number does not imply a browsable version history.
-
-**Storage connection**:
-An account's remote storage destination. It uses **Hosted storage**, a personal S3-compatible bucket or personal Google Drive. The **Provider Store** handles Model attachments separately.
-
-**Hosted storage**:
-Storage operated by Drawbridge Cloud on a server filesystem, S3 or Google Drive. Each destination is a distinct **Storage connection**. The account’s pooled allowance covers all current hosted Remote Forest archives, including read-only ones. Personal S3 and Google Drive use their own storage.
+**Clone**
+A new local working copy of a Git repository. It preserves committed Forest and Node identities. Opening a clone leaves every other local copy unchanged.
 
 **Forest Node**:
 A **Conversation**, **Markdown Document**, **PDF Document**, or **Image** in a **Forest**. Each is either a **Root Node** or a **Branch Node**.

@@ -17,7 +17,7 @@ export function parseDirectoryFingerprint(value: unknown): DirectoryFingerprint 
 
 export function explorerPath(value: unknown) {
   const path = parseForestRelativePath(value);
-  if (path.split("/").some(part => /^\.(git|hg|svn)$/i.test(part))) throw new Error("Reserved forest path");
+  if (path.split("/").some(part => /^\.(hg|svn)$/i.test(part))) throw new Error("Reserved forest path");
   return path;
 }
 

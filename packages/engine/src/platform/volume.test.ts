@@ -32,10 +32,12 @@ test("a failed archive import leaves the previous library untouched", async () =
   await volume.reload();
   const root = "/libraries/prior";
   await volume.install(root, new Map([["A.md", new Blob(["safe"])]]));
-  await expect(volume.install(root, new Map([["A.md", new Blob(["changed"])], ["A.md/B", new Blob()]]), true)).rejects.toThrow();
+  await expect(volume.install(root, new Map([["A.md", new Blob(["changed"])]]))).rejects.toThrow("already exists");
+  await expect(volume.install("/libraries/conflict", new Map([["A.md", new Blob()], ["A.md/B", new Blob()]])))
+    .rejects.toThrow("Conflicting file and folder names");
   await volume.reload();
   expect(await files.readFile(root + "/A.md", "utf8")).toBe("safe");
-  await expect(volume.install(root, new Map([["../B", new Blob()]]), true)).rejects.toThrow();
+  await expect(volume.install("/libraries/invalid", new Map([["../B", new Blob()]]))).rejects.toThrow("Invalid import path");
   await expect(files.link(root + "/A.md", root + "/A.md")).rejects.toThrow();
 });
 
@@ -133,4 +135,37 @@ test("ZIPs refuse traversal, conflicting spellings, invalid CRC and truncated co
   data[37] ^= 1;
   await expect(unpackLibrary(new Blob([data]))).rejects.toThrow();
   await expect(unpackLibrary(new Blob([data.slice(0, -6)]))).rejects.toThrow();
+});
+
+test("a Git checkout is all-or-nothing and refuses an outdated working snapshot", async () => {
+  await volume.reload();
+  const root = "/libraries/git-atomic";
+  await volume.install(root, new Map([["Note.md", new Blob(["one"])], ["Untouched", new Blob(["original"])]]));
+  const before = await volume.snapshot(root);
+  const inode = volume.getEntry(root + "/Untouched").inode;
+  const after = new Map(before);
+  after.set(".git", undefined);
+  after.set(".git/HEAD", new Blob(["ref: refs/heads/draft\n"]));
+  after.delete("Note.md");
+  after.set("New.md", new Blob(["two"]));
+  await expect(volume.initializeForest(root, async () => {
+    await volume.applySnapshot(root, before, after);
+    expect((await volume.snapshot(root)).has(".git/HEAD")).toBe(true);
+    throw new Error("Rejected incoming Forest");
+  })).rejects.toThrow("Rejected incoming Forest");
+  expect(await files.readFile(root + "/Note.md", "utf8")).toBe("one");
+  expect((await volume.snapshot(root)).has(".git/HEAD")).toBe(false);
+  await files.writeFile(root + "/Note.md", "concurrent change");
+  await expect(volume.applySnapshot(root, before, after)).rejects.toThrow("Forest changed");
+  await volume.reload(root);
+  expect(await files.readFile(root + "/Note.md", "utf8")).toBe("concurrent change");
+  expect((await volume.snapshot(root)).has(".git/HEAD")).toBe(false);
+  const updated = await volume.snapshot(root);
+  after.set("Untouched", updated.get("Untouched"));
+  await volume.initializeForest(root, () => volume.applySnapshot(root, updated, after));
+  await volume.reload(root);
+  expect(await files.readFile(root + "/.git/HEAD", "utf8")).toBe("ref: refs/heads/draft\n");
+  expect(await files.readFile(root + "/New.md", "utf8")).toBe("two");
+  expect((await volume.snapshot(root)).has("Note.md")).toBe(false);
+  expect(volume.getEntry(root + "/Untouched").inode).toBe(inode);
 });

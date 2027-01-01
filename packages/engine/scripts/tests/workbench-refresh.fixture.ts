@@ -28,7 +28,7 @@ function manualRead<T>(value: T) {
 
 function forest(name: string, pending: boolean, withReaders: boolean, factories?: Partial<ForestPanelFactories>, withAnchorDraft = false) {
   const session: ForestSession = {
-    location: { kind: "local" }, images: [], notes: [], anchors: [], links: {},
+    images: [], notes: [], anchors: [], links: {},
     sessionId: crypto.randomUUID(), name, directory: name, warnings: [], availableResourceIds: [], folders: [], otherFiles: [],
     forest: { version: 2, id: id(1), settings: { webSearch: "ask", otherResources: "ask", exclusions: { resourceIds: [], directories: [] },
       model: { provider: "mock", modelId: "mock" } }, resources: [], trees: [] },

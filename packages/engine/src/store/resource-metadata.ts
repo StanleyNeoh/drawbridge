@@ -106,13 +106,27 @@ export async function writeChanged(files: ForestFiles, path: string, data: strin
   await files.write(path, data);
 }
 
-export async function readStorageManifest(files: ForestFiles, value: unknown, recover?: (warning: string) => void) {
+export function readStorageManifest(files: ForestFiles, value: unknown, recover?: (warning: string) => void) {
+  return resolveManifest(value, entry => loadRecord(files, entry, recover));
+}
+
+// Validate an incoming version using only the files it contains. A backup in
+// the current working copy cannot establish that a Git tree is complete.
+export function inspectStorageManifest(value: unknown, read: (path: string) => Promise<unknown>) {
+  return resolveManifest(value, async ({ kind, resourceId }) => {
+    const path = resourceMetadataPath(kind, resourceId);
+    try { return parseMetadata(await read(path), kind, resourceId); }
+    catch (error) { throw new ResourceReadError(path, error); }
+  });
+}
+
+async function resolveManifest(value: unknown, load: (entry: ReturnType<typeof resourceEntry>) => Promise<ResourceRecord>) {
   requireSupportedManifest(value);
   if (!("resources" in value) || !Array.isArray(value.resources)) throw new Error("Invalid forest resource index");
   const entries = value.resources.map(resourceEntry);
   const resources: ResourceRecord[] = [];
   for (let first = 0; first < entries.length; first += 8) {
-    const batch = await Promise.allSettled(entries.slice(first, first + 8).map(entry => loadRecord(files, entry, recover)));
+    const batch = await Promise.allSettled(entries.slice(first, first + 8).map(load));
     for (const result of batch) {
       if (result.status === "rejected") throw result.reason;
       resources.push(result.value);

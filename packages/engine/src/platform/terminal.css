@@ -1,0 +1,74 @@
+.db-sheet.db-terminal {
+  --terminal-font: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  width: min(820px, calc(100% - 24px));
+  height: min(570px, calc(100dvh - 32px));
+  padding: 0;
+}
+.db-terminal[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+}
+.db-terminal header {
+  flex-wrap: nowrap;
+  margin: 0;
+  padding: 12px 14px 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.db-terminal h2 { font-size: 15px; flex-shrink: 0; }
+.db-terminal-context {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-inline-start: 6px;
+}
+.db-terminal-output {
+  padding: 16px 20px 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--canvas);
+}
+.db-terminal-output pre {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 13px/1.55 var(--terminal-font);
+  user-select: text;
+}
+.db-terminal-guide, .db-terminal-progress { color: var(--muted); }
+.db-terminal-command, .db-terminal-prompt { color: var(--accent); }
+.db-terminal-progress { background: var(--canvas); font-size: 12px; padding: 6px 20px; }
+.db-terminal-progress:empty { padding: 0; }
+.db-terminal-actions {
+  border-top: 1px solid var(--line);
+  padding: 10px 16px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.db-terminal-actions button { font: 12px var(--terminal-font); padding: 4px 8px; }
+.db-terminal form { padding: 10px 16px 14px; flex-wrap: nowrap; }
+.db-terminal form input { width: 0; min-width: 0; font: 14px/1.5 var(--terminal-font); }
+.db-terminal-prompt {
+  max-width: 30%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: rtl;
+  unicode-bidi: plaintext;
+  font: 14px var(--terminal-font);
+}
+.db-git-access form { display: grid; grid-template-columns: minmax(0, 1fr); }
+.db-git-access footer { margin-top: 4px; }
+.db-git-access form p { margin: 0; }
+.db-git-access :is(input, code) { user-select: text; }
+:root[data-theme="dark"] .db-terminal .db-alert { color: #ff9691; }
+@media (max-width: 600px) {
+  .db-terminal-output { padding: 12px; }
+  .db-terminal-actions { padding: 8px 10px 0; }
+  .db-terminal form { padding: 10px; }
+  .db-terminal form input, .db-git-access form input { font-size: 16px; }
+}

@@ -242,6 +242,7 @@ pub(super) fn execute(root: &Dir, operation: &Operation) -> io::Result<Reply> {
             }
         }
         "unlink" => dir.remove_file(leaf)?,
+        "rmdir" => dir.remove_dir(leaf)?,
         "rmtree"
             if operation.path.starts_with(".meta/delete-folder-")
                 && operation.path.ends_with(".tmp")

@@ -15,7 +15,6 @@ export interface ForestSession {
   sessionId: string;
   name: string;
   directory: string;
-  location: import("../../../cloud/src/index").WorkspaceLocation;
   forest: ForestManifest;
   chats: ChatSummary[];
   warnings: string[];

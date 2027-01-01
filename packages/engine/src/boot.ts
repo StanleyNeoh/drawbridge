@@ -6,6 +6,7 @@ import { installReports } from "./platform/report-panel";
 import { installDiagnostics, record } from "./platform/diagnostics";
 import "./platform/shell.css";
 import "./platform/cloud.css";
+import "./platform/terminal.css";
 
 declare global {
   interface Window {
@@ -23,7 +24,7 @@ async function main() {
   installReports();
   await initializeLibrary();
   await connectWorkbench();
-  await import("./renderer/main");
+  const { showCheckout } = await import("./renderer/main");
   const button = document.querySelector<HTMLButtonElement>("#export-forest")!;
   button.onclick = async () => {
     const root = activeRoot();
@@ -36,6 +37,19 @@ async function main() {
     }
     finally { button.disabled = false; }
   };
+  const terminal = document.querySelector<HTMLButtonElement>("#terminal")!;
+  terminal.onclick = async () => {
+    try { (await import("./platform/terminal")).showTerminal(showCheckout); }
+    catch (error) { await messageBox({ title: "Could not open the terminal", message: String(error), buttons: ["Close"] }); }
+  };
+  document.addEventListener("keydown", event => {
+    if (event.ctrlKey && event.code === "Backquote" && !event.repeat && !terminal.hidden) {
+      event.preventDefault();
+      const open = document.querySelector<HTMLDialogElement>("dialog[open]");
+      if (open?.classList.contains("db-terminal")) open.close();
+      else if (!open) terminal.click();
+    }
+  });
   installCloud();
   record("launch", "completed", "ready");
 }

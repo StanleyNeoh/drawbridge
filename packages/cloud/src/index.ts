@@ -11,7 +11,7 @@ export const { appOrigin, cloudOrigin } = clientOrigins({
 
 export const features = [
   "launch", "forest", "documents", "pdf", "markdown", "conversation", "research",
-  "notes", "mindmap", "settings", "provider", "import", "export", "storage", "cloud-ai",
+  "notes", "mindmap", "settings", "provider", "import", "export", "cloud-ai",
 ] as const;
 export const outcomes = ["started", "completed", "failed", "canceled"] as const;
 export const platforms = ["web", "linux", "macos", "windows", "android", "ios"] as const;
@@ -48,7 +48,6 @@ export interface Account {
   email: string;
   role: "member" | "admin";
   disabled: boolean;
-  quotaMiB: number | null;
   dailyLimit: number | null;
   subscription: string | null;
   access: {
@@ -60,10 +59,8 @@ export interface Account {
     nextGroup: string | null;
     dailyLimit: number;
     requestsPerMinute: number;
-    quotaMiB: number;
     commercial: { name: string; endsAt: number; kind: string } | null;
   };
-  usedBytes: number;
   requestsToday: number;
   createdAt: number;
 }
@@ -71,38 +68,7 @@ export interface Profile {
   account: Account;
   ai: { available: boolean; limit: number; provider: string; model: string;
     choices: ProviderChoice[]; preferred: string | null; defaultProviderId: string | null };
-  hosted: { available: boolean; entitled: boolean; quotaBytes: number };
-  drive: boolean;
-  s3Endpoints: string[];
   pricing: Array<{ id: string; name: string; kind: "subscription" | "pass"; price: string;
-    durationDays: number | null; dailyLimit: number; hostedMiB: number }>;
+    durationDays: number | null; dailyLimit: number }>;
   portal: boolean;
-  uploadLimit: number;
-}
-export interface S3Settings {
-  bucket: string;
-  region: string;
-  endpoint?: string;
-  prefix?: string;
-  accessKeyId: string;
-  secretAccessKey: string;
-  pathStyle?: boolean;
-}
-export type Connection = { id: string; label: string; writable: boolean } & (
-  | { kind: "hosted"; usedBytes: number; limitBytes: number | null }
-  | { kind: "s3" | "drive" }
-);
-export type RemoteLocation = { kind: "remote"; provider: Connection["kind"]; connectionId: string };
-export type WorkspaceLocation = { kind: "local" } | RemoteLocation;
-export interface Project {
-  id: string;
-  location: RemoteLocation;
-  title: string;
-  revision: number;
-  bytes: number;
-  updatedAt: number;
-}
-export interface Library {
-  connections: Connection[];
-  projects: Project[];
 }

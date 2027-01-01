@@ -7,6 +7,7 @@
   ],
   "permissions": [
     "allow-export-forest",
+    "allow-git-exchange",
     "allow-open-devtools",
     "allow-close-panel",
     "allow-choose-forest-folder",

@@ -2,7 +2,8 @@ import workspaceLocations from "../../configs/workspace-locations.json" with { t
 import { basename } from "node:path";
 import { invoke } from "@tauri-apps/api/core";
 import { database } from "./database";
-import { archiveLimit, checkForestFormat, packLibrary, unpackLibrary, validatePath, type Tree } from "./archives";
+import { privatePath } from "./git/filesystem";
+import { archiveLimit, checkForestFormat, entryLimit, gitPath, packLibrary, unpackLibrary, validatePath, type Tree } from "./archives";
 import { desktop, disk, mounted, type NativeRoot } from "./runtime";
 import { getEntry, install, reload, snapshot } from "./volume";
 import { mkdir } from "./files";
@@ -12,11 +13,12 @@ import { save } from "../host/ipc/workspace-flush";
 let currentRoot: string | undefined;
 
 export function activeRoot() { return currentRoot; }
-export function activateRoot(path?: string) {
+export function activateRoot(path: string) {
   currentRoot = path;
   const button = document.querySelector<HTMLButtonElement>("#export-forest");
-  if (button) button.hidden = !path;
-  window.dispatchEvent(new Event(path ? "drawbridge:forest-opened" : "drawbridge:forest-closed"));
+  if (button) button.hidden = false;
+  const terminal = document.querySelector<HTMLButtonElement>("#terminal");
+  if (terminal) terminal.hidden = false;
 }
 
 export function forestName(title: string) {
@@ -27,8 +29,6 @@ export function forestName(title: string) {
   return name;
 }
 
-// Different IDs protect the data. Distinct names also let people tell their
-// clones apart in the destination's Forest picker.
 export function cloneName(title: string, names: string[]) {
   const key = (name: string) => name.normalize("NFC").toLowerCase();
   const used = new Set(names.map(key));
@@ -41,14 +41,8 @@ export function cloneName(title: string, names: string[]) {
   return candidate;
 }
 
-export async function createLocalClone(title: string, files: Tree) {
-  const name = cloneName(title, (await listLibraries()).map(path => basename(path)));
-  await createLibrary(name, files);
-  return name;
-}
-
-async function createLibrary(title: string, files: Tree) {
-  const name = forestName(title);
+export async function createLibrary(title: string, files: Tree, unique = false) {
+  const name = forestName(unique ? cloneName(title, (await listLibraries()).map(path => basename(path))) : title);
   const parent = "/libraries/" + crypto.randomUUID();
   await mkdir(parent);
   const root = parent + "/" + name;
@@ -69,9 +63,18 @@ export async function ensureSample(name: keyof typeof workspaceLocations.example
   await install(root, await unpackLibrary(await response.blob()));
 }
 
-export async function forestFiles(root: string, options: { cloud?: boolean } = {}) {
-  if (!await save()) throw new Error("Save changes before exporting the Forest.");
-  const excluded = (path: string) => options.cloud && /^\.meta\/provider-traffic(\/|$)/i.test(path);
+type Snapshot = "archive" | "browse" | "git";
+
+export async function forestFiles(root: string, mode: Snapshot) {
+  if (!await save()) throw new Error("Save changes before reading the Forest.");
+  return readForest(root, mode);
+}
+
+export async function readForest(root: string, mode: Snapshot) {
+  // Browsing only needs HEAD for the prompt. Skip packfiles, local backups,
+  // credentials and traffic before reading their bytes from a desktop folder.
+  const excluded = (path: string) => mode === "archive" ? gitPath(path)
+    : mode === "browse" && path !== ".git" && path !== ".git/HEAD" && privatePath(path);
   if (mounted(root)) {
     const { readdir, readFile } = await import("./files");
     const files: Tree = new Map();
@@ -81,28 +84,31 @@ export async function forestFiles(root: string, options: { cloud?: boolean } = {
       for (const child of children) {
         if (typeof child === "string") continue;
         const path = folder ? folder + "/" + child.name : child.name;
-        validatePath(path);
         if (excluded(path)) continue;
+        if (mode === "browse" && path === ".git" && !child.isDirectory()) continue;
+        validatePath(path);
+        if (files.size >= entryLimit) throw new Error("The Forest exceeds 20,000 entries.");
         if (child.isDirectory()) { files.set(path, undefined); await visit(path); }
         else if (child.isFile()) {
           const info = await disk<{ size: number; nlink: number }>("stat", root + "/" + path);
           size += info.size;
-          if (info.nlink !== 1 || size > archiveLimit) throw new Error("Linked files or more than 512 MiB cannot be exported.");
+          if (info.nlink !== 1) throw new Error("Cannot read a hard link: " + path + ". For local clones, use git clone --no-hardlinks.");
+          if (size > archiveLimit) throw new Error("The Forest exceeds 512 MiB.");
           const bytes = await readFile(root + "/" + path);
           if (typeof bytes !== "string") files.set(path, new Blob([new Uint8Array(bytes)]));
-        } else throw new Error("Linked files cannot be exported.");
+        } else throw new Error("Cannot read a link or special file: " + path);
       }
     }
     await visit("");
     return files;
   }
   const files = await snapshot(root);
-  if (options.cloud) for (const name of files.keys()) if (excluded(name)) files.delete(name);
+  if (mode !== "git") for (const name of files.keys()) if (excluded(name)) files.delete(name);
   return files;
 }
 
 export async function exportLibrary(root: string) {
-  const blob = await packLibrary(await forestFiles(root));
+  const blob = await packLibrary(await forestFiles(root, "archive"));
   await window.drawbridgeStartup!.exportFile(new Uint8Array(await blob.arrayBuffer()), basename(root) + ".zip");
 }
 
@@ -120,7 +126,7 @@ async function importFolder() {
   for (const file of selected) {
     const path = validatePath(file.webkitRelativePath.slice(title.length + 1));
     if (!file.webkitRelativePath.startsWith(title + "/") || files.has(path)) throw new Error("Invalid folder contents.");
-    files.set(path, file);
+    if (!gitPath(path)) files.set(path, file);
   }
   await checkForestFormat(files);
   return createLibrary(title, files);
@@ -138,63 +144,23 @@ async function listLibraries() {
     .sort((a, b) => basename(a).localeCompare(basename(b)));
 }
 
-let requestedRoot: string | undefined;
-let opening: ReturnType<typeof Promise.withResolvers<boolean>> | undefined;
-export function openLibrary(root: string) {
-  const button = document.querySelector<HTMLButtonElement>("#choose-folder");
-  if (opening || !button || button.disabled) throw new Error("Wait for the current Forest to finish opening.");
-  requestedRoot = root;
-  const request = opening = Promise.withResolvers<boolean>();
-  button.click();
-  return request.promise;
-}
-
-export function finishOpening(opened: boolean) {
-  opening?.resolve(opened);
-  opening = undefined;
-  requestedRoot = undefined;
-}
-
-function newForestForm(submit: (name: string, location: "local" | "remote") => void) {
+function newForestForm(submit: (name: string) => void) {
   const form = element("form");
-  const locations = element("fieldset", "", "db-forest-location");
-  locations.append(element("legend", "New Forest"));
-  function option(value: "local" | "remote", title: string, detail: string) {
-    const label = element("label");
-    const radio = element("input");
-    radio.type = "radio";
-    radio.name = "location";
-    radio.value = value;
-    radio.checked = value === "local";
-    const text = element("span", title);
-    text.append(element("small", detail));
-    label.append(radio, text);
-    locations.append(label);
-    return radio;
-  }
-  option("local", "Local", "On this device");
-  const remote = option("remote", "Cloud", "Sign-in required");
   const input = element("input");
   input.placeholder = "New Forest name";
   input.setAttribute("aria-label", input.placeholder);
   input.maxLength = 160;
   input.required = true;
   const button = element("button", "Create Forest", "primary");
-  locations.onchange = () => { button.textContent = remote.checked ? "Continue to Cloud" : "Create Forest"; };
   form.onsubmit = event => {
     event.preventDefault();
-    submit(input.value, remote.checked ? "remote" : "local");
+    submit(input.value);
   };
-  form.append(locations, input, button);
+  form.append(input, button);
   return form;
 }
 
 export async function chooseLibrary() {
-  if (requestedRoot) {
-    const root = requestedRoot;
-    requestedRoot = undefined;
-    return root;
-  }
   const modal = sheet("Open forest", "db-library");
   const alert = element("p", "", "db-alert");
   alert.role = "alert";
@@ -223,15 +189,10 @@ export async function chooseLibrary() {
   if (desktop) action("Open folder on disk", openFolder).className = "primary";
   action("Import Forest ZIP", importZip);
   action("Import folder copy", importFolder);
-  function openCloud(newForest?: string) {
-    modal.close();
-    window.dispatchEvent(new CustomEvent("drawbridge:cloud", { detail: { newForest } }));
-    return undefined;
-  }
-  action("Open remote Forests", async () => openCloud());
-  modal.append(element("p", "Imports stay on this device. Use ZIP to include hidden .meta files with conversations, notes and links."));
-  modal.append(newForestForm((name, location) => {
-    void choose(async () => location === "remote" ? openCloud(forestName(name)) : createLibrary(name, new Map()));
+  action("Clone Git repository", async () => (await import("./terminal")).chooseClone());
+  modal.append(element("p", "Forests stay on this device. To include hidden notes, links and conversations, import a Forest ZIP."));
+  modal.append(element("h3", "New Forest"), newForestForm(name => {
+    void choose(() => createLibrary(name, new Map()));
   }), alert);
   const list = element("section", "", "db-library-list");
   const roots = await listLibraries();

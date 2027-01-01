@@ -26,6 +26,7 @@ export function parseForestRelativePath(value: unknown): ForestRelativePath {
     throw new Error("Expected a forest-relative path with forward slashes");
   }
   const parts = value.split("/");
+  if (parts.some(part => /^(?:\.git|git~\d+)$/i.test(part))) throw new Error("Reserved forest path");
   if (/^\.(?:chats|meta)$/i.test(parts[0]) || parts.some(part =>
     !part || /[. ]$/.test(part) || windowsDevice.test(part.split(".")[0].trimEnd())
   )) {

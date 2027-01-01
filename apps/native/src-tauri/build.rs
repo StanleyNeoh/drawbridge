@@ -8,6 +8,7 @@ fn main() {
     }
     let commands = tauri_build::AppManifest::new().commands(&[
         "export_forest",
+        "git_exchange",
         "open_devtools",
         "close_panel",
         "choose_forest_folder",

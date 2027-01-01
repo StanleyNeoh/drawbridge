@@ -36,7 +36,6 @@ export interface ActiveForest extends Pick<OpenForest, "store" | "jobs" | "disco
 interface ForestDependencies {
   acquireLock?: typeof acquireForestLock;
   initializeForest?: WorkspacePorts["initializeForest"];
-  workspaceLocation?: WorkspacePorts["workspaceLocation"];
   profile: string;
   model: Pick<ReturnType<typeof modelSettings>, "provider" | "filesAccount" | "media" | "webResearch">;
   history: Pick<ModelCallHistory, "binaryCapture">;
@@ -51,12 +50,13 @@ interface ForestDependencies {
 export type ForestSessionOwner = ReturnType<typeof createForestSession>;
 
 export function createForestSession({ profile, model, history, ForestStore, ConversationJobs, ForestDiscovery, acquireLock = acquireForestLock,
-  WebResearchJobs, WebResearchRecords, onSwitch, workspaceLocation = () => ({ kind: "local" }), initializeForest = (_root, action) => action() }: ForestDependencies) {
+  WebResearchJobs, WebResearchRecords, onSwitch, initializeForest = (_root, action) => action() }: ForestDependencies) {
   const recentFile = path.join(profile, "recent-forest.json");
   const forests = new Map<string, OpenForest>();
   let active: ActiveForest | undefined;
   let activation = Promise.resolve();
   let shuttingDown = false;
+  let updating = false;
 
   function serialize<T>(open: () => Promise<T>): Promise<T> {
     if (shuttingDown) return Promise.reject(new Error("Drawbridge is closing"));
@@ -68,31 +68,86 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
   async function describe(current: ActiveForest) {
     return {
       ...await current.store.explorerSnapshot(), sessionId: current.sessionId,
-      name: path.basename(current.root) || current.root, directory: current.root, location: workspaceLocation(current.root),
+      name: path.basename(current.root) || current.root, directory: current.root,
     };
+  }
+
+  async function openEntry(root: string, lock: OpenForest["lock"]) {
+    const store = await ForestStore.open(root);
+    const recognizeImage: NonNullable<ConstructorParameters<typeof ConversationJobs>[2]> = async (bytes, name, signal, attempt, revision) => {
+      const account = model.filesAccount();
+      if (!account.available) throw new Error("Configure the selected Provider in Settings.");
+      const result = await model.media(revision ?? account.revision, { kind: "ocr" }, signal, { bytes, name }, root, attempt);
+      if (result.kind !== "ocr") throw new Error("The Provider did not return OCR text.");
+      return result.text;
+    };
+    const jobs = new ConversationJobs(store, model.provider, recognizeImage, root);
+    const entry: OpenForest = { store, jobs, discovery: new ForestDiscovery(store), webResearchRecords: new WebResearchRecords(root),
+      lock, sessions: new Set() };
+    await jobs.recoverInterrupted();
+    return entry;
   }
 
   async function acquire(root: string, prepare?: PrepareFolder) {
     const lock = await acquireLock(root);
     try {
-      const store = await initializeForest(root, async () => {
+      const entry = await initializeForest(root, async () => {
         if (prepare) await prepare(root);
-        return ForestStore.open(root);
+        return openEntry(root, lock);
       });
-      const recognizeImage: NonNullable<ConstructorParameters<typeof ConversationJobs>[2]> = async (bytes, name, signal, attempt, revision) => {
-        const account = model.filesAccount();
-        if (!account.available) throw new Error("Configure the selected Provider in Settings.");
-        const result = await model.media(revision ?? account.revision, { kind: "ocr" }, signal, { bytes, name }, root, attempt);
-        if (result.kind !== "ocr") throw new Error("The Provider did not return OCR text.");
-        return result.text;
-      };
-      const jobs = new ConversationJobs(store, model.provider, recognizeImage, root);
-      const entry: OpenForest = { store, jobs, discovery: new ForestDiscovery(store), webResearchRecords: new WebResearchRecords(root),
-        lock, sessions: new Set() };
-      await jobs.recoverInterrupted();
       forests.set(root, entry);
       return entry;
     } catch (error) { lock.close(); throw error; }
+  }
+
+  function attach(root: string, entry: OpenForest) {
+    const layoutKey = createHash("sha256").update(root).digest("hex");
+    const next: ActiveForest = {
+      root, sessionId: randomUUID(), layout: path.join(profile, layoutKey + ".layout.json"), entry,
+      store: entry.store, jobs: entry.jobs, discovery: entry.discovery, webResearchRecords: entry.webResearchRecords,
+      webResearchJobs: new WebResearchJobs(entry.webResearchRecords, model.webResearch(root), () => model.filesAccount().revision),
+      writingRequests: new Map(), operations: new Set(),
+    };
+    entry.sessions.add(next);
+    return next;
+  }
+
+  function publish(next: ActiveForest) {
+    const previous = active;
+    active = next;
+    if (previous) {
+      history.binaryCapture(previous.root, false);
+      void retire(previous).catch(() => console.warn("Could not drain Forest work after switching"));
+    }
+  }
+
+  // A checked-out working tree invalidates the Store's in-memory manifest.
+  // Reopen under the existing lock and validate before publishing the change.
+  // A failed open rolls the transaction back and leaves the old session live.
+  function updateFiles(root: string, refresh: boolean, write: () => Promise<void>) {
+    return serialize(async () => {
+      const previous = assertCurrent(active);
+      if (root !== previous.root) throw new Error("The active Forest changed.");
+      if (previous.entry.sessions.size !== 1 || previous.operations.size || previous.writingRequests.size ||
+          previous.jobs.activeAnswers || previous.webResearchJobs.activeCount) {
+        throw new Error("Wait for work in this Forest to finish, then try again.");
+      }
+      updating = true;
+      try {
+        const replacement = await initializeForest(root, async () => {
+          await write();
+          if (!refresh) return;
+          const entry = await openEntry(root, previous.entry.lock);
+          const next = attach(root, entry);
+          return { next, snapshot: await describe(next) };
+        });
+        if (replacement) {
+          forests.set(root, replacement.next.entry);
+          publish(replacement.next);
+          return replacement.snapshot;
+        }
+      } finally { updating = false; }
+    });
   }
 
   async function activate(folder: string, prepare?: PrepareFolder) {
@@ -100,28 +155,12 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
     const root = await fs.realpath(folder);
     // Reuse an open Store and attach its new session without yielding to retirement.
     const entry = forests.get(root) ?? await acquire(root, prepare);
-    const layoutKey = createHash("sha256").update(root).digest("hex");
-    const local = workspaceLocation(root).kind === "local";
-    const next: ActiveForest = {
-      root, sessionId: randomUUID(), layout: path.join(local ? profile : path.dirname(root), layoutKey + ".layout.json"), entry,
-      store: entry.store, jobs: entry.jobs, discovery: entry.discovery, webResearchRecords: entry.webResearchRecords,
-      webResearchJobs: new WebResearchJobs(entry.webResearchRecords, model.webResearch(root), () => model.filesAccount().revision),
-      writingRequests: new Map(), operations: new Set(),
-    };
-    entry.sessions.add(next);
+    const next = attach(root, entry);
     try {
       const result = await describe(next);
-      // Only a device-owned Forest can be restored from a local path.
-      if (local) {
-        await fs.writeFile(recentFile + ".tmp", JSON.stringify(root), "utf8");
-        await fs.rename(recentFile + ".tmp", recentFile);
-      }
-      const previous = active;
-      active = next;
-      if (previous) {
-        history.binaryCapture(previous.root, false);
-        void retire(previous).catch(() => console.warn("Could not drain Forest work after switching"));
-      }
+      await fs.writeFile(recentFile + ".tmp", JSON.stringify(root), "utf8");
+      await fs.rename(recentFile + ".tmp", recentFile);
+      publish(next);
       return result;
     } catch (error) { release(next); throw error; }
   }
@@ -134,7 +173,7 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
   }
 
   function assertCurrent(session: ActiveForest | undefined): ActiveForest {
-    if (shuttingDown || !session || active !== session) throw new Error("Forest is no longer active");
+    if (shuttingDown || updating || !session || active !== session) throw new Error("Forest is no longer active");
     return session;
   }
 
@@ -219,16 +258,7 @@ export function createForestSession({ profile, model, history, ForestStore, Conv
       const folder = await lastFolder();
       return folder ? activate(folder) : null;
     }),
-    closeRemote: (root: string) => serialize(async () => {
-      if (!active || active.root !== root || workspaceLocation(root).kind !== "remote") {
-        throw new Error("The remote Forest is no longer active.");
-      }
-      const previous = active;
-      active = undefined;
-      history.binaryCapture(previous.root, false);
-      await retire(previous);
-    }),
-    describe, lastFolder, current, assertCurrent, perform,
+    describe, lastFolder, current, assertCurrent, perform, updateFiles,
     isOpen: (root: string) => forests.has(root),
     hasActiveJobs: () => [...forests.values()].some(entry => entry.jobs.activeAnswers ||
       [...entry.sessions].some(session => session.writingRequests.size || session.webResearchJobs.activeCount)),

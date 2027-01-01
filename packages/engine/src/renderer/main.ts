@@ -37,7 +37,6 @@ const example = document.querySelector<HTMLButtonElement>("#example")!;
 const readingGuide = document.querySelector<HTMLButtonElement>("#reading-guide")!;
 interface MountedForest {
   id: string;
-  remote: boolean;
   name: string;
   workbench: ReturnType<typeof mountForestWorkbench>;
 }
@@ -113,6 +112,7 @@ settingsButton.addEventListener("click", showSettings);
 views.register({ label: "Settings", show: showSettings });
 views.register({ label: "Provider traffic", show: showTraffic });
 setButtonIcon(openForest, "folder-open");
+setButtonIcon(document.querySelector<HTMLButtonElement>("#terminal")!, "terminal");
 setButtonIcon(document.querySelector<HTMLButtonElement>("#export-forest")!, "download");
 setButtonIcon(document.querySelector<HTMLButtonElement>("#cloud")!, "cloud");
 window.addEventListener("beforeunload", event => {
@@ -123,8 +123,7 @@ window.addEventListener("beforeunload", event => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  // The remote lifecycle flushes the editor first, then saves the remote revision.
-  if (document.hidden && !mountedForest?.remote) void mountedForest?.workbench.flush().catch(() => notify("Save pending. Check your document.", "error"));
+  if (document.hidden) void mountedForest?.workbench.flush().catch(() => notify("Save pending. Check your document.", "error"));
 });
 host.onFlush(async retry => {
   let saved = true;
@@ -132,10 +131,12 @@ host.onFlush(async retry => {
   catch { saved = false; }
   return { saved, dirtyQuestions: mountedForest?.workbench.dirtyQuestions() ?? 0, dirtyForms: (mountedForest?.workbench.dirtyForms() ?? 0) + (homeDock?.dirtyForms() ?? 0) };
 });
-async function openWorkspace(action: "restore" | "choose" | "example" | "guide") {
+type RestoredForest = NonNullable<Awaited<ReturnType<typeof host.restoreForest>>>;
+
+async function openWorkspace(action: "restore" | "choose" | "example" | "guide", restored?: RestoredForest) {
   readingGuide.disabled = openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = true;
   try {
-    const session = await (action === "restore" ? host.restoreForest() : action === "choose" ? host.chooseForest()
+    const session = restored ?? await (action === "restore" ? host.restoreForest() : action === "choose" ? host.chooseForest()
       : host.openExample(action === "guide" ? "reading-research" : "forest-ecology"));
     if (!session) return false;
     if (mountedForest) settings.moveTo(homeDockOwner());
@@ -149,7 +150,7 @@ async function openWorkspace(action: "restore" | "choose" | "example" | "guide")
     resume.textContent = session.name;
     recent.hidden = false;
     workbenchPanel.hidden = false;
-    mountedForest = { id: session.sessionId, name: session.name, remote: session.location.kind === "remote",
+    mountedForest = { id: session.sessionId, name: session.name,
       workbench: mountForestWorkbench(workbenchPanel, session, forestHost(host, session.sessionId), { overview: action === "example" }) };
     views.refresh();
     document.title = session.name + " · Drawbridge";
@@ -165,8 +166,12 @@ async function openWorkspace(action: "restore" | "choose" | "example" | "guide")
     return false;
   } finally { readingGuide.disabled = openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = false; }
 }
-function startWorkspace(action: Parameters<typeof openWorkspace>[0]) {
-  const opening = openWorkspace(action);
+export function showCheckout(restored: RestoredForest) {
+  return startWorkspace("restore", restored);
+}
+
+function startWorkspace(action: Parameters<typeof openWorkspace>[0], restored?: RestoredForest) {
+  const opening = openWorkspace(action, restored);
   workspaceOpening = opening;
   void opening.finally(() => { if (workspaceOpening === opening) workspaceOpening = undefined; });
   return opening;
@@ -188,14 +193,6 @@ function showHome() {
   chooseFolder.focus();
 }
 home.addEventListener("click", showHome);
-window.addEventListener("drawbridge:forest-closed", () => {
-  showHome();
-  mountedForest?.workbench.dispose();
-  mountedForest = undefined;
-  workbenchPanel.replaceChildren();
-  recent.hidden = true;
-  refreshRecent();
-});
 resume.addEventListener("click", () => {
   if (!mountedForest) { startWorkspace("restore"); return; }
   closeHomeWindows();

@@ -128,7 +128,7 @@ function CloudPrivacySettings() {
   const enabled = useSyncExternalStore(observeConsent, optedIn);
   const [failed, report] = useState(false);
   return <>
-    <p>Your usage group determines which AI models and hosted storage you can use. Local Forests and Local mock work without an account.</p>
+    <p>Your usage group determines your Drawbridge AI models and request limits. Forests stay on this device.</p>
     <div><Button onClick={() => window.dispatchEvent(new Event("drawbridge:cloud"))}>Open Drawbridge Cloud</Button></div>
     <Switch label="Share usage statistics" checked={enabled} onChange={(_, data) => report(!consent(data.checked))} />
     <p>Share feature names, success and failure counts, platform, app version and a random installation ID.

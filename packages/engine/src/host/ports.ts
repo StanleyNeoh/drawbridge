@@ -47,7 +47,6 @@ export interface WorkspacePorts {
   credentials: CredentialStorage;
   transport: ProviderTransport;
   localModel?: MockProviderModel;
-  workspaceLocation?(root: string): import("../../../cloud/src/index").WorkspaceLocation;
   initializeForest?<T>(root: string, action: () => Promise<T>): Promise<T>;
   answerFinished?: AnswerFinished;
   registry: Registry;

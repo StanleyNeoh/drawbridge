@@ -65,7 +65,7 @@ function Diagnostics() {
         <textarea rows={3} maxLength={1500} value={summary} disabled={sending} onChange={e => describe(e.currentTarget.value)}
           placeholder="Include steps to reproduce the issue. Leave out personal data and secrets." />
       </label>
-      <label className="s3-check"><input type="checkbox" checked={include} disabled={sending}
+      <label className="db-report-include"><input type="checkbox" checked={include} disabled={sending}
         onChange={e => setInclude(e.currentTarget.checked)} />Include the last 100 operations</label>
       <p>Only the report below will be sent to Drawbridge. Reports are kept for up to 90 days. Sending once leaves your usage settings unchanged.</p>
       <pre className="db-log" tabIndex={0}>{displayed}</pre>

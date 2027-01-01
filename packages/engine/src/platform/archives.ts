@@ -2,9 +2,11 @@ import { BlobReader, BlobWriter, ZipReader, ZipWriter } from "@zip.js/zip.js";
 import { backupPath, manifestJournal, manifestPath, missingManifestMessage, parseManifestCopy, pendingManifest } from "../shared/forest-format";
 
 export const archiveLimit = 512 * 1024 * 1024;
-const entryLimit = 20000;
+export const entryLimit = 20000;
 export type Tree = Map<string, Blob | undefined>;
 const zipOptions = { useWebWorkers: false, useCompressionStream: true };
+
+export const gitPath = (name: string) => /(^|\/)(?:\.git|git~\d+)(\/|$)/i.test(name);
 
 export function validatePath(name: string) {
   const parts = name.split("/");
@@ -43,6 +45,7 @@ export async function packLibrary(files: Tree) {
   const seen = new Set<string>();
   let total = 0;
   for (const [path, data] of files) {
+    if (gitPath(path)) continue;
     uniquePath(seen, path);
     total += data?.size ?? 0;
     if (total > archiveLimit) throw new Error("This Forest exceeds the 512 MiB archive limit.");
@@ -66,6 +69,7 @@ export async function unpackLibrary(blob: Blob): Promise<Tree> {
       if (item.encrypted || item.symlink) throw new Error("Encrypted files and links cannot be imported.");
       remaining -= item.uncompressedSize;
       if (remaining < 0 || seen.size > entryLimit) throw new Error("Archive expands beyond the import limit.");
+      if (gitPath(name)) continue;
       if (item.directory) { files.set(name, undefined); continue; }
       const data = await item.getData(new BlobWriter(), {
         checkSignature: true,

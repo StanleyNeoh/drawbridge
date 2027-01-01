@@ -6,7 +6,7 @@ Use Drawbridge locally without signing in. The same workbench runs in the browse
 
 ## Open or move a forest
 
-Choose **Open forest** and enter a name under **New Forest**. Keep **Local** selected and choose **Create Forest** to work offline on this device. For a Remote Forest, select **Cloud** and **Continue to Cloud**. Sign in if prompted, select a writable location and choose **Create remote Forest**. Signing in never moves a Local Forest.
+Choose **Open forest**, enter a name under **New Forest**, then choose **Create Forest**. The app saves changes on this device in IndexedDB. Each browser profile, website origin and native installation has its own library. You can work offline without signing in. Clearing site data or uninstalling the app can remove local copies.
 
 To import a Forest, choose **Import Forest ZIP** or **Import folder copy**. Imports stay on this device. On desktop, choose **Open folder on disk** to work in place. A browser folder import can omit hidden files. Use a ZIP that includes the hidden .meta directory to transfer saved work and links. Click the Drawbridge logo in the title bar to return to Home and resume the most recent Forest.
 
@@ -14,7 +14,7 @@ For the [interactive tour](https://drawbridge.ankvale.com/), choose **Use sample
 
 Choose **Open reading guide** on Home for the earlier example, *Returning to a source* and *Attention Is All You Need*. It reuses your existing copy.
 
-To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and the hidden child folders. Use **Open forest** to open the copy, then check references and saved conversations. The copied forest carries Markdown documents, screenshots, conversations, and Anchor Context settings. Drawbridge stores its window layout, recent forest, appearance, and Provider settings in your local application profile. Set up the Provider again when opening the forest under a fresh profile.
+A Forest ZIP omits `.git`. Use a Git clone when you need history. To move a forest, close Drawbridge and copy the entire forest folder, including `.meta` and the hidden child folders. Use **Open forest** to open the copy, then check references and saved conversations. The copied forest carries Markdown documents, screenshots, conversations, and Anchor Context settings. Drawbridge stores its window layout, recent forest, appearance, and Provider settings in your local application profile. Set up the Provider again when opening the forest under a fresh profile.
 
 ## Workbench controls
 
@@ -65,17 +65,43 @@ To extract a section, place the cursor at its end in Edit mode, choose **Edit wi
 Use the cloud button in the title bar or **Settings → Cloud & privacy → Open Drawbridge Cloud**. Sign in or create an account. Signing in leaves your current Forest in its existing location.
 
 - Choose **Use Drawbridge AI** for hosted text Conversations without a personal API key. The Cloud panel shows the current Provider, Model and daily allowance. Drawbridge sends your question, branch history and permitted text evidence through its server to the Provider chosen by the operator. **Switch to Local mock** returns to offline answers.
-- Use **Connect S3** for a private bucket or an approved compatible service. Use **Connect Google Drive** to authorize the files Drawbridge creates. On a native device, finish the Drive connection in a browser with the same Drawbridge account, then refresh Cloud.
-- A subscription or administrator grant can enable Drawbridge Cloud storage. **Manage billing** opens the billing portal. You can still clone existing hosted Forests to your device or delete them after your subscription ends.
+- **Manage billing** opens the billing portal. A Pass or Subscription can change which Models and request limits are available. Your Forests and Git access are independent of your Drawbridge account.
 
-### Workspace location
+## Forest terminal
 
-A Forest has one [workspace location](../../GLOSSARY.md). The title bar shows **Local** for a Forest on this device, or the storage provider and save status for a Remote Forest.
+Open **Terminal** in the title bar or press **Ctrl + backtick**. The prompt starts at `/`, the root of the active Forest. Use the editor for document changes. The terminal runs its own file and Git commands. It cannot execute scripts, start a system shell or browse another Forest.
 
-- To work across devices, choose **New remote Forest** on Drawbridge Cloud, personal S3 or Google Drive. On another device, choose **Open remote**. Each session edits that same Forest in memory. Edits save automatically to the selected location. Choose **Save now** to finish a save immediately and check for **Saved** before leaving.
-- To start from a Local Forest, choose **Clone to remote**. Review the entire folder first. Remote saves send a complete archive through Drawbridge, including hidden files, Conversations, attachments in the Forest and research records. The Provider traffic directory is excluded. Local ZIP exports include it.
-- For independent offline work, choose **Clone to local** and open the new Forest from **Local Forests on this device**. Cloning in either direction gives the new Forest its own identity. The source stays open. Changes never sync between them. Previously downloaded copies stay local.
-- If a save fails, keep the Forest open and choose **Retry save** or **Clone to local** to keep your work. If another session has saved a newer revision, rescue your edits with **Clone to local** before opening the latest revision. Deleting a remote Forest leaves its clones intact.
+| Goal | Commands |
+| --- | --- |
+| Browse | `ls -la`, `tree`, `cd "My notes"`, `pwd`, `find / -name '*.md'` |
+| Inspect text | `cat Draft.md`, `head -n 5 Draft.md`, `grep -rin climate /`, `wc -w Draft.md` |
+| Start tracking | `git init`, `git config user.name "Name"`, `git config user.email "me@example.org"` |
+| Save a snapshot | `git add -A`, `git status`, `git diff --staged`, `git commit -m "Compare results"` |
+| Unstage a file | `git restore --staged Draft.md` |
+| View changes | `git diff`, `git log --oneline`, `git show HEAD:Draft.md` |
+| Work on a branch | `git branch -a`, `git switch -c draft`, `git switch main`, `git merge draft` |
+| Connect a remote | `git remote add origin https://github.com/OWNER/REPO.git`, `git remote -v` |
+| Sync changes | `git fetch origin main`, `git pull`, `git push -u origin main` |
+
+Type `git help` for syntax. Tab completes paths, the arrow keys recall commands, **Ctrl+C** cancels a running request and **Ctrl+L** clears the display. Closing the terminal discards its command history. Local commits, staging, remotes and branches persist with the Forest. Git identity defaults to `Drawbridge <local@drawbridge.invalid>`. Set your name and email before committing if you need attribution.
+
+### Connect another device
+
+Choose **Open forest → Clone Git repository**, or run `git clone https://github.com/OWNER/REPO.git` in another Forest. Both create a new local copy. In the browser its working files and Git objects live in IndexedDB. An open desktop folder uses that folder’s own `.git` directory. If the repository contains source documents alone, Drawbridge creates the Forest records locally. Commit those new files under `.meta` before pulling.
+
+Use the exact URL of a repository you trust. On native clients, GitHub uses the same Git protocol as other HTTPS servers. In the browser, Drawbridge uses the [GitHub Git database API](https://docs.github.com/en/rest/git). The API can omit details such as the original time zone. In that case local commit IDs may differ. The browser records the correspondence and uses the original remote parents when pushing. Enter a repository-scoped token in the masked prompt for private reads or pushes. Give it **Contents** read access to clone and read/write access to push. Public anonymous reads have lower API limits. In a browser, the [first push to an empty GitHub repository](https://docs.github.com/en/rest/git/refs#create-a-reference) asks separately before creating a setup commit and joining it to your history. Push the repository’s default branch first. If the repository already has a README, clone it before starting work.
+
+If your local Forest already has commits and the remote has an independent setup commit, run `git fetch origin main` and inspect `git log origin/main` and `git show origin/main:README.md`. Use `git merge --allow-unrelated-histories origin/main` only if you want to keep both histories, then review and push. This also works if the first push stopped after creating a setup commit. Two different Forest identities cannot be merged.
+
+Other HTTPS Git servers must support Git smart HTTP and accept the requested operation. In a browser, allow the Workbench origin, GET, POST and OPTIONS, and the Authorization, Content-Type and Git-Protocol headers. Native clients ask for system approval for the chosen repository. Redirects are refused. Credentials are used for one operation. Never include them in a URL or command.
+
+### Review before sharing
+
+Push sends committed history, including previous versions and deleted files. Use a private repository. Notes, Conversations, research results, PDFs and images can be included. The terminal excludes local Provider traffic, recovery files, generated indexes and common credential files such as `.env`. Check `git status` and `git diff --staged` for other sensitive files. ZIP backups include local records and should also be kept private.
+
+Pull only fast-forwards a clean working tree. If the branches have diverged, commit your work, run `git fetch origin main`, compare `git diff HEAD origin/main`, inspect `git log origin/main` or `git show origin/main:Draft.md`, then run `git merge origin/main`. A conflict leaves the open Forest unchanged. After review, `git merge -X ours origin/main` takes the local version of **every conflicting file**. Use `-X theirs` to take the remote versions. Both keep the two parent commits. Force pushes are unavailable.
+
+Forests accept ordinary files, with up to 20,000 entries and 512 MiB including Git history. Links, executable files, submodules and linked worktrees are unsupported. Use `git clone --no-hardlinks` when using system Git to clone between folders on the same disk. If another editor changes a document, opening it in Drawbridge can update its revision record under `.meta`. Include that change in your next commit. GitHub also limits individual files and API requests. Prefer smaller repositories for large PDF collections.
 
 ## Privacy and diagnostics
 

@@ -13,14 +13,11 @@ bun run dev
 
 Open the local Next.js URL. Choose **Use sample Forest** in the tutorial or **Open example paper** on Home. Select a passage in *The Wood Wide Web*, right-click and choose **Explain this**. Ask a question with **Local mock**, reopen the Conversation and choose **Jump to anchor**. Edit **Field notes.md** and try the **Mind map**. Local work needs no account, API key or cloud service.
 
-The browser starts at `http://localhost:3000`. Local use and personal Provider keys work with just this checkout. To test accounts, opt-in telemetry, hosted AI or storage locally, run Drawbridge Cloud separately on `http://localhost:3001`. Use the same loopback hostname for both.
+The browser starts at `http://localhost:3000`. Local use and personal Provider keys work with just this checkout. To test accounts, opt-in telemetry or Drawbridge AI locally, run Drawbridge Cloud separately on `http://localhost:3001`. Use the same loopback hostname for both.
 
 ## Create a Forest
 
-Choose **Open forest** and enter a name under **New Forest**.
-
-- **Local** is selected by default, even when signed in. Choose **Create Forest** to save on this device. No account or internet connection is required.
-- **Cloud** requires sign-in. Choose **Continue to Cloud**, sign in if prompted, and select a writable storage destination. Check the name and location before choosing **Create remote Forest**. Signing in leaves existing Local Forests on this device.
+Choose **Open forest**, enter a name under **New Forest**, then choose **Create Forest**. Files and edits stay in this browser or app profile. Local work needs no account and works offline. On desktop you can also open a folder in place.
 
 ## Open an existing Forest
 
@@ -30,8 +27,30 @@ This release reads the [current Forest format](docs/adr/0012-require-current-con
 - **All clients** — ZIP the Forest folder or its contents, including `.meta` and all hidden child folders. Choose **Open forest → Import Forest ZIP**. You can also use **Import folder copy** for loose files. Browsers and system pickers can omit hidden records, so use ZIP to move a Forest with existing Conversations and Anchors.
 - **Local library** — Create a Forest or open an imported copy under **Local Forests on this device**. These copies live in IndexedDB, separated by app profile or website origin. Clearing app data, uninstalling the app or clearing site storage can remove the only local copy. Use **Export Forest** to back it up. ZIP transfers support nested folders, up to 20,000 entries and 512 MiB including expansion. Large files also depend on available memory and device storage.
 - **Preferences** — Set up appearance, shortcuts and personal Provider keys in the device profile. They stay outside the Forest. Browser requests using personal keys require the selected Provider to accept requests from the app origin. Native clients use a scoped HTTP plugin.
-- **Workspace location** — A Local Forest saves to this device. To work across devices, sign in to **Drawbridge Cloud** and choose **New remote Forest** or **Open remote**. The Workbench saves remote edits to one location on Drawbridge Cloud, personal S3 or Google Drive. Wait for **Saved** before leaving. **Clone to remote** and **Clone to local** create independent Forests. Future edits stay with the Forest you opened.
+- **Git** — Choose **Clone Git repository** for a working copy with history. ZIP export and import and folder-copy import omit `.git`. A backup ZIP includes the Forest’s hidden records, which can contain sensitive information. Store it privately.
 - **Privacy** — Usage sharing is off initially. **Settings → Cloud & privacy** and **Debug → Diagnostics** control usage statistics and individual error reports separately.
+
+## Use Git across devices
+
+Open **Terminal** in the title bar or press **Ctrl + backtick**. The [Forest terminal](packages/engine/README.md#forest-terminal) is available on web and native. It reads the active Forest only. Type `help` for browsing and `git help` for version control.
+
+For the first copy, create a private repository on your Git server and run these commands in the Forest terminal. Substitute your own URL and Git identity.
+
+```sh
+git init
+git config user.name "Researcher"
+git config user.email "researcher@example.org"
+git add .
+git status
+git diff --staged
+git commit -m "Start research"
+git remote add origin https://github.com/OWNER/REPOSITORY.git
+git push -u origin main
+```
+
+On another device, choose **Open forest → Clone Git repository** and enter the same URL. The clone preserves the committed Forest identity, documents, links and Conversations. Run `git pull` before editing. Stage, review, commit and push when you are ready to share. A commit never uploads anything on its own.
+
+Native clients use Git over HTTPS. The browser contacts [GitHub’s Git API](https://docs.github.com/en/rest/git) or a compatible HTTPS Git server that permits cross-origin Git requests. Use a repository-scoped token in the separate credential prompt. No Git credentials go through Drawbridge Cloud. Check the entire commit history before pushing. Git can include PDFs, hidden notes, images, prompts, responses and research records.
 
 ## Run on desktop
 
@@ -44,7 +63,7 @@ bun run tauri build --debug --no-bundle
 
 The first command runs the development app. The second builds an executable with bundled frontend assets. Use `bun run tauri build` for a release build and configure signing for distribution.
 
-For Cloud features, development and release builds contact `https://cloud-drawbridge.ankvale.com` by default. The server address is independent of where each Forest is saved. To use a local Cloud API, start it separately and run `PUBLIC_CLOUD_URL=http://localhost:3001 bun run tauri dev`. Restart Tauri after changing this address so its HTTP permission matches. The WebView runs at `http://localhost:1420` during development.
+For Cloud features, development and release builds contact `https://cloud-drawbridge.ankvale.com` by default. The server address applies to Drawbridge AI, billing and optional reports. Forests stay on the device. To use a local Cloud API, start it separately and run `PUBLIC_CLOUD_URL=http://localhost:3001 bun run tauri dev`. Restart Tauri after changing this address so its HTTP permission matches. The WebView runs at `http://localhost:1420` during development.
 
 ## Run on mobile
 
@@ -95,7 +114,7 @@ The container reads these values at startup. Redeploy after changing them. The s
 | Optional public setting | Production default | Used for |
 | --- | --- | --- |
 | `PUBLIC_APP_URL` | `https://app-drawbridge.ankvale.com` | Workbench links and native browser handoff |
-| `PUBLIC_CLOUD_URL` | `https://cloud-drawbridge.ankvale.com` | Accounts, Drawbridge AI, Cloud storage, opt-in usage and submitted reports |
+| `PUBLIC_CLOUD_URL` | `https://cloud-drawbridge.ankvale.com` | Accounts, Drawbridge AI, billing, opt-in usage and submitted reports |
 
 Use HTTPS origins without paths or credentials. Set both values on Cloud as well. The web and Cloud hosts must share a site for session cookies. In a browser served over HTTP on localhost or 127.0.0.1, unset values select the same loopback host on ports 3000 and 3001. The Cloud API must allow the exact browser origin, including its port.
 
@@ -107,7 +126,7 @@ All client settings are public. Keep operator keys in the private Drawbridge Clo
 
 In **Drawbridge Cloud**, check the effective group, its expiry and any available Offers. A Subscription renews until canceled. A Pass lasts for the stated number of days from payment. An administrator assignment takes priority without pausing the paid period.
 
-Choose a named hosted destination when creating or cloning a Remote Forest. The quota covers all current hosted archives together. After write access ends, clone existing work to this device or delete the remote copy. Personal S3 and Google Drive connections stay independent. See [the Cloud access decision](docs/adr/0011-separate-group-access-from-purchases.md).
+[Cloud access](docs/adr/0011-separate-group-access-from-purchases.md) controls Drawbridge AI. Working with local files or Git requires no Drawbridge account.
 
 ### Test the web image locally
 

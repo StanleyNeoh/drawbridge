@@ -1,5 +1,6 @@
 #[cfg(desktop)]
 mod disk;
+mod git;
 #[cfg(desktop)]
 mod profile;
 mod windows;
@@ -92,6 +93,7 @@ pub fn run() {
         }
     }));
     builder
+        .manage(git::GitAccess::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_os::init())
@@ -114,6 +116,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             export_forest,
+            git::git_exchange,
             windows::open_devtools,
             #[cfg(desktop)]
             windows::close_panel,

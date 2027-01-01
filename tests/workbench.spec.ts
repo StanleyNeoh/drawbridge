@@ -1,5 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
-import { readFileSync, readdirSync } from "node:fs";
+import { githubServer } from "../packages/engine/scripts/tests/github.fixture";
+import { gitServer } from "../packages/engine/scripts/tests/git-server.fixture";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import type {} from "../packages/engine/src/shared/desktop-bridge";
@@ -30,7 +32,7 @@ const test = base.extend({
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 test("the Workbench contacts the Cloud origin supplied by its web host", async ({ page }) => {
   const cloud = "https://cloud.example.org:9443";
-  await page.route("https://drawbridge.test/?cloud=drive", route => {
+  await page.route("https://drawbridge.test/?cloud=billing", route => {
     const html = readFileSync(resolve(out, "index.html"), "utf8");
     return route.fulfill({ contentType: "text/html", body: html.replace("<head>",
       `<head><meta name="drawbridge-cloud" content="${cloud}">`) });
@@ -41,7 +43,7 @@ test("the Workbench contacts the Cloud origin supplied by its web host", async (
     },
   }));
   const profile = page.waitForResponse(cloud + "/api/me");
-  await page.goto("/?cloud=drive");
+  await page.goto("/?cloud=billing");
   expect((await profile).status()).toBe(401);
   await expect(page.locator(".db-cloud input[type=email]")).toBeVisible();
 });
@@ -346,51 +348,36 @@ test("Explorer paste supports keep both, cancel and replacement across a restart
   expect(new TextDecoder().decode(restored["Seedlings (2).md"])).toBe("# Incoming");
 });
 
-test("choosing Cloud requires sign-in and canceling leaves no local Forest", async ({ page }) => {
+test("creating a local Forest on mobile needs no account or network", async ({ page }) => {
   await home(page);
   await page.setViewportSize({ width: 360, height: 700 });
   const requests: string[] = [];
   await page.route("**/api/**", route => {
     requests.push(new URL(route.request().url()).pathname);
-    return route.fulfill({
-      status: 401, json: { error: "Sign in" }, headers: {
-        "Access-Control-Allow-Origin": "https://drawbridge.test", "Access-Control-Allow-Credentials": "true",
-      },
-    });
+    return route.abort();
   });
   await page.locator("#choose-folder").click();
   const library = page.getByRole("dialog", { name: "Open forest" });
-  await expect(library.getByRole("radio", { name: /^Local/ })).toBeChecked();
-  await library.getByRole("radio", { name: /^Cloud/ }).check();
+  await expect(library.getByRole("radio")).toHaveCount(0);
+  await expect(library).not.toContainText("Cloud");
   await page.getByLabel("New Forest name").fill("Invalid/name");
-  await button(page, "Continue to Cloud").click();
+  await button(page, "Create Forest").click();
   await expect(library.getByRole("alert")).toContainText("reserved characters");
   await page.getByLabel("New Forest name").fill("Expedition");
+  await button(page, "Create Forest").click();
+  await expect(page).toHaveTitle("Expedition · Drawbridge");
+  await expect(button(page, "Terminal")).toBeVisible();
   expect(requests).toEqual([]);
-  await button(page, "Continue to Cloud").click();
-  const cloud = page.getByRole("dialog", { name: "Drawbridge Cloud" });
-  await expect(cloud.getByRole("button", { name: "Sign in" })).toBeVisible();
-  await expect(cloud).toContainText("Expedition");
-  await expect(button(page, "Create remote Forest")).toHaveCount(0);
-  await cloud.getByRole("button", { name: "Close" }).click();
-  await page.locator("#choose-folder").click();
-  await expect(library.getByRole("radio", { name: /^Local/ })).toBeChecked();
-  await expect(button(page, "Expedition")).toHaveCount(0);
-  await expect(page.locator("#workspace-location")).toBeHidden();
-  expect(requests).toEqual(["/api/me"]);
 });
 
 test("a new Forest saves edits, rejects stale writes and keeps file identity across moves", async ({ page }) => {
   await home(page);
   await page.context().setOffline(true);
   await page.locator("#choose-folder").click();
-  await expect(page.getByRole("radio", { name: /^Local/ })).toBeChecked();
   await page.getByLabel("New Forest name").fill("Research");
-  await page.getByRole("radio", { name: /^Cloud/ }).check();
-  await page.getByRole("radio", { name: /^Local/ }).check();
   await button(page, "Create Forest").click();
   await expect(page).toHaveTitle("Research · Drawbridge");
-  await expect(page.locator("#workspace-location")).toHaveText("Local");
+  await expect(button(page, "Terminal")).toBeVisible();
   const result = await page.evaluate(async () => {
     const host = window.drawbridge;
     const session = (await host.restoreForest())!.sessionId;
@@ -545,4 +532,198 @@ test("a detached Conversation retains its unsent question when close is canceled
   await dock(child);
   await expect(question).toHaveValue("Keep this unsent question");
   await question.clear();
+});
+
+async function terminalCommand(page: Page, command: string) {
+  const input = page.getByRole("textbox", { name: "Terminal command" });
+  await input.fill(command);
+  await input.press("Enter");
+  return input;
+}
+
+test("Forest terminal makes local commits offline, respects scope and retains Git after a reload", async ({ page }) => {
+  await home(page);
+  await importLibrary(page, "Writing", Buffer.from(zipSync({
+    "Notes/Book one.md": strToU8("# Ideas\nTwo topics\n"),
+    ".env": strToU8("PRIVATE=1"),
+    ".git/config": strToU8("[remote \"origin\"]\nurl = https://untrusted.example/a"),
+  })));
+  await expect(page).toHaveTitle("Writing · Drawbridge");
+  await page.context().setOffline(true);
+  await page.keyboard.press("Control+Backquote");
+  const dialog = page.getByRole("dialog", { name: "Forest terminal" });
+  const log = dialog.getByRole("log");
+  await terminalCommand(page, "cd Notes");
+  await terminalCommand(page, "pwd");
+  await expect(log).toContainText("/Notes");
+  const input = await terminalCommand(page, 'cat "Book one.md"');
+  await expect(log).toContainText("Two topics");
+  await input.press("ArrowUp");
+  await expect(input).toHaveValue('cat "Book one.md"');
+  await terminalCommand(page, "cat ../../profile/credentials");
+  await expect(log).toContainText("The Forest root is /");
+  await terminalCommand(page, "git init");
+  await expect(log).toContainText("Initialized a Git repository");
+  await terminalCommand(page, "git add -A");
+  await expect(log).toContainText("paths staged.");
+  await terminalCommand(page, "git diff --staged");
+  await expect(log).toContainText("+# Ideas");
+  await expect(log).not.toContainText("PRIVATE=1");
+  await terminalCommand(page, 'git commit -m "First draft"');
+  await expect(log).toContainText("files changed");
+  await terminalCommand(page, "git status");
+  await expect(log).toContainText("Working tree clean");
+  await terminalCommand(page, "git remote add origin https://someone:private@example.com/forest");
+  await expect(log).toContainText("Keep credentials out");
+  await expect(log).not.toContainText("someone:private");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  const { files } = await exported(page);
+  expect(files["Notes/Book one.md"]).toBeTruthy();
+  expect(Object.keys(files).filter(file => file.startsWith(".git/"))).toEqual([]);
+  await page.context().setOffline(false);
+  await page.reload();
+  await page.locator("#resume-forest").click();
+  await button(page, "Terminal").click();
+  await terminalCommand(page, "git log --oneline");
+  await expect(log).toContainText("First draft");
+  await terminalCommand(page, "git status");
+  await expect(log).toContainText("Working tree clean");
+  await page.setViewportSize({ width: 360, height: 700 });
+  await expect(input).toBeInViewport();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+});
+
+test("Git over HTTPS syncs two local Forests and refreshes the active workbench", async ({ page }) => {
+  const server = gitServer();
+  try {
+    await page.route(server.url + "/**", async route => {
+      const request = route.request();
+      const headers = {
+        "access-control-allow-origin": "https://drawbridge.test",
+        "access-control-allow-headers": "accept, content-type, authorization, git-protocol",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+      };
+      if (request.method() === "OPTIONS") return route.fulfill({ headers, status: 204 });
+      const body = request.postDataBuffer();
+      const response = await server.request(request.url(), { method: request.method(), headers: request.headers(),
+        body: body && new Uint8Array(body) });
+      return route.fulfill({ status: response.status, headers: { ...headers, "content-type": response.headers.get("content-type")! },
+        body: Buffer.from(await response.arrayBuffer()) });
+    });
+    await home(page);
+    await importLibrary(page, "Original", Buffer.from(zipSync({ "Draft.md": strToU8("# One\n") })));
+    await expect(page).toHaveTitle("Original · Drawbridge");
+    await button(page, "Terminal").click();
+    const terminal = page.getByRole("dialog", { name: "Forest terminal" });
+    const log = terminal.getByRole("log");
+    await terminalCommand(page, "git init");
+    await terminalCommand(page, "git add .");
+    await terminalCommand(page, 'git commit -m "First commit"');
+    await expect(log).toContainText("files changed");
+    await terminalCommand(page, "git remote add origin " + server.url);
+    await terminalCommand(page, "git push -u origin main");
+    const token = page.getByLabel("Access token");
+    await token.fill("test-credential");
+    await button(page, "Push").click();
+    await expect(log).toContainText("Pushed");
+    await expect(log).not.toContainText("test-credential");
+    expect(server.git("-C", "forest.git", "show", "main:Draft.md")).toBe("# One");
+    await terminal.getByRole("button", { name: "Close", exact: true }).click();
+    await page.locator("#open-forest").click();
+    await button(page, "Clone Git repository").click();
+    await page.getByLabel("HTTPS repository URL").fill(server.url);
+    await button(page, "Continue").click();
+    await button(page, "Clone").click();
+    await expect(page).toHaveTitle("forest · Drawbridge");
+    await expect(tree(page, "Draft.md")).toBeVisible();
+    server.git("clone", "forest.git", "external");
+    const records = resolve(server.root, "external", ".meta", "markdown");
+    const record = resolve(records, readdirSync(records)[0]);
+    const original = readFileSync(record);
+    writeFileSync(record, "{");
+    server.git("-C", "external", "commit", "-am", "Damaged record");
+    server.git("-C", "external", "push");
+    await button(page, "Terminal").click();
+    await terminalCommand(page, "git pull");
+    await button(page, "Pull").click();
+    await expect(log).toContainText("Invalid Forest in Git");
+    await terminalCommand(page, "git log --oneline");
+    await expect(log).toContainText("First commit");
+    await expect(log).not.toContainText("Damaged record");
+    await terminalCommand(page, "git status");
+    await expect(log).toContainText("Working tree clean");
+    writeFileSync(record, original);
+    server.git("-C", "external", "add", ".meta");
+    writeFileSync(resolve(server.root, "external", "Added.md"), "# From Git\n");
+    server.git("-C", "external", "add", "Added.md");
+    server.git("-C", "external", "commit", "-m", "Repair record and add document");
+    server.git("-C", "external", "push");
+    await terminalCommand(page, "git pull");
+    await button(page, "Pull").click();
+    await expect(log).toContainText("Fast-forwarded");
+    await terminal.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(tree(page, "Added.md")).toBeVisible();
+    await page.locator("#open-forest").click();
+    await button(page, "Original").click();
+    await expect(page).toHaveTitle("Original · Drawbridge");
+    await expect(tree(page, "Added.md")).toHaveCount(0);
+  } finally { server.close(); }
+});
+
+test("GitHub sync asks before creating a branch and clones the Forest with history", async ({ page }) => {
+  const server = githubServer(true);
+  try {
+    const credential = "fake-credential";
+    await page.route("https://api.github.com/repos/test/forest**", async route => {
+      const req = route.request();
+      const headers = {
+        "access-control-allow-origin": "https://drawbridge.test",
+        "access-control-allow-headers": "accept, content-type, authorization",
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, OPTIONS",
+      };
+      if (req.method() === "OPTIONS") return route.fulfill({ headers, status: 204 });
+      expect(req.headers()["referer"]).toBeUndefined();
+      expect(req.headers()["cookie"]).toBeUndefined();
+      const response = await server.request(req.url(), { method: req.method(), headers: req.headers(), body: req.postData(),
+        credentials: "omit", referrerPolicy: "no-referrer", redirect: "error" });
+      return route.fulfill({ status: response.status, headers, contentType: "application/json", body: await response.text() });
+    });
+    await home(page);
+    await importLibrary(page, "Notebook", Buffer.from(zipSync({ "Notes.md": strToU8("# Notebook\n") })));
+    await expect(page).toHaveTitle("Notebook · Drawbridge");
+    await button(page, "Terminal").click();
+    const log = page.getByRole("dialog", { name: "Forest terminal" }).getByRole("log");
+    const token = page.getByLabel("Access token");
+    await terminalCommand(page, "git init");
+    await terminalCommand(page, "git add .");
+    await terminalCommand(page, 'git commit -m "My notebook"');
+    await expect(log).toContainText("files changed");
+    await terminalCommand(page, "git remote add origin " + server.url);
+    await terminalCommand(page, "git push -u origin main");
+    await expect(token).toHaveAttribute("type", "password");
+    await token.fill(credential);
+    await button(page, "Push").click();
+    const confirm = button(page, "Initialize and push");
+    await expect(confirm).toBeVisible();
+    expect(server.calls.filter(call => !call.startsWith("GET "))).toEqual([]);
+    await confirm.click();
+    await expect(log).toContainText("Pushed");
+    expect(server.git("-C", "forest.git", "show", "main:Notes.md")).toBe("# Notebook");
+    await expect(log).not.toContainText(credential);
+    await terminalCommand(page, "git clone " + server.url + ".git Copy");
+    await expect(token).toHaveValue("");
+    await token.fill(credential);
+    await button(page, "Clone").click();
+    await expect(page).toHaveTitle("Copy · Drawbridge");
+    await expect(tree(page, "Notes.md")).toBeVisible();
+    await button(page, "Terminal").click();
+    await terminalCommand(page, "git log --oneline");
+    await expect(log).toContainText("My notebook");
+    await terminalCommand(page, "git remote -v");
+    await expect(log).toContainText(server.url + ".git");
+    await terminalCommand(page, "git status");
+    await expect(log).toContainText("Working tree clean");
+    await expect(log).not.toContainText(credential);
+    server.git("-C", "forest.git", "fsck", "--full");
+  } finally { server.close(); }
 });

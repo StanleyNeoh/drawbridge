@@ -2,7 +2,6 @@ import { visiblePassageText, type DeletionTarget, type NoteRecordV1, type Passag
 import { chatTitle, type ChatSummary } from "../../shared/chat-summary";
 import { markdownWithoutTags } from "../../shared/markdown-anchors";
 import type { ForestSession } from "../../shared/host-contracts";
-import { workspaceLabel } from "../../shared/workspace-location";
 import { button, element, iconButton, labelIconButton, setButtonIcon } from "./elements";
 import { contextKey } from "./context-menu";
 import { eventElement } from "./selection";
@@ -44,8 +43,7 @@ export function drawForestTree(tree: HTMLElement, session: ForestSession, items:
   // Ellipsize the start visually, keeping the complete path selectable and in its original order.
   const directory = element("span", "wb-tree-directory");
   const mounted = session.directory.startsWith("/mounts/");
-  const description = session.location.kind === "remote" ? "Remote · " + workspaceLabel(session.location)
-    : mounted ? "Local folder" : "Local · On this device";
+  const description = mounted ? "Local folder" : "Local · On this device";
   const location = element("bdi", undefined, description);
   location.dir = "ltr";
   directory.append(location);

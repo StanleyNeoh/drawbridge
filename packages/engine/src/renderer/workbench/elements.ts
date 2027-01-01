@@ -59,6 +59,7 @@ const iconPaths: Record<string, string> = {
   link: "M10 13l4-4 M8 15l-2 2a3 3 0 1 1-4-4l5-5a3 3 0 0 1 4 0 M16 9l2-2a3 3 0 1 1 4 4l-5 5a3 3 0 0 1-4 0",
   "external-link": "M13 4h7v7 M20 4l-9 9 M11 5H5v14h14v-6",
   message: "M3 5h18v12H9l-6 4z M7 9h10 M7 13h6",
+  terminal: "M3 4h18v16H3z M7 8l4 4-4 4 M13 16h4",
   copy: "M8 8h12v13H8z M16 5V3H3v14h2",
   "zoom-in": "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0 M15 15l6 6 M7 10h6 M10 7v6",
   "zoom-out": "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0 M15 15l6 6 M7 10h6",
