@@ -1,6 +1,6 @@
 [package]
 name = "drawbridge"
-version = "1.0.2"
+version = "1.0.3"
 description = "Drawbridge local research workbench"
 edition = "2021"
 rust-version = "1.94"

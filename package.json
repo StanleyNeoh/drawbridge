@@ -1,7 +1,7 @@
 {
   "name": "drawbridge",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "license": "MIT",
   "packageManager": "bun@1.3.14",
