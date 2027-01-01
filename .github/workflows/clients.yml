@@ -83,7 +83,62 @@ jobs:
         working-directory: apps/native/src-tauri
       - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: apps/native/src-tauri
-      - run: bun run tauri build --debug --no-bundle
+      - if: runner.os == 'Linux'
+        run: bun run tauri build --debug --no-bundle
+      - name: Build the universal macOS installer
+        if: runner.os == 'macOS'
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          bun run tauri build --ci --target universal-apple-darwin --bundles dmg -- --locked
+      - name: Verify and launch the app from the disk image
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: bash scripts/check-macos.sh apps/native/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: Drawbridge-macOS-universal
+          path: apps/native/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+      - name: Build the Windows x64 installer
+        if: runner.os == 'Windows'
+        run: bun run tauri build --ci --bundles nsis -- --locked
+      - name: Launch the installed Workbench
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $setup = Get-Item apps/native/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+          $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited with $($install.ExitCode)" }
+
+          $app = Start-Process "$env:LOCALAPPDATA\Drawbridge\drawbridge.exe" -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(45)
+            do {
+              if ($app.WaitForExit(500)) { throw "Drawbridge exited during startup ($($app.ExitCode))" }
+              $app.Refresh()
+              # The single-instance plugin also creates a hidden window.
+              $ready = $app.MainWindowTitle -eq 'Drawbridge' -and $app.Responding
+            } until ($ready -or [DateTime]::UtcNow -ge $deadline)
+            if (!$ready) { throw 'The Drawbridge window did not open or respond' }
+            if ($app.WaitForExit(3000)) { throw "Drawbridge closed unexpectedly ($($app.ExitCode))" }
+          } finally {
+            if (!$app.HasExited) {
+              $null = $app.CloseMainWindow()
+              if (!$app.WaitForExit(10000)) { $app.Kill() }
+            }
+          }
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: Drawbridge-Windows-x64
+          path: apps/native/src-tauri/target/release/bundle/nsis/*_x64-setup.exe
+          if-no-files-found: error
+          compression-level: 0
 
   mobile:
     strategy:

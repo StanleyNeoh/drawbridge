@@ -1,4 +1,4 @@
-# Drawbridge v1.0.3
+# Drawbridge v1.0.4
 
 Open a local folder as a Forest and connect Conversations, PDFs, images and Markdown documents. Tauri 2 on desktop and mobile and the [web client](https://app-drawbridge.ankvale.com/) run the same Workbench. See the [tour](https://drawbridge.ankvale.com/), [guide](packages/engine/README.md), [glossary](GLOSSARY.md) and [repository split](docs/adr/0009-deploy-clients-and-cloud-separately.md).
 
@@ -62,6 +62,17 @@ bun run tauri build --debug --no-bundle
 ```
 
 The first command runs the development app. The second builds an executable with bundled frontend assets. Use `bun run tauri build` for a release build and configure signing for distribution.
+
+For the Windows x64 installer, run `bun run tauri build --ci --bundles nsis -- --locked` on Windows with the MSVC Rust toolchain. If you cross-compile for `x86_64-pc-windows-gnu`, follow [Rust’s Windows GNU toolchain requirements](https://doc.rust-lang.org/rustc/platform-support/windows-gnu.html#c-toolchain). GNU Binutils versions before 2.44 can corrupt thread-local offsets when Windows relocates the executable, causing a crash before the first window opens.
+
+The universal Mac app targets macOS 11 or later on Apple silicon and Intel. To build the DMG, run these commands on a Mac with the Xcode command line tools installed.
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+APPLE_SIGNING_IDENTITY=- bun run tauri build --ci --target universal-apple-darwin --bundles dmg -- --locked
+```
+
+The desktop CI jobs save the tested installers as `Drawbridge-macOS-universal` and `Drawbridge-Windows-x64` artifacts. The Mac command above and CI use an ad hoc signature for testing. For public distribution, use a Developer ID Application certificate and [notarize the app with Apple](https://v2.tauri.app/distribute/sign/macos/). Upload the verified installers and updated checksums to the GitHub release for the download page to list them.
 
 For Cloud features, development and release builds contact `https://cloud-drawbridge.ankvale.com` by default. The server address applies to Drawbridge AI, billing and optional reports. Forests stay on the device. To use a local Cloud API, start it separately and run `PUBLIC_CLOUD_URL=http://localhost:3001 bun run tauri dev`. Restart Tauri after changing this address so its HTTP permission matches. The WebView runs at `http://localhost:1420` during development.
 
@@ -174,6 +185,8 @@ Record the build, OS version and device for each run. Keep the original closed a
 | Where | What to check |
 | --- | --- |
 | Each installed app | Start offline with a fresh profile. Open the example paper, select a passage, choose **Explain this** with **Local mock** and ask a question. Quit, reopen the Forest and use **Jump to anchor** to return to the same words. |
+| Windows x64 | Install the release candidate on Windows. Launch Drawbridge from the Start menu, confirm the Workbench responds, quit and relaunch it. Repeat after installing over the previous release. |
+| macOS | Download the DMG, drag Drawbridge to Applications and launch it from Finder. Verify that the same disk image works on Apple silicon and Intel. |
 | Windows, macOS and Linux | Open a current Forest folder on disk. Confirm a second instance cannot edit it concurrently. Edit Markdown, detach the panel with an unsaved draft, cancel closing it and dock it again. Verify the text survives a restart. Close the Forest and confirm a new session can reopen the copy. |
 | Physical Android and iOS devices | Import a Forest ZIP through the system picker. Open a PDF, start a question, rotate with the keyboard open, background the app and resume. Check that the draft survives and the controls remain reachable. Export to the device, cancel once, then save and reopen the ZIP in a fresh profile. |
 | Between clients | Import the [portable fixture](packages/engine/data/fixtures/forests/portable-current/) as a ZIP including hidden files. Verify all five Conversations, the Markdown in `readings/growth-strategy.md` and its existing Anchors. Edit, export and open the copy on another platform. Check the edit and the same References there. |
