@@ -133,6 +133,11 @@ host.onFlush(async retry => {
 });
 type RestoredForest = NonNullable<Awaited<ReturnType<typeof host.restoreForest>>>;
 
+function setWorkbenchTitle(forestName = "") {
+  const name = forestName.trim();
+  document.title = name && name.toLowerCase() !== "drawbridge" ? name + " · Drawbridge" : "Drawbridge";
+}
+
 async function openWorkspace(action: "restore" | "choose" | "example" | "guide", restored?: RestoredForest) {
   readingGuide.disabled = openForest.disabled = example.disabled = chooseFolder.disabled = resume.disabled = home.disabled = true;
   try {
@@ -153,7 +158,7 @@ async function openWorkspace(action: "restore" | "choose" | "example" | "guide",
     mountedForest = { id: session.sessionId, name: session.name,
       workbench: mountForestWorkbench(workbenchPanel, session, forestHost(host, session.sessionId), { overview: action === "example" }) };
     views.refresh();
-    document.title = session.name + " · Drawbridge";
+    setWorkbenchTitle(session.name);
     await mountedForest.workbench.initialized;
     return true;
   } catch (error) {
@@ -189,7 +194,7 @@ function showHome() {
   workbenchPanel.hidden = openForest.hidden = true;
   homeWorkbench.hidden = false;
   views.refresh();
-  document.title = "Drawbridge";
+  setWorkbenchTitle();
   chooseFolder.focus();
 }
 home.addEventListener("click", showHome);
@@ -200,7 +205,7 @@ resume.addEventListener("click", () => {
   workbenchPanel.hidden = openForest.hidden = false;
   views.refresh();
   settings.setSession(mountedForest.id);
-  document.title = mountedForest.name + " · Drawbridge";
+  setWorkbenchTitle(mountedForest.name);
   workbenchPanel.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
   window.dispatchEvent(new Event("resize"));
 });

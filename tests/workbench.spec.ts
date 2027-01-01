@@ -83,6 +83,18 @@ function portable(fixture: string, prefix = "") {
   return Buffer.from(zipSync(files));
 }
 
+test("a Forest named Drawbridge shows the app name once on open and resume", async ({ page }) => {
+  await home(page);
+  await importLibrary(page, "Drawbridge", Buffer.from(zipSync({ "Notes.md": strToU8("# Notes") })));
+  await expect(tree(page, "Notes.md")).toBeVisible();
+  await expect(page).toHaveTitle("Drawbridge");
+
+  await button(page, "Drawbridge Home").click();
+  await page.locator("#resume-forest").click();
+  await expect(tree(page, "Notes.md")).toBeVisible();
+  await expect(page).toHaveTitle("Drawbridge");
+});
+
 test("an open tab can import a Forest, read PDFs and open Provider traffic after a deployment", async ({ page }) => {
   await home(page);
   await expect(page.locator('script[src^="/runtime/workbench-"]')).toHaveCount(1);
